@@ -12,5 +12,5 @@
   `live.LiveRoom(room_display_id=24481463, credential=...).send_danmaku(Danmaku("【API测试】你好"))`
 - 返回：`mode_info.extra.send_from_me == True`；第二条 `【API测试】第二次` 同样返回成功标志。
 - 结论：**API 发送链路可用；房间没有推流也能发送弹幕。**
-- 待用户确认：直播间 24481463 里是否实际看到这两条测试弹幕。
+- 用户已确认（2026-10-19）：直播间 24481463 里看到了这两条测试弹幕（`【API测试】你好`、`【API测试】第二次`）。
 - 安全：`data/credential.json` 含 SESSDATA，已在 `.gitignore` 中，不能提交/分享。
