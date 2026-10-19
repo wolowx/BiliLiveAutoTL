@@ -678,6 +678,8 @@ data/
 
 ```
 bilibili-api-python>=17.4.0
+httpx
+aiohttp
 openai>=1.0
 numpy
 imageio-ffmpeg

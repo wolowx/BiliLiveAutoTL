@@ -124,6 +124,8 @@ git commit -m "spike: verify bilibili live danmaku send path"
 `requirements.txt`：
 ```
 bilibili-api-python==17.4.2
+httpx
+aiohttp
 openai>=1.0
 numpy
 imageio-ffmpeg
