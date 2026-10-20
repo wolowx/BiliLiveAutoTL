@@ -10,6 +10,7 @@
 - [x] **Milestone 0**：小号通过 `LiveRoom.send_danmaku` 在测试房间 24481463 成功发送 2 条测试弹幕；用户确认在直播间看到（2026-10-19）
 - [x] **单元测试**：`.venv\Scripts\python.exe -m pytest -q` → 113 passed
 - [x] **正式房间试运行端到端**：21399689 真实拉流 → VAD → SenseVoice → DeepSeek → 译文，`dry_run=true` 未发送（2026-10-20 19:17~19:19）
+- [x] **正式房间真实发送 2 条**：发送队列路径，API 返回 `send_from_me=True`（2026-10-20，用小号，试运行已关）
 - [x] **真实拉流修复**：v2 播放接口 + Referer/User-Agent；旧接口对该房间返回 `play_url=None`，无请求头时 CDN 403（2026-10-20 实测）
 - [x] **TV 端二维码登录**：Web 端在 bilibili-api-python 17.4.2 缺 SESSDATA，TV 端可用（2026-10-19 实测）
 - [x] **DeepSeek 思考关闭**：`extra_body={"thinking":{"type":"disabled"}}` 后真实翻译返回非空（2026-10-20 实测，897ms）
