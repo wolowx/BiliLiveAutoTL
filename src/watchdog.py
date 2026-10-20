@@ -33,6 +33,7 @@ class Watchdog:
         self.sleep = sleep
         self._components: dict[str, _Component] = {}
         self._stopped = False
+        self.fatal = asyncio.Event()
 
     def register(self, name: str, is_alive, restart) -> None:
         self._components[name] = _Component(name, is_alive, restart)
@@ -69,6 +70,7 @@ class Watchdog:
                             f"{component.name} 连续 3 次重启失败，看门狗停止",
                         )
                         self._stopped = True
+                        self.fatal.set()
                         return
                 else:
                     component.failures = 0

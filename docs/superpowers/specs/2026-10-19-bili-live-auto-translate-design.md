@@ -495,7 +495,8 @@ data/
     "sample_rate": 16000,
     "channels": 1,
     "chunk_ms": 100,
-    "low_latency": true
+    "low_latency": true,
+    "stall_seconds": 5.0
   },
 
   "vad": {

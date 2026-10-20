@@ -114,3 +114,46 @@ def test_missing_config_file_raises(tmp_path):
     with pytest.raises(ConfigError) as exc:
         load_config(tmp_path)
     assert exc.value.field == "config"
+
+
+def write_config(tmp_path: Path, **overrides) -> None:
+    data = json.loads((tmp_path / "config.example.json").read_text(encoding="utf-8"))
+    data.update(overrides)
+    (tmp_path / "config.json").write_text(
+        json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
+def test_room_id_falls_back_to_room_url(tmp_path):
+    prepare(tmp_path, "# 空用户设置\n")
+    write_config(
+        tmp_path,
+        room_id=0,
+        room_url="https://live.bilibili.com/24481463",
+    )
+    cfg = load_config(tmp_path)
+    assert cfg["room_id"] == 24481463
+
+
+def test_room_url_mismatch_warns_and_keeps_room_id(tmp_path, caplog):
+    prepare(tmp_path, "# 空用户设置\n")
+    write_config(
+        tmp_path,
+        room_id=21399689,
+        room_url="https://live.bilibili.com/24481463",
+    )
+    with caplog.at_level(logging.WARNING):
+        cfg = load_config(tmp_path)
+    assert cfg["room_id"] == 21399689
+    assert "room_url" in caplog.text
+
+
+def test_user_ini_override_logs_warning(tmp_path, caplog):
+    ini = """
+[运行]
+直播间号 = 24481463
+"""
+    with caplog.at_level(logging.WARNING):
+        cfg = load_config(prepare(tmp_path, ini))
+    assert cfg["room_id"] == 24481463
+    assert "覆盖" in caplog.text

@@ -4,6 +4,7 @@ import asyncio
 import numpy as np
 
 from src.main import Deps, run
+from src.room_monitor import RoomMonitorError
 from src.translator import TranslationAuthError, TranslationError
 
 SR = 16000
@@ -100,18 +101,37 @@ class FakeSender:
 
 
 class FakeRoomMonitor:
-    def __init__(self, live=True, offline_event=None):
+    def __init__(
+        self,
+        live=True,
+        offline_event=None,
+        refresh_live=None,
+        offline_error=None,
+        on_refresh=None,
+    ):
         self.live = live
         self.offline_event = offline_event
+        self.refresh_live = refresh_live
+        self.offline_error = offline_error
+        self.on_refresh = on_refresh
+        self.refresh_calls = 0
 
     async def wait_for_live(self):
         return self.live
 
     async def wait_until_offline(self):
+        if self.offline_error is not None:
+            raise self.offline_error
         if self.offline_event is not None:
             await self.offline_event.wait()
         else:
             await asyncio.Event().wait()
+
+    async def refresh(self):
+        self.refresh_calls += 1
+        if self.on_refresh is not None:
+            self.on_refresh()
+        return self.refresh_live
 
 
 def make_deps(
@@ -252,3 +272,112 @@ async def test_ffmpeg_reconnect_gives_up_after_5():
     assert code == 5
     assert calls["n"] == 6
     assert [1.0, 2.0, 4.0, 8.0, 16.0] == sleeps[:5]
+
+
+async def ended_audio():
+    return
+    yield b""
+
+
+async def never_audio():
+    await asyncio.Event().wait()
+    yield b""
+
+
+async def test_stream_end_when_room_offline_exits_cleanly():
+    offline = asyncio.Event()
+    offline.set()
+    monitor = FakeRoomMonitor(
+        live=True, offline_event=offline, refresh_live=False
+    )
+    deps = make_deps(audio_factory=lambda: ended_audio(), room_monitor=monitor)
+    code = await run(make_cfg(), deps)
+    assert code == 0
+    assert monitor.refresh_calls >= 1
+    assert any(call[0][0] == "live_end" for call in deps.notifier.calls)
+
+
+async def test_short_chunk_does_not_reset_reconnect_budget():
+    calls = {"n": 0}
+    sleeps = []
+
+    def flaky_audio():
+        calls["n"] += 1
+
+        async def gen():
+            yield tone(0.1)
+            raise RuntimeError("ffmpeg died")
+
+        return gen()
+
+    deps = make_deps(
+        audio_factory=flaky_audio,
+        room_monitor=FakeRoomMonitor(live=True, refresh_live=True),
+        sleeps=sleeps,
+    )
+    code = await run(make_cfg(), deps)
+    assert code == 5
+    assert calls["n"] == 6
+    assert [1.0, 2.0, 4.0, 8.0, 16.0] == sleeps[:5]
+
+
+async def test_audio_stall_triggers_reconnect():
+    calls = {"n": 0}
+
+    def stalled_audio():
+        calls["n"] += 1
+
+        async def gen():
+            await asyncio.Event().wait()
+            yield b""
+
+        return gen()
+
+    cfg = make_cfg()
+    cfg["audio"] = {"stall_seconds": 0.02}
+    deps = make_deps(
+        audio_factory=stalled_audio,
+        room_monitor=FakeRoomMonitor(live=True, refresh_live=True),
+    )
+    code = await run(cfg, deps)
+    assert code == 5
+    assert calls["n"] == 6
+
+
+async def test_offline_monitor_error_returns_5():
+    monitor = FakeRoomMonitor(
+        live=True,
+        refresh_live=False,
+        offline_error=RoomMonitorError("api down"),
+    )
+    deps = make_deps(audio_factory=lambda: ended_audio(), room_monitor=monitor)
+    code = await run(make_cfg(), deps)
+    assert code == 5
+    assert any(call[0][0] == "pipeline_error" for call in deps.notifier.calls)
+
+
+async def test_stream_end_exits_when_sender_stops_during_grace():
+    sender = FakeSender(exit_code=6)
+    monitor = FakeRoomMonitor(
+        live=True,
+        offline_event=asyncio.Event(),
+        refresh_live=False,
+        on_refresh=sender._stop.set,
+    )
+    deps = make_deps(
+        audio_factory=lambda: ended_audio(), sender=sender, room_monitor=monitor
+    )
+    code = await asyncio.wait_for(run(make_cfg(), deps), timeout=2)
+    assert code == 6
+
+
+async def test_watchdog_fatal_event_returns_5():
+    fatal = asyncio.Event()
+    fatal.set()
+    deps = make_deps(
+        audio_factory=lambda: never_audio(),
+        room_monitor=FakeRoomMonitor(live=True),
+    )
+    deps.fatal_event = fatal
+    code = await run(make_cfg(), deps)
+    assert code == 5

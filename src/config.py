@@ -12,6 +12,7 @@ import json
 import logging
 import math
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -43,6 +44,7 @@ DEFAULTS: dict = {
         "channels": 1,
         "chunk_ms": 100,
         "low_latency": True,
+        "stall_seconds": 5.0,
     },
     "vad": {
         "frame_ms": 30,
@@ -242,6 +244,25 @@ def validate_config(cfg: dict) -> None:
         )
 
 
+def _room_id_from_url(url: str) -> int:
+    match = re.search(r"live\.bilibili\.com/(\d+)", str(url or ""))
+    return int(match.group(1)) if match else 0
+
+
+def _apply_room_url(cfg: dict, raw: dict) -> None:
+    raw_id = raw.get("room_id")
+    raw_url = raw.get("room_url") or cfg.get("room_url")
+    url_id = _room_id_from_url(raw_url)
+    if (not raw_id or raw_id == 0) and url_id:
+        cfg["room_id"] = url_id
+    elif raw_id and url_id and int(raw_id) != url_id:
+        log.warning(
+            "config.json 的 room_url 指向 %s，但 room_id 是 %s；以 room_id 为准",
+            url_id,
+            raw_id,
+        )
+
+
 def load_config(base_dir: Path) -> dict:
     """读取 config.json + 用户设置.ini，校验后返回配置 dict。"""
     base_dir = Path(base_dir)
@@ -251,7 +272,12 @@ def load_config(base_dir: Path) -> dict:
     if not config_path.exists():
         raise ConfigError("config", "找不到 config.json 或 config.example.json")
 
-    cfg = _deep_merge(DEFAULTS, _read_json(config_path))
+    raw = _read_json(config_path)
+    cfg = _deep_merge(DEFAULTS, raw)
+    _apply_room_url(cfg, raw)
+
+    pre_room = cfg.get("room_id")
+    pre_dry = cfg.get("dry_run")
 
     ini_path = base_dir / "用户设置.ini"
     ini_example = base_dir / "用户设置.example.ini"
@@ -262,6 +288,15 @@ def load_config(base_dir: Path) -> dict:
             log.warning("无法复制 用户设置.example.ini: %s", exc)
     if ini_path.exists():
         _apply_user_settings(cfg, ini_path)
+        if cfg.get("room_id") != pre_room or cfg.get("dry_run") != pre_dry:
+            log.warning(
+                "用户设置.ini 覆盖了 config.json：直播间号 %s -> %s，试运行 %s -> %s；"
+                "以后请直接改 用户设置.ini",
+                pre_room,
+                cfg.get("room_id"),
+                pre_dry,
+                cfg.get("dry_run"),
+            )
 
     translation = cfg.setdefault("translation", {})
     if not translation.get("api_key"):

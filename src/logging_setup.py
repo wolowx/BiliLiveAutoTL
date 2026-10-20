@@ -48,12 +48,15 @@ def setup_logging(data_dir: Path, cfg: dict) -> logging.Logger:
     logger.setLevel(level)
     logger.propagate = True
 
-    for handler in list(logger.handlers):
-        logger.removeHandler(handler)
-        try:
-            handler.close()
-        except Exception:
-            pass
+    root = logging.getLogger()
+    root.setLevel(level)
+    for handler in list(root.handlers):
+        if getattr(handler, "_autotl", False):
+            root.removeHandler(handler)
+            try:
+                handler.close()
+            except Exception:
+                pass
 
     logs_dir = Path(data_dir) / "logs"
     logs_dir.mkdir(parents=True, exist_ok=True)
@@ -77,7 +80,11 @@ def setup_logging(data_dir: Path, cfg: dict) -> logging.Logger:
     logger.addFilter(redact)
     file_handler.addFilter(redact)
     console_handler.addFilter(redact)
+    file_handler._autotl = True
+    console_handler._autotl = True
 
-    logger.addHandler(file_handler)
-    logger.addHandler(console_handler)
+    # 挂到 root，保证 src.* 模块的日志也进同一个文件；
+    # 只移除/添加带 _autotl 标记的 handler，不碰 pytest/caplog 的 handler。
+    root.addHandler(file_handler)
+    root.addHandler(console_handler)
     return logger

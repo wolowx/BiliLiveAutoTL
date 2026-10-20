@@ -151,9 +151,18 @@ def _confirm_or_check(cfg: dict, data: dict, uid: int, uname: str, notifier, int
     check_identity(data, uid, uname)
 
 
-async def ensure_login(cfg: dict, notifier, interactive: bool = True):
+async def ensure_login(
+    cfg: dict, notifier, interactive: bool = True, force_login: bool = False
+):
     """返回可用的 Credential；失败抛 LoginError。"""
-    data = load_credential_data(CRED_PATH)
+    if force_login:
+        try:
+            CRED_PATH.unlink(missing_ok=True)
+        except OSError:
+            pass
+        data = None
+    else:
+        data = load_credential_data(CRED_PATH)
     if data:
         cred = _make_credential(data)
         try:
@@ -193,7 +202,8 @@ def main() -> int:
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--login-only", action="store_true")
-    parser.parse_args()
+    parser.add_argument("--force", action="store_true", help="删除旧凭据并重新扫码")
+    args = parser.parse_args()
 
     try:
         cfg = load_config(ROOT)
@@ -204,7 +214,11 @@ def main() -> int:
     setup_logging(DATA_DIR, cfg)
     notifier = Notifier(cfg)
     try:
-        asyncio.run(ensure_login(cfg, notifier, interactive=True))
+        asyncio.run(
+            ensure_login(
+                cfg, notifier, interactive=True, force_login=args.force
+            )
+        )
     except LoginError as exc:
         log.error("登录失败：%s", exc)
         print(f"[login] 失败：{exc}", flush=True)

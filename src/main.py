@@ -65,6 +65,9 @@ class TranslationFatalError(PipelineError):
     pass
 
 
+_END = object()
+
+
 @dataclass
 class Deps:
     notifier: object
@@ -75,6 +78,7 @@ class Deps:
     room_monitor: object
     audio_source: Callable[[], AsyncIterator[bytes]]
     sleep: Callable[[float], Awaitable[None]]
+    fatal_event: asyncio.Event | None = None
 
 
 class Pipeline:
@@ -96,34 +100,108 @@ class Pipeline:
         )
         self.translation_failures = 0
         self.translation_cooldowns = 0
+        audio_cfg = config.get("audio") or {}
+        self.audio_stall_seconds = float(audio_cfg.get("stall_seconds", 5.0))
+        self.sample_rate = int(audio_cfg.get("sample_rate", 16000))
+        self.channels = int(audio_cfg.get("channels", 1))
 
     async def run(self) -> None:
+        queue: asyncio.Queue = asyncio.Queue(maxsize=8)
+        producer = asyncio.create_task(self._produce(queue))
+        try:
+            while True:
+                item = await queue.get()
+                if item is _END:
+                    for utterance in self.vad.flush():
+                        await self._handle(utterance)
+                    return
+                if isinstance(item, BaseException):
+                    raise item
+                for utterance in self.vad.feed(item):
+                    await self._handle(utterance)
+        finally:
+            producer.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await producer
+
+    async def _produce(self, queue: asyncio.Queue) -> None:
         attempts = 0
         while True:
+            delivered = 0.0
             try:
-                async for chunk in self.deps.audio_source():
-                    attempts = 0
-                    for utterance in self.vad.feed(chunk):
-                        await self._handle(utterance)
+                async for chunk in self._iter_audio():
+                    delivered += self._chunk_seconds(chunk)
+                    if delivered >= 10.0:
+                        # 只有持续健康音频才重置重连计数；单块抖动不会重置
+                        attempts = 0
+                    self._put_latest(queue, chunk)
+                live = await self._room_live()
+                if live is False:
+                    self._put_terminal(queue, _END)
+                    return
                 raise ConnectionError("直播流结束")
             except asyncio.CancelledError:
                 raise
-            except TranslationFatalError:
-                raise
-            except PipelineFatalError:
-                raise
             except Exception as exc:
+                live = await self._room_live()
+                if live is False:
+                    self._put_terminal(queue, _END)
+                    return
                 attempts += 1
+                log.warning("音频中断（%d/5），重连: %s", attempts, exc)
                 if attempts > 5:
                     self.deps.notifier.notify(
                         "pipeline_error",
                         "音频中断",
                         "直播流连续 5 次重连失败，退出",
                     )
-                    raise PipelineFatalError(str(exc)) from exc
-                delay = 2.0 ** (attempts - 1)
-                log.warning("音频中断（%d/5），%.0f 秒后重连: %s", attempts, delay, exc)
-                await self.deps.sleep(delay)
+                    self._put_terminal(queue, PipelineFatalError(str(exc)))
+                    return
+                await self.deps.sleep(2.0 ** (attempts - 1))
+
+    async def _iter_audio(self):
+        agen = self.deps.audio_source().__aiter__()
+        try:
+            while True:
+                try:
+                    chunk = await asyncio.wait_for(
+                        agen.__anext__(), timeout=self.audio_stall_seconds
+                    )
+                except StopAsyncIteration:
+                    return
+                yield chunk
+        finally:
+            with contextlib.suppress(Exception):
+                await agen.aclose()
+
+    async def _room_live(self) -> bool | None:
+        refresh = getattr(self.deps.room_monitor, "refresh", None)
+        if refresh is None:
+            return None
+        try:
+            return await refresh()
+        except Exception as exc:
+            log.warning("刷新直播间状态失败: %s", exc)
+            return None
+
+    def _chunk_seconds(self, chunk: bytes) -> float:
+        return len(chunk) / max(1, self.sample_rate * 2 * self.channels)
+
+    @staticmethod
+    def _put_latest(queue: asyncio.Queue, chunk: bytes) -> None:
+        if queue.full():
+            with contextlib.suppress(asyncio.QueueEmpty):
+                queue.get_nowait()
+        with contextlib.suppress(asyncio.QueueFull):
+            queue.put_nowait(chunk)
+
+    @staticmethod
+    def _put_terminal(queue: asyncio.Queue, item) -> None:
+        while not queue.empty():
+            with contextlib.suppress(asyncio.QueueEmpty):
+                queue.get_nowait()
+        with contextlib.suppress(asyncio.QueueFull):
+            queue.put_nowait(item)
 
     async def _handle(self, utterance) -> None:
         pcm = (utterance * 32767.0).clip(-32768, 32767).astype("<i2").tobytes()
@@ -202,6 +280,12 @@ async def run(config: dict, deps: Deps) -> int:
         notifier.notify("startup", "机器人已启动", "等待开播")
 
     sender_task = asyncio.create_task(deps.sender.run())
+    fatal_task = None
+    if getattr(deps, "fatal_event", None) is not None:
+        fatal_task = asyncio.create_task(deps.fatal_event.wait())
+
+    offline_task = None
+    pipeline_task = None
     try:
         live = await deps.room_monitor.wait_for_live()
         if not live:
@@ -210,41 +294,100 @@ async def run(config: dict, deps: Deps) -> int:
 
         notifier.notify("live_start", "主播开播了", "开始翻译")
         offline_task = asyncio.create_task(deps.room_monitor.wait_until_offline())
-        pipeline = Pipeline(config, deps)
-        pipeline_task = asyncio.create_task(pipeline.run())
+        pipeline_task = asyncio.create_task(Pipeline(config, deps).run())
 
+        wait_set = {sender_task, offline_task, pipeline_task}
+        if fatal_task is not None:
+            wait_set.add(fatal_task)
         done, pending = await asyncio.wait(
-            {sender_task, offline_task, pipeline_task},
-            return_when=asyncio.FIRST_COMPLETED,
+            wait_set, return_when=asyncio.FIRST_COMPLETED
         )
-        for task in pending:
-            task.cancel()
-        await asyncio.gather(*pending, return_exceptions=True)
 
-        if pipeline_task in done:
-            exc = _task_exception(pipeline_task)
+        if fatal_task is not None and fatal_task in done:
+            log.error("看门狗耗尽重试，停止")
+            notifier.notify(
+                "pipeline_error", "组件停止", "看门狗连续重启失败，机器人停止"
+            )
+            await _cancel_tasks(pending)
+            return 5
+
+        if sender_task in done:
+            exc = _task_exception(sender_task)
+            if exc is not None:
+                log.error("发送队列异常: %s", exc)
+                await _cancel_tasks(pending)
+                return 5
+            code = int(getattr(deps.sender, "exit_code", 0) or 0)
+            await _cancel_tasks(pending)
+            return code
+
+        if offline_task in done:
+            exc = _task_exception(offline_task)
+            if exc is not None:
+                log.error("直播间状态异常: %s", exc)
+                notifier.notify(
+                    "pipeline_error",
+                    "直播间状态异常",
+                    f"{type(exc).__name__}: {exc}",
+                )
+                await _cancel_tasks(pending)
+                return 5
+            notifier.notify("live_end", "主播下播", "机器人退出")
+            await _cancel_tasks(pending)
+            return int(getattr(deps.sender, "exit_code", 0) or 0)
+
+        # 管线结束
+        exc = _task_exception(pipeline_task)
+        if exc is not None:
             if isinstance(exc, TranslationFatalError):
+                await _cancel_tasks(pending)
                 return 7
             if isinstance(exc, PipelineFatalError):
+                await _cancel_tasks(pending)
                 return 5
-            if exc is not None:
-                log.error("管线异常: %s", exc)
-                return 5
+            log.error("管线异常: %s", exc)
+            await _cancel_tasks(pending)
+            return 5
+
+        # 直播流正常结束：不要立刻退出，等房间状态机走完 10 分钟下播宽限；
+        # 等待期间发送队列/看门狗仍可能先结束，不能只等 offline_task
+        log.info("直播流结束，等待下播确认")
+        wait_set = {sender_task, offline_task}
+        if fatal_task is not None:
+            wait_set.add(fatal_task)
+        done, _ = await asyncio.wait(
+            wait_set, return_when=asyncio.FIRST_COMPLETED
+        )
+
+        if fatal_task is not None and fatal_task in done:
+            log.error("看门狗耗尽重试，停止")
+            notifier.notify(
+                "pipeline_error", "组件停止", "看门狗连续重启失败，机器人停止"
+            )
+            return 5
 
         if sender_task in done:
             exc = _task_exception(sender_task)
             if exc is not None:
                 log.error("发送队列异常: %s", exc)
                 return 5
-            code = int(getattr(deps.sender, "exit_code", 0) or 0)
-            if code:
-                return code
+            return int(getattr(deps.sender, "exit_code", 0) or 0)
 
-        if offline_task in done:
-            notifier.notify("live_end", "主播下播", "机器人退出")
-
+        exc = _task_exception(offline_task)
+        if exc is not None:
+            log.error("直播间状态异常: %s", exc)
+            notifier.notify(
+                "pipeline_error",
+                "直播间状态异常",
+                f"{type(exc).__name__}: {exc}",
+            )
+            return 5
+        notifier.notify("live_end", "主播下播", "机器人退出")
         return int(getattr(deps.sender, "exit_code", 0) or 0)
     finally:
+        for task in (offline_task, pipeline_task, fatal_task):
+            if task is not None and not task.done():
+                task.cancel()
         with contextlib.suppress(Exception):
             await deps.sender.stop()
         try:
@@ -253,6 +396,19 @@ async def run(config: dict, deps: Deps) -> int:
             sender_task.cancel()
         except Exception:
             pass
+        for task in (offline_task, pipeline_task, fatal_task):
+            if task is not None:
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await task
+
+
+async def _cancel_tasks(tasks) -> None:
+    tasks = list(tasks)
+    for task in tasks:
+        if not task.done():
+            task.cancel()
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def _task_exception(task) -> BaseException | None:
@@ -265,30 +421,57 @@ def _task_exception(task) -> BaseException | None:
 
 
 class AsrService:
-    """让看门狗可以替换掉死掉的 ASR 子进程。"""
+    """让看门狗可以替换掉死掉/卡死的 ASR 子进程。"""
 
-    def __init__(self, cfg: dict):
+    def __init__(
+        self,
+        cfg: dict,
+        heartbeat_interval: float = 10.0,
+        heartbeat_timeout: float = 5.0,
+    ):
         self.cfg = cfg
         self.proc = None
         self.client = None
+        self.heartbeat_interval = float(heartbeat_interval)
+        self.heartbeat_timeout = float(heartbeat_timeout)
+        self._heartbeat_task: asyncio.Task | None = None
+        self._transcribe_failures = 0
 
-    def start(self) -> None:
+    def _start_process(self) -> None:
         self.proc = start_asr_worker(self.cfg)
         self.client = AsrClient("127.0.0.1", self.proc.asr_port, timeout=60)
+
+    def start(self) -> None:
+        self._start_process()
+        self._heartbeat_task = asyncio.create_task(self._heartbeat())
 
     async def transcribe(self, pcm: bytes) -> str:
         if self.client is None:
             raise AsrError("ASR 未启动")
-        return await self.client.transcribe(pcm)
+        try:
+            result = await self.client.transcribe(pcm)
+            self._transcribe_failures = 0
+            return result
+        except Exception:
+            self._transcribe_failures += 1
+            if self._transcribe_failures >= 3:
+                await self.restart()
+                self._transcribe_failures = 0
+            raise
 
     def alive(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
 
-    def restart(self) -> None:
-        self.stop()
-        self.start()
+    async def restart(self) -> None:
+        current = asyncio.current_task()
+        await asyncio.to_thread(self._stop_process)
+        await asyncio.to_thread(self._start_process)
+        if self._heartbeat_task is not current:
+            if self._heartbeat_task is not None:
+                self._heartbeat_task.cancel()
+            self._heartbeat_task = asyncio.create_task(self._heartbeat())
 
-    def stop(self) -> None:
+    def _stop_process(self) -> None:
         proc = self.proc
         self.proc = None
         self.client = None
@@ -301,19 +484,32 @@ class AsrService:
             with contextlib.suppress(Exception):
                 proc.kill()
 
+    def stop(self) -> None:
+        if self._heartbeat_task is not None:
+            self._heartbeat_task.cancel()
+            self._heartbeat_task = None
+        self._stop_process()
 
-def _send_ok(result) -> bool:
-    if not isinstance(result, dict):
-        return False
-    if result.get("code") == 0:
-        return True
-    extra = (result.get("mode_info") or {}).get("extra") or ""
-    if extra:
-        try:
-            return json.loads(extra).get("send_from_me") is True
-        except Exception:
-            return False
-    return False
+    async def _heartbeat(self) -> None:
+        misses = 0
+        while True:
+            await asyncio.sleep(self.heartbeat_interval)
+            client = self.client
+            if client is None:
+                continue
+            try:
+                await asyncio.wait_for(
+                    client.ping(), timeout=self.heartbeat_timeout
+                )
+                misses = 0
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                misses += 1
+                log.warning("ASR 心跳失败（%d/3）: %s", misses, exc)
+                if misses >= 3:
+                    await self.restart()
+                    misses = 0
 
 
 def _classify_send_error(exc: Exception) -> Exception:
@@ -373,8 +569,22 @@ async def async_main() -> int:
                 result = await room.send_danmaku(danmaku=Danmaku(text=text))
             except Exception as exc:
                 raise _classify_send_error(exc) from exc
-            if not _send_ok(result):
-                raise SendTransientError("发送返回没有成功标志")
+
+            code = result.get("code") if isinstance(result, dict) else None
+            marker = None
+            if isinstance(result, dict):
+                extra = (result.get("mode_info") or {}).get("extra") or ""
+                if extra:
+                    try:
+                        marker = json.loads(extra).get("send_from_me")
+                    except Exception:
+                        marker = None
+            log.info("发送返回: code=%s send_from_me=%s", code, marker)
+
+            if not isinstance(result, dict):
+                raise SendTransientError("发送返回格式异常")
+            if code not in (None, 0):
+                raise SendTransientError(f"发送返回 code={code}")
 
         sender = DanmakuSender(cfg, send_danmaku, notifier)
         transcript = TranscriptLogger(
@@ -415,6 +625,7 @@ async def async_main() -> int:
                     with contextlib.suppress(Exception):
                         proc.kill()
 
+        watchdog = Watchdog(notifier)
         deps = Deps(
             notifier=notifier,
             transcript=transcript,
@@ -424,9 +635,9 @@ async def async_main() -> int:
             room_monitor=room_monitor,
             audio_source=audio_source,
             sleep=asyncio.sleep,
+            fatal_event=watchdog.fatal,
         )
 
-        watchdog = Watchdog(notifier)
         watchdog.register("asr", asr_service.alive, asr_service.restart)
         watchdog_task = asyncio.create_task(watchdog.run())
         sleep_guard.start()

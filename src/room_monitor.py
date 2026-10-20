@@ -59,6 +59,7 @@ class RoomMonitor:
 
         self._api_error_count = 0
         self._api_error_since: float | None = None
+        self.last_live: bool | None = None
 
     @staticmethod
     def _extract_live(info: dict) -> bool:
@@ -95,7 +96,16 @@ class RoomMonitor:
 
         self._api_error_count = 0
         self._api_error_since = None
-        return self._extract_live(info)
+        live = self._extract_live(info)
+        self.last_live = live
+        return live
+
+    async def refresh(self) -> bool | None:
+        """主动查一次直播状态（供管线判断是否只是下播）。"""
+        live = await self._poll()
+        if live is not None:
+            self.last_live = live
+        return live
 
     async def wait_for_live(self) -> bool:
         start = self.clock()

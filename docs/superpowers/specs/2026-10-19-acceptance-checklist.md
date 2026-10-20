@@ -8,7 +8,7 @@
 ## 已完成（有证据）
 
 - [x] **Milestone 0**：小号通过 `LiveRoom.send_danmaku` 在测试房间 24481463 成功发送 2 条测试弹幕；用户确认在直播间看到（2026-10-19）
-- [x] **单元测试**：`.venv\Scripts\python.exe -m pytest -q` → 95 passed
+- [x] **单元测试**：`.venv\Scripts\python.exe -m pytest -q` → 109 passed
 - [x] **TV 端二维码登录**：Web 端在 bilibili-api-python 17.4.2 缺 SESSDATA，TV 端可用（2026-10-19 实测）
 - [x] **DeepSeek 思考关闭**：`extra_body={"thinking":{"type":"disabled"}}` 后真实翻译返回非空（2026-10-20 实测，897ms）
 - [x] **SenseVoice 子进程**：真实模型加载成功；PCM 请求/响应协议通过冒烟（2026-10-20）
@@ -30,10 +30,10 @@
 
 ## 验收方法
 
-1. 把 `config.json` 的 `room_id` 设为 24481463，`dry_run` 设为 `true`，启动 `start_bot.bat`
+1. 把 `用户设置.ini` 的 `直播间号` 设为 24481463、`试运行` 设为 `是`，启动 `start_bot.bat`
 2. 用测试房间开播（或等主播开播），确认日志里出现原文/译文，且没有调用发送 API
-3. 把 `dry_run` 改成 `false`，在测试房间真实发 3~5 条；确认直播间看到、长度/分段正确
-4. 切到正式房间 21399689，重复一次
+3. 把 `用户设置.ini` 的 `试运行` 改成 `否`，在测试房间真实发 3~5 条；确认直播间看到、长度/分段正确
+4. 把 `用户设置.ini` 的 `直播间号` 改成 21399689，重复一次
 5. 观察一场完整直播（含下播），确认 10 分钟后自动退出
 6. 用任务管理器观察内存；用日志确认没有重复发送
 7. 验收前后对比 `E:\LiveTranslate` 和 `E:\BiliDanmakuBridge` 的文件修改时间/哈希（应为空）
