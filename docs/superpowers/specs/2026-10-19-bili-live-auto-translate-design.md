@@ -323,11 +323,10 @@ if errorlevel 1 pause
 `asr_worker.py`（放在新项目 `src/` 下，用现有 venv 的 Python 运行）：
 
 - 启动参数：`--model <path> --device cuda:0 --port <port>`。
-- 加载：
-  ```python
-  from funasr import AutoModel
-  model = AutoModel(model=model_path, device=device, disable_update=True)
-  ```
+- 加载（2026-10-20 冒烟实测）：
+  - `model_path` 可能是 ModelScope 的模型根目录（`iic--SenseVoiceSmall/`），真正快照在 `snapshots/*` 下，加载前自动解析到快照目录；
+  - `AutoModel(model=snapshot, device=device, disable_update=True, trust_remote_code=True, hub="ms")`；
+  - **不要用 `fp16=True`**：FunASR 的 fbank 输出是 float32，和半精度权重不匹配，会报 `mat1 and mat2 must have the same dtype`；用 fp32，SenseVoice Small 在 GPU 上仍然够快。
 - 模型路径默认：
   `E:\LiveTranslate\models\modelscope\models\iic--SenseVoiceSmall`
 - 语言固定 `ja`，`use_itn=True`。

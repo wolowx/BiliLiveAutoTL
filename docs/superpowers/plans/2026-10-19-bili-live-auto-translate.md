@@ -439,7 +439,8 @@ def test_clean_sensevoice_text_strips_tags(): ...
 - `asr_client.py`：`asyncio.open_connection`；按长度帧发送；读一行 JSON；超时 `asyncio.wait_for`；错误转 `AsrError`。
 - `asr_worker.py`：
   - `--model`、`--device`、`--port`；
-  - `AutoModel(model=..., device=..., disable_update=True)`；
+  - 先把模型根目录解析到 `snapshots/*` 快照；
+  - `AutoModel(model=snapshot, device=..., disable_update=True, trust_remote_code=True, hub="ms")`；不要传 `fp16=True`（fbank 是 float32，会和半精度权重 dtype 冲突）；
   - 加载后打印 `READY <port>`；
   - 每请求调 `model.generate(input=audio_float32, language="ja", use_itn=True, batch_size_s=60)`；
   - 清理标签；返回 JSON。
