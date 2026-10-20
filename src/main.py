@@ -436,6 +436,7 @@ class AsrService:
         self.heartbeat_timeout = float(heartbeat_timeout)
         self._heartbeat_task: asyncio.Task | None = None
         self._transcribe_failures = 0
+        self._restart_lock = asyncio.Lock()
 
     def _start_process(self) -> None:
         self.proc = start_asr_worker(self.cfg)
@@ -463,13 +464,15 @@ class AsrService:
         return self.proc is not None and self.proc.poll() is None
 
     async def restart(self) -> None:
-        current = asyncio.current_task()
-        await asyncio.to_thread(self._stop_process)
-        await asyncio.to_thread(self._start_process)
-        if self._heartbeat_task is not current:
-            if self._heartbeat_task is not None:
-                self._heartbeat_task.cancel()
-            self._heartbeat_task = asyncio.create_task(self._heartbeat())
+        # 看门狗、心跳、转写失败都可能触发重启；串行化避免同时拉起两个子进程
+        async with self._restart_lock:
+            current = asyncio.current_task()
+            await asyncio.to_thread(self._stop_process)
+            await asyncio.to_thread(self._start_process)
+            if self._heartbeat_task is not current:
+                if self._heartbeat_task is not None:
+                    self._heartbeat_task.cancel()
+                self._heartbeat_task = asyncio.create_task(self._heartbeat())
 
     def _stop_process(self) -> None:
         proc = self.proc

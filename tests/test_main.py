@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
 import asyncio
+import time
 
 import numpy as np
 
-from src.main import Deps, run
+from src.main import AsrService, Deps, run
 from src.room_monitor import RoomMonitorError
 from src.translator import TranslationAuthError, TranslationError
 
@@ -369,6 +370,30 @@ async def test_stream_end_exits_when_sender_stops_during_grace():
     )
     code = await asyncio.wait_for(run(make_cfg(), deps), timeout=2)
     assert code == 6
+
+
+async def test_asr_restart_is_serialized(monkeypatch):
+    svc = AsrService({})
+    events = []
+
+    def stop():
+        events.append("stop-start")
+        time.sleep(0.01)
+        events.append("stop-end")
+
+    def start():
+        events.append("start-start")
+        time.sleep(0.01)
+        events.append("start-end")
+
+    monkeypatch.setattr(svc, "_stop_process", stop)
+    monkeypatch.setattr(svc, "_start_process", start)
+
+    await asyncio.gather(svc.restart(), svc.restart())
+    svc.stop()
+
+    cycle = ["stop-start", "stop-end", "start-start", "start-end"]
+    assert events[:8] == cycle * 2
 
 
 async def test_watchdog_fatal_event_returns_5():
