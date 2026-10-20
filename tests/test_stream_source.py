@@ -20,6 +20,18 @@ class FakeRoom:
         return self.info
 
 
+class FakeRoomV2(FakeRoom):
+    def __init__(self, v2_info=None, v1_info=None, v2_error=None):
+        super().__init__(v1_info or {})
+        self.v2_info = v2_info
+        self.v2_error = v2_error
+
+    async def get_room_play_info_v2(self):
+        if self.v2_error is not None:
+            raise self.v2_error
+        return self.v2_info
+
+
 def test_ffmpeg_cmd_is_audio_only_and_low_latency():
     cmd = build_ffmpeg_cmd(
         "ffmpeg",
@@ -32,6 +44,11 @@ def test_ffmpeg_cmd_is_audio_only_and_low_latency():
     assert cmd[-1] == "pipe:1"
     assert "-fflags" in cmd
     assert "nobuffer" in cmd
+    headers = cmd[cmd.index("-headers") + 1]
+    assert "Referer: https://live.bilibili.com/" in headers
+    assert "User-Agent:" in headers
+    assert "-probesize" not in cmd
+    assert "-analyzeduration" not in cmd
 
 
 def test_ffmpeg_cmd_without_low_latency_omits_flags():
@@ -42,6 +59,7 @@ def test_ffmpeg_cmd_without_low_latency_omits_flags():
     )
     assert "-fflags" not in cmd
     assert "-vn" in cmd
+    assert "-headers" in cmd
 
 
 async def test_get_audio_url_prefers_dash_audio():
@@ -97,6 +115,52 @@ async def test_get_audio_url_falls_back_to_flv():
 async def test_get_audio_url_raises_when_missing():
     with pytest.raises(StreamError):
         await get_audio_url(FakeRoom({}), None)
+
+
+async def test_get_audio_url_prefers_v2_interface():
+    v2 = {
+        "playurl_info": {
+            "playurl": {
+                "stream": [
+                    {
+                        "protocol_name": "http_stream",
+                        "format": [
+                            {
+                                "format_name": "flv",
+                                "codec": [
+                                    {
+                                        "base_url": "/live/new.flv",
+                                        "url_info": [
+                                            {
+                                                "host": "https://host.example",
+                                                "extra": "?token=2",
+                                            }
+                                        ],
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ]
+            }
+        }
+    }
+    room = FakeRoomV2(
+        v2_info=v2,
+        v1_info={"play_url": "https://old.example/old.flv"},
+    )
+    assert (
+        await get_audio_url(room, None)
+        == "https://host.example/live/new.flv?token=2"
+    )
+
+
+async def test_get_audio_url_falls_back_to_v1_when_v2_fails():
+    room = FakeRoomV2(
+        v2_error=RuntimeError("v2 down"),
+        v1_info={"play_url": "https://old.example/old.flv"},
+    )
+    assert await get_audio_url(room, None) == "https://old.example/old.flv"
 
 
 class FakeStdout:

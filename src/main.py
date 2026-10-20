@@ -7,6 +7,8 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
+import subprocess
 import sys
 import time
 from dataclasses import dataclass
@@ -148,7 +150,9 @@ class Pipeline:
                     self._put_terminal(queue, _END)
                     return
                 attempts += 1
-                log.warning("音频中断（%d/5），重连: %s", attempts, exc)
+                log.warning(
+                    "音频中断（%d/5），重连: %s", min(attempts, 5), exc
+                )
                 if attempts > 5:
                     self.deps.notifier.notify(
                         "pipeline_error",
@@ -480,8 +484,23 @@ class AsrService:
         self.client = None
         if proc is None:
             return
+        # Windows 的 venv python.exe 是启动器，真正跑模型的是它的子进程；
+        # 只 terminate 启动器会留下占着显存的孤儿进程，必须按进程树结束。
+        if os.name == "nt":
+            try:
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=5,
+                    check=False,
+                )
+            except Exception:
+                pass
+        if proc.poll() is None:
+            with contextlib.suppress(Exception):
+                proc.terminate()
         with contextlib.suppress(Exception):
-            proc.terminate()
             proc.wait(timeout=5)
         if proc.poll() is None:
             with contextlib.suppress(Exception):
@@ -664,7 +683,7 @@ async def async_main() -> int:
             await watchdog.stop()
         if watchdog_task is not None:
             watchdog_task.cancel()
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(asyncio.CancelledError, Exception):
                 await watchdog_task
         if asr_service is not None:
             asr_service.stop()

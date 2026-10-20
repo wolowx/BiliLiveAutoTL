@@ -11,6 +11,14 @@ class StreamError(Exception):
     pass
 
 
+# B站 CDN 会拒绝不带 Referer/UA 的请求（实测 403）；这两个头对所有直播间通用。
+_HTTP_HEADERS = (
+    "Referer: https://live.bilibili.com/\r\n"
+    "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36\r\n"
+)
+
+
 def resolve_ffmpeg(cfg: dict) -> str:
     path = str((cfg or {}).get("ffmpeg_path") or "").strip()
     if path:
@@ -33,17 +41,12 @@ def build_ffmpeg_cmd(ffmpeg: str, url: str, audio_cfg: dict) -> list[str]:
 
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "warning", "-nostdin"]
     if low_latency:
-        cmd += [
-            "-fflags",
-            "nobuffer",
-            "-flags",
-            "low_delay",
-            "-probesize",
-            "32",
-            "-analyzeduration",
-            "0",
-        ]
+        # 不要用 probesize=32/analyzeduration=0：FLV 会因帧数不足直接
+        # “Output file does not contain any stream”（2026-10-20 实测）。
+        cmd += ["-fflags", "nobuffer", "-flags", "low_delay"]
     cmd += [
+        "-headers",
+        _HTTP_HEADERS,
         "-i",
         url,
         "-vn",
@@ -140,7 +143,22 @@ def _find_stream_url(info: dict) -> str | None:
 
 
 async def get_audio_url(room, credential) -> str:
-    """从 LiveRoom 的播放信息里取音频地址：优先 DASH 音频，其次 FLV/HLS。"""
+    """从 LiveRoom 的播放信息里取音频地址。
+
+    优先新版 v2 接口：老接口 ``get_room_play_info`` 在部分房间只返回
+    ``play_url=None``（2026-10-20 正式房间实测），v2 才会给出 playurl_info。
+    """
+    v2 = getattr(room, "get_room_play_info_v2", None)
+    if callable(v2):
+        try:
+            info = await v2()
+        except Exception:
+            info = None
+        if isinstance(info, dict):
+            url = _find_dash_url(info) or _find_stream_url(info)
+            if url:
+                return url
+
     try:
         info = await room.get_room_play_info()
     except Exception as exc:

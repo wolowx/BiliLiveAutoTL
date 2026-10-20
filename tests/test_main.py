@@ -372,6 +372,43 @@ async def test_stream_end_exits_when_sender_stops_during_grace():
     assert code == 6
 
 
+async def test_asr_stop_kills_process_tree(monkeypatch):
+    import src.main as main_mod
+
+    calls = []
+
+    class FakeProc:
+        pid = 4321
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            calls.append("terminate")
+
+        def kill(self):
+            calls.append("kill")
+
+        def wait(self, timeout=None):
+            calls.append(("wait", timeout))
+            return 0
+
+    def fake_run(args, **kwargs):
+        calls.append(list(args))
+
+    monkeypatch.setattr(main_mod.os, "name", "nt")
+    monkeypatch.setattr(main_mod.subprocess, "run", fake_run)
+
+    svc = AsrService({})
+    svc.proc = FakeProc()
+    svc._stop_process()
+
+    assert svc.proc is None
+    assert calls[0][:5] == ["taskkill", "/F", "/T", "/PID", "4321"]
+    assert "terminate" in calls
+    assert "kill" in calls
+
+
 async def test_asr_restart_is_serialized(monkeypatch):
     svc = AsrService({})
     events = []
