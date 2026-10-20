@@ -580,6 +580,7 @@ async def test_429_raises_transient_error(): ...
 - [ ] **Step 3: 实现**
 
 - 用 `openai.AsyncOpenAI(api_key=..., base_url=...)`；
+- `thinking_style=deepseek` 时传 `extra_body={"thinking":{"type":"disabled"}}`；否则 deepseek-flash 可能返回空正文（2026-10-20 实测）；
 - system prompt 来自 config；context 按 `context_turns` 追加 user/assistant；
 - `timeout` 用 `asyncio.wait_for`；
 - 401/403/无效模型 → `TranslationAuthError`；429/超时/5xx/网络 → `TranslationError`（429 带 `retry_after` 属性，主流程据此退避）；

@@ -68,6 +68,7 @@ DEFAULTS: dict = {
         "context_turns": 3,
         "max_tokens": 512,
         "temperature": 0.3,
+        "thinking_style": "deepseek",
         "auth_error_is_fatal": True,
         "failure_cooldown_seconds": 60,
         "max_cooldowns": 3,

@@ -348,6 +348,7 @@ if errorlevel 1 pause
   - `timeout_seconds`: 15
   - `max_tokens`: 512
   - `temperature`: 0.3
+  - `thinking_style`: `deepseek` —— 请求体加 `extra_body={"thinking":{"type":"disabled"}}`；否则 deepseek-flash 可能把 token 花在思考上、正文为空（2026-10-20 实测）
 - API Key 放在新项目的 `config.json`，**不读取也不修改** `user_settings.json` 作为运行时依赖；首次配置可以由用户手动复制，或由 `init_config.py` 只读读取现有文件预填（可选，实现者决定）。
 - 系统提示词：以现有 LiveTranslate 的日语→中文提示词为基础，明确：
   - 只输出译文，不解释、不加引号；
@@ -522,6 +523,7 @@ data/
     "context_turns": 3,
     "max_tokens": 512,
     "temperature": 0.3,
+    "thinking_style": "deepseek",
     "auth_error_is_fatal": true,
     "failure_cooldown_seconds": 60,
     "max_cooldowns": 3,
