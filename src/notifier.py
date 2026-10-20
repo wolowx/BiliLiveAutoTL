@@ -19,6 +19,7 @@ ALLOWED_EVENTS = {
     "live_end",
     "auth_error",
     "send_failure",
+    "send_stopped",
     "pipeline_error",
     "dry_run",
     "translation_failure",

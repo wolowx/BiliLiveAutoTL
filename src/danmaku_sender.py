@@ -80,8 +80,12 @@ class DanmakuSender:
 
         self.exit_code = 0
         self.sent_count = 0
-        self.consecutive_failures = 0
+        self.send_failure_count = 0
         self.cooldown_count = 0
+
+    @property
+    def consecutive_failures(self) -> int:
+        return self.send_failure_count
 
     async def enqueue(self, text: str) -> None:
         if self._stopped:
@@ -168,12 +172,12 @@ class DanmakuSender:
             return
 
         try:
-            await self.send_func(msg.text)
+            await self._attempt_send(msg.text)
         except SendAuthError as exc:
             log.error("发送认证失败: %s", exc)
             self.exit_code = 3
             self._notify(
-                "send_failure",
+                "auth_error",
                 "弹幕发送失败",
                 "小号登录/权限失效，机器人已停止",
             )
@@ -182,13 +186,66 @@ class DanmakuSender:
             return
         except SendTransientError as exc:
             log.warning("发送临时失败: %s", exc)
-            self.consecutive_failures += 1
+            self.send_failure_count += 1
+            if self.send_failure_count >= 5:
+                await self._enter_cooldown()
             return
         else:
-            self.consecutive_failures = 0
+            self.send_failure_count = 0
             self.sent_count += 1
 
         self._last_send_at = self.clock()
+
+    async def _attempt_send(self, text: str) -> None:
+        last_exc: SendTransientError | None = None
+        for attempt in range(self.retry_count + 1):
+            try:
+                await self.send_func(text)
+                return
+            except SendAuthError:
+                raise
+            except SendTransientError as exc:
+                last_exc = exc
+                if attempt < self.retry_count:
+                    backoff = 2.0 ** attempt
+                    log.warning(
+                        "发送重试 %d/%d，%.0f 秒后重试: %s",
+                        attempt + 1,
+                        self.retry_count,
+                        backoff,
+                        exc,
+                    )
+                    await self.sleep(backoff)
+        raise last_exc or SendTransientError("发送失败")
+
+    async def _enter_cooldown(self) -> None:
+        self.cooldown_count += 1
+        self.send_failure_count = 0
+        if self.cooldown_count >= self.max_cooldowns:
+            self.exit_code = 6
+            self._notify(
+                "send_stopped",
+                "弹幕发送停止",
+                "发送持续被限制，已停止",
+            )
+            log.error("发送连续被限制，停止（cooldown=%d）", self.cooldown_count)
+            self._stopped = True
+            self._event.set()
+            return
+
+        self._notify(
+            "send_failure",
+            "弹幕发送暂停",
+            f"发送连续失败，暂停 {int(self.failure_cooldown)} 秒",
+        )
+        log.warning(
+            "发送连续失败，进入冷却 %.0f 秒（第 %d/%d 次）",
+            self.failure_cooldown,
+            self.cooldown_count,
+            self.max_cooldowns,
+        )
+        await self.sleep(self.failure_cooldown)
+        self.send_failure_count = 0
 
     def _notify(self, event: str, title: str, message: str) -> None:
         if not self.notifier:

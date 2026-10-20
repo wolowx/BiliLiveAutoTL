@@ -2,7 +2,11 @@
 import asyncio
 import random
 
-from src.danmaku_sender import DanmakuSender
+from src.danmaku_sender import (
+    DanmakuSender,
+    SendAuthError,
+    SendTransientError,
+)
 
 
 class FakeClock:
@@ -150,3 +154,109 @@ async def test_pipeline_age_drops_stale():
     clock.t = 31.0
     await run_sender(sender)
     assert rec.sent == []
+
+
+class AlwaysAuthFail:
+    async def __call__(self, text):
+        raise SendAuthError("auth")
+
+
+class AlwaysTransientFail:
+    async def __call__(self, text):
+        raise SendTransientError("boom")
+
+
+class Flaky:
+    async def __call__(self, text):
+        if "fail" in text:
+            raise SendTransientError("boom")
+
+
+async def test_auth_error_sets_exit_code_3_and_stops():
+    clock = FakeClock()
+    notifier = FakeNotifier()
+    sender = DanmakuSender(
+        make_cfg(),
+        AlwaysAuthFail(),
+        notifier,
+        clock=clock,
+        sleep=clock.sleep,
+        rng=random.Random(0),
+    )
+    task = asyncio.create_task(sender.run())
+    await sender.enqueue("测试")
+    await asyncio.wait_for(task, 2)
+    assert sender.exit_code == 3
+    assert any(call[0][0] == "auth_error" for call in notifier.calls)
+
+
+async def test_five_transient_failures_enter_300s_cooldown():
+    clock = FakeClock()
+    notifier = FakeNotifier()
+    sender = DanmakuSender(
+        make_cfg(),
+        AlwaysTransientFail(),
+        notifier,
+        clock=clock,
+        sleep=clock.sleep,
+        rng=random.Random(0),
+    )
+    task = asyncio.create_task(sender.run())
+    for i in range(5):
+        await sender.enqueue(f"失败{i}")
+    await sender.wait_idle()
+    await sender.stop()
+    await asyncio.wait_for(task, 2)
+    assert sender.cooldown_count == 1
+    assert sender.send_failure_count == 0
+    assert sender.exit_code == 0
+    assert any(
+        call[0][0] == "send_failure" and "暂停" in call[0][2]
+        for call in notifier.calls
+    )
+
+
+async def test_three_cooldowns_set_exit_code_6():
+    clock = FakeClock()
+    notifier = FakeNotifier()
+    sender = DanmakuSender(
+        make_cfg(),
+        AlwaysTransientFail(),
+        notifier,
+        clock=clock,
+        sleep=clock.sleep,
+        rng=random.Random(0),
+    )
+    task = asyncio.create_task(sender.run())
+    # 每次冷却后重新来 5 条新消息；冷却期间不补发旧消息（旧消息会过期被丢弃）
+    for group in range(3):
+        for i in range(5):
+            await sender.enqueue(f"失败{group}-{i}")
+        await sender.wait_idle()
+    await asyncio.wait_for(task, 5)
+    assert sender.cooldown_count == 3
+    assert sender.exit_code == 6
+    assert any(call[0][0] == "send_stopped" for call in notifier.calls)
+
+
+async def test_success_resets_consecutive_failures():
+    clock = FakeClock()
+    sender = DanmakuSender(
+        make_cfg(),
+        Flaky(),
+        FakeNotifier(),
+        clock=clock,
+        sleep=clock.sleep,
+        rng=random.Random(0),
+    )
+    task = asyncio.create_task(sender.run())
+    for i in range(4):
+        await sender.enqueue(f"fail {i}")
+    await sender.enqueue("ok")
+    for i in range(4):
+        await sender.enqueue(f"fail {i + 4}")
+    await sender.wait_idle()
+    await sender.stop()
+    await asyncio.wait_for(task, 2)
+    assert sender.cooldown_count == 0
+    assert sender.send_failure_count == 4

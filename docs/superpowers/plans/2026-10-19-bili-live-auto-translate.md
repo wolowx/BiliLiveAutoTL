@@ -674,9 +674,9 @@ async def test_success_resets_consecutive_failures(): ...
 
 - [ ] **Step 3: 实现**
 
-- `SendAuthError`：`notifier.notify("send_failure", ...)`，`exit_code=3`，停止 worker。
+- `SendAuthError`：`notifier.notify("auth_error", ...)`，`exit_code=3`，停止 worker。
 - `SendTransientError`：重试 `retry_count` 次（1s/2s 退避）；仍失败累计；连续 5 条 → 进入 `send_failure_cooldown_seconds`（300s）冷却，通知“发送连续失败，暂停 5 分钟”；冷却后继续。
-- 一场累计 3 次冷却 → `exit_code=6`，通知“发送持续被限制，已停止”，停止。
+- 一场累计 3 次冷却 → `notifier.notify("send_stopped", ...)`，`exit_code=6`，停止。
 - 成功发送会重置连续失败计数。
 
 - [ ] **Step 4: 运行通过并提交**
