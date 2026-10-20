@@ -1,0 +1,226 @@
+# -*- coding: utf-8 -*-
+import json
+from pathlib import Path
+
+import pytest
+
+from src.settings_store import (
+    SettingsError,
+    ensure_file,
+    parse_settings,
+    prompt_path,
+    prompt_value,
+    read_api_key,
+    read_ini,
+    read_text,
+    update_ini,
+    write_api_key,
+    write_text,
+)
+
+
+def write_ini(tmp_path, text):
+    path = tmp_path / "用户设置.ini"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_read_ini_returns_sections_and_values(tmp_path):
+    path = write_ini(tmp_path, "[运行]\n试运行 = 是\n[弹幕]\n最大字数 = 40\n")
+    assert read_ini(path) == {"运行": {"试运行": "是"}, "弹幕": {"最大字数": "40"}}
+
+
+def test_read_ini_missing_file_raises(tmp_path):
+    with pytest.raises(SettingsError):
+        read_ini(tmp_path / "missing.ini")
+
+
+def test_update_ini_preserves_comments_and_unknown_keys(tmp_path):
+    path = write_ini(
+        tmp_path,
+        "# 顶部注释\n[运行]\n# 试运行说明\n试运行 = 是\n未知项 = 保留\n\n"
+        "[弹幕]\n最大字数 = 40\n",
+    )
+    update_ini(path, {("运行", "试运行"): "否", ("弹幕", "最大字数"): "30"})
+    text = path.read_text(encoding="utf-8")
+    assert "# 顶部注释" in text
+    assert "# 试运行说明" in text
+    assert "未知项 = 保留" in text
+    assert "试运行 = 否" in text
+    assert "最大字数 = 30" in text
+
+
+def test_update_ini_inserts_missing_key_in_existing_section(tmp_path):
+    path = write_ini(tmp_path, "[弹幕]\n最大字数 = 40\n\n[运行]\n试运行 = 是\n")
+    update_ini(path, {("弹幕", "最小字数"): "2"})
+    text = path.read_text(encoding="utf-8")
+    assert "最小字数 = 2" in text
+    assert text.index("最小字数 = 2") < text.index("[运行]")
+
+
+def test_update_ini_creates_missing_section(tmp_path):
+    path = write_ini(tmp_path, "[运行]\n试运行 = 是\n")
+    update_ini(path, {("识别", "能量阈值百分比"): "10"})
+    text = path.read_text(encoding="utf-8")
+    assert "[识别]" in text
+    assert "能量阈值百分比 = 10" in text
+
+
+def test_update_ini_creates_file_if_missing(tmp_path):
+    path = tmp_path / "用户设置.ini"
+    update_ini(path, {("运行", "试运行"): "是"})
+    assert read_ini(path)["运行"]["试运行"] == "是"
+
+
+def test_update_ini_preserves_indentation(tmp_path):
+    path = write_ini(tmp_path, "[运行]\n    试运行 = 是\n")
+    update_ini(path, {("运行", "试运行"): "否"})
+    assert "    试运行 = 否" in path.read_text(encoding="utf-8")
+
+
+def test_ensure_file_copies_example_once(tmp_path):
+    example = tmp_path / "用户设置.example.ini"
+    example.write_text("示例", encoding="utf-8")
+    target = tmp_path / "用户设置.ini"
+    ensure_file(target, example)
+    assert target.read_text(encoding="utf-8") == "示例"
+    target.write_text("用户内容", encoding="utf-8")
+    ensure_file(target, example)
+    assert target.read_text(encoding="utf-8") == "用户内容"
+
+
+def test_ensure_file_missing_example_raises(tmp_path):
+    with pytest.raises(SettingsError):
+        ensure_file(tmp_path / "a", tmp_path / "missing.example")
+
+
+def test_read_write_text_roundtrip_utf8(tmp_path):
+    path = tmp_path / "提示词.txt"
+    write_text(path, "你好\n世界")
+    assert read_text(path) == "你好\n世界"
+
+
+def test_read_text_missing_returns_default(tmp_path):
+    assert read_text(tmp_path / "missing.txt", "默认") == "默认"
+
+
+def test_read_text_non_utf8_raises(tmp_path):
+    path = tmp_path / "bad.txt"
+    path.write_bytes("中文".encode("gbk"))
+    with pytest.raises(SettingsError):
+        read_text(path)
+
+
+def test_read_api_key(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text(
+        json.dumps({"translation": {"api_key": "sk-test"}}), encoding="utf-8"
+    )
+    assert read_api_key(path) == "sk-test"
+
+
+def test_write_api_key_preserves_other_fields(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text(
+        json.dumps(
+            {"room_id": 1, "translation": {"api_key": "old", "model": "m"}},
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    write_api_key(path, "new")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["translation"]["api_key"] == "new"
+    assert data["translation"]["model"] == "m"
+    assert data["room_id"] == 1
+
+
+def test_write_api_key_creates_translation_section(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text('{"room_id": 1}', encoding="utf-8")
+    write_api_key(path, "k")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["translation"]["api_key"] == "k"
+    assert data["room_id"] == 1
+
+
+def test_read_api_key_invalid_json_raises(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text("{bad", encoding="utf-8")
+    with pytest.raises(SettingsError):
+        read_api_key(path)
+
+
+def test_prompt_path_resolves_relative_and_absolute(tmp_path):
+    assert prompt_path(tmp_path, "@提示词.txt") == tmp_path / "提示词.txt"
+    assert prompt_path(tmp_path, "@sub/提示词.txt") == tmp_path / "sub" / "提示词.txt"
+    absolute = tmp_path / "other.txt"
+    assert prompt_path(tmp_path, f"@{absolute}") == absolute
+    assert prompt_path(tmp_path, "直接写的提示词") == tmp_path / "提示词.txt"
+    assert prompt_path(tmp_path, "") == tmp_path / "提示词.txt"
+
+
+def test_prompt_value_uses_relative_path_when_possible(tmp_path):
+    assert prompt_value(tmp_path / "提示词.txt", tmp_path) == "@提示词.txt"
+    assert (
+        prompt_value(tmp_path / "sub" / "p.txt", tmp_path)
+        == f"@{Path('sub') / 'p.txt'}"
+    )
+    outside = tmp_path.parent / "outside.txt"
+    assert prompt_value(outside, tmp_path) == f"@{outside}"
+
+
+def valid_raw(**overrides):
+    raw = {
+        "room_id": "21399689",
+        "dry_run": True,
+        "interval_min": "2.0",
+        "interval_max": "3.0",
+        "prefix": "【",
+        "suffix": "】",
+        "max_length": "40",
+        "min_length": "2",
+        "strip_period": True,
+        "energy_percent": "5",
+        "model": "deepseek-flash",
+        "context_turns": "3",
+        "api_key": "sk-test",
+    }
+    raw.update(overrides)
+    return raw
+
+
+def test_parse_settings_returns_typed_values():
+    parsed = parse_settings(valid_raw())
+    assert parsed["room_id"] == 21399689
+    assert parsed["dry_run"] is True
+    assert parsed["interval_min"] == pytest.approx(2.0)
+    assert parsed["interval_max"] == pytest.approx(3.0)
+    assert parsed["prefix"] == "【"
+    assert parsed["max_length"] == 40
+    assert parsed["energy_percent"] == pytest.approx(5.0)
+    assert parsed["context_turns"] == 3
+    assert parsed["api_key"] == "sk-test"
+
+
+@pytest.mark.parametrize(
+    "field,value,message",
+    [
+        ("room_id", "abc", "直播间号"),
+        ("room_id", "0", "直播间号"),
+        ("interval_min", "0", "发送间隔最小"),
+        ("interval_min", "4", "发送间隔最小"),
+        ("max_length", "41", "最大字数"),
+        ("min_length", "41", "最小字数"),
+        ("energy_percent", "0", "能量阈值百分比"),
+        ("energy_percent", "101", "能量阈值百分比"),
+        ("context_turns", "21", "上下文轮数"),
+        ("context_turns", "-1", "上下文轮数"),
+        ("model", "", "模型"),
+        ("max_length", "3.5", "最大字数"),
+    ],
+)
+def test_parse_settings_rejects_invalid_values(field, value, message):
+    with pytest.raises(SettingsError) as exc:
+        parse_settings(valid_raw(**{field: value}))
+    assert message in str(exc.value)

@@ -119,9 +119,20 @@ USER_SETTING_MAP: dict[str, tuple[str, str, type]] = {
     "删除末尾句号": ("danmaku", "strip_period", bool),
     "试运行": ("", "dry_run", bool),
     "直播间号": ("", "room_id", int),
-    "能量阈值": ("vad", "energy_threshold", float),
+    "能量阈值百分比": ("vad", "energy_threshold", float),
+    "提示词": ("translation", "system_prompt", str),
+    "上下文轮数": ("translation", "context_turns", int),
     "模型": ("translation", "model", str),
 }
+
+# 这些键在 INI 里填百分比，内部统一换算成 0~1 的小数。
+_PERCENT_SETTINGS = {"能量阈值百分比"}
+
+# 旧键 -> 新键；旧值的单位是小数，直接套用会把 0.05 当成 0.05%，因此只提示不生效。
+_DEPRECATED_SETTINGS = {"能量阈值": "能量阈值百分比"}
+
+PROMPT_FILE_NAME = "提示词.txt"
+PROMPT_EXAMPLE_NAME = "提示词.example.txt"
 
 _TRUE = {"是", "true", "1", "yes", "on", "开"}
 _FALSE = {"否", "false", "0", "no", "off", "关"}
@@ -191,16 +202,102 @@ def _apply_user_settings(cfg: dict, ini_path: Path) -> None:
 
     for section in parser.sections():
         for key, raw in parser.items(section):
+            if key in _DEPRECATED_SETTINGS:
+                log.warning(
+                    "用户设置.ini: [%s] %s 已改名为 %s（新单位是百分比，5 = 5%%）；"
+                    "当前值已忽略",
+                    section,
+                    key,
+                    _DEPRECATED_SETTINGS[key],
+                )
+                continue
             mapping = USER_SETTING_MAP.get(key)
             if mapping is None:
                 log.warning("用户设置.ini: 未知项 [%s] %s（已忽略）", section, key)
                 continue
             target_section, field, typ = mapping
+            if key in _PERCENT_SETTINGS:
+                text = raw.strip()
+                if text.endswith(("%", "％")):
+                    raw = text[:-1].strip()
             value = _parse_value(key, raw, typ)
+            if key in _PERCENT_SETTINGS:
+                value = value / 100.0
             if target_section:
                 cfg.setdefault(target_section, {})[field] = value
             else:
                 cfg[field] = value
+
+
+def _read_utf8(path: Path, field: str) -> str:
+    try:
+        return path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ConfigError(
+            field, f"{path.name} 不是 UTF-8 编码，请用记事本另存为 UTF-8"
+        ) from exc
+    except OSError as exc:
+        raise ConfigError(field, f"无法读取 {path.name}: {exc}") from exc
+
+
+def _resolve_prompt_path(base_dir: Path, raw_path: str) -> Path:
+    name = raw_path.strip()
+    if not name:
+        raise ConfigError("提示词", "@ 后面要写文件名，例如 @提示词.txt")
+    path = Path(name)
+    if not path.is_absolute():
+        path = base_dir / path
+    if not path.exists() and path.name == PROMPT_FILE_NAME:
+        example = base_dir / PROMPT_EXAMPLE_NAME
+        if example.exists():
+            try:
+                shutil.copyfile(example, path)
+            except OSError as exc:
+                raise ConfigError(
+                    "提示词", f"无法创建 {PROMPT_FILE_NAME}: {exc}"
+                ) from exc
+            log.info("已从 %s 创建 %s", PROMPT_EXAMPLE_NAME, PROMPT_FILE_NAME)
+    if not path.exists():
+        raise ConfigError("提示词", f"找不到提示词文件：{raw_path}")
+    return path
+
+
+def _format_glossary(raw: str) -> str:
+    lines: list[str] = []
+    for line in raw.splitlines():
+        text = line.strip()
+        if not text or text.startswith("#"):
+            continue
+        if "=>" in text:
+            lines.append(text)
+            continue
+        parts = text.split(maxsplit=1)
+        if len(parts) == 2:
+            lines.append(f"{parts[0]} => {parts[1]}")
+        else:
+            lines.append(text)
+    if not lines:
+        return ""
+    return "【术语表】以下术语优先使用对照译法：\n" + "\n".join(lines)
+
+
+def _apply_prompt_and_glossary(cfg: dict, base_dir: Path) -> None:
+    translation = cfg.setdefault("translation", {})
+    raw_prompt = translation.get("system_prompt", "")
+    if not isinstance(raw_prompt, str):
+        raise ConfigError("提示词", "必须是字符串")
+    text = raw_prompt.strip()
+    if text.startswith("@"):
+        path = _resolve_prompt_path(base_dir, text[1:])
+        text = _read_utf8(path, "提示词").strip()
+
+    glossary_path = base_dir / f"{cfg.get('room_id')}术语表.txt"
+    if glossary_path.exists():
+        glossary = _format_glossary(_read_utf8(glossary_path, "术语表"))
+        if glossary:
+            text = f"{text}\n\n{glossary}" if text else glossary
+            log.info("已加载术语表：%s", glossary_path.name)
+    translation["system_prompt"] = text
 
 
 def _require_number(cfg: dict, section: str, field: str, label: str) -> float:
@@ -231,6 +328,22 @@ def validate_config(cfg: dict) -> None:
         raise ConfigError("最小字数", "必须填正整数")
     if max_length < min_length:
         raise ConfigError("最大字数", "必须大于等于最小字数")
+
+    context_turns = (cfg.get("translation") or {}).get("context_turns", 3)
+    if isinstance(context_turns, bool) or not isinstance(context_turns, int):
+        raise ConfigError("上下文轮数", "必须填整数")
+    if not 0 <= context_turns <= 20:
+        raise ConfigError("上下文轮数", "必须在 0~20 之间")
+
+    energy_threshold = _require_number(
+        cfg, "vad", "energy_threshold", "能量阈值百分比"
+    )
+    if not 0 < energy_threshold <= 1.0:
+        raise ConfigError(
+            "能量阈值百分比",
+            "必须在 0~100 之间（不含 0；100 表示几乎不触发）；"
+            "config.json 的 energy_threshold 是 0~1 的小数",
+        )
 
     expected_uid = cfg.get("expected_uid", 0)
     if isinstance(expected_uid, bool) or not isinstance(expected_uid, int) or expected_uid < 0:
@@ -304,6 +417,7 @@ def load_config(base_dir: Path) -> dict:
         if env_key:
             translation["api_key"] = env_key
 
+    _apply_prompt_and_glossary(cfg, base_dir)
     validate_config(cfg)
     return cfg
 

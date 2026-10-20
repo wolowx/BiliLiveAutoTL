@@ -19,6 +19,7 @@ def api_key_env(monkeypatch):
 def prepare(tmp_path: Path, ini_text: str | None = None) -> Path:
     shutil.copy(ROOT / "config.example.json", tmp_path / "config.example.json")
     shutil.copy(ROOT / "用户设置.example.ini", tmp_path / "用户设置.example.ini")
+    shutil.copy(ROOT / "提示词.example.txt", tmp_path / "提示词.example.txt")
     if ini_text is not None:
         (tmp_path / "用户设置.ini").write_text(ini_text, encoding="utf-8")
     return tmp_path
@@ -157,3 +158,122 @@ def test_user_ini_override_logs_warning(tmp_path, caplog):
         cfg = load_config(prepare(tmp_path, ini))
     assert cfg["room_id"] == 24481463
     assert "覆盖" in caplog.text
+
+
+def test_user_ini_overrides_prompt_context_and_energy_percent(tmp_path):
+    ini = """
+[识别]
+能量阈值百分比 = 10
+[翻译]
+提示词 = 自定义提示词
+上下文轮数 = 5
+"""
+    cfg = load_config(prepare(tmp_path, ini))
+    assert cfg["vad"]["energy_threshold"] == pytest.approx(0.10)
+    assert cfg["translation"]["system_prompt"] == "自定义提示词"
+    assert cfg["translation"]["context_turns"] == 5
+
+
+def test_energy_percent_accepts_percent_sign(tmp_path):
+    ini = """
+[识别]
+能量阈值百分比 = 12.5%
+"""
+    cfg = load_config(prepare(tmp_path, ini))
+    assert cfg["vad"]["energy_threshold"] == pytest.approx(0.125)
+
+
+def test_prompt_file_is_loaded(tmp_path):
+    prepare(tmp_path)
+    (tmp_path / "提示词.txt").write_text(
+        "文件里的提示词\n第二行", encoding="utf-8"
+    )
+    (tmp_path / "用户设置.ini").write_text(
+        "[翻译]\n提示词 = @提示词.txt\n", encoding="utf-8"
+    )
+    cfg = load_config(tmp_path)
+    assert cfg["translation"]["system_prompt"] == "文件里的提示词\n第二行"
+
+
+def test_prompt_file_is_auto_created_from_example(tmp_path):
+    cfg = load_config(prepare(tmp_path))
+    assert (tmp_path / "提示词.txt").exists()
+    assert "日语直播同传翻译" in cfg["translation"]["system_prompt"]
+
+
+def test_missing_custom_prompt_file_raises(tmp_path):
+    ini = """
+[翻译]
+提示词 = @不存在的提示词.txt
+"""
+    with pytest.raises(ConfigError) as exc:
+        load_config(prepare(tmp_path, ini))
+    assert exc.value.field == "提示词"
+
+
+def test_glossary_is_appended_to_prompt(tmp_path):
+    ini = """
+[翻译]
+提示词 = 基础提示词
+"""
+    prepare(tmp_path, ini)
+    (tmp_path / "21399689术语表.txt").write_text(
+        "# 注释\nミラ Milu\nnicemenber 感谢舰长\n"
+        "シャドウブリンガー => 暗影之逆焰\n",
+        encoding="utf-8",
+    )
+    cfg = load_config(tmp_path)
+    prompt = cfg["translation"]["system_prompt"]
+    assert prompt.startswith("基础提示词")
+    assert "ミラ => Milu" in prompt
+    assert "nicemenber => 感谢舰长" in prompt
+    assert "シャドウブリンガー => 暗影之逆焰" in prompt
+    assert "# 注释" not in prompt
+
+
+def test_legacy_energy_threshold_is_ignored_with_warning(tmp_path, caplog):
+    ini = """
+[识别]
+能量阈值 = 50
+"""
+    with caplog.at_level(logging.WARNING):
+        cfg = load_config(prepare(tmp_path, ini))
+    assert cfg["vad"]["energy_threshold"] == pytest.approx(0.05)
+    assert "已改名" in caplog.text
+
+
+def test_rejects_context_turns_out_of_range(tmp_path):
+    ini = """
+[翻译]
+上下文轮数 = 21
+"""
+    with pytest.raises(ConfigError) as exc:
+        load_config(prepare(tmp_path, ini))
+    assert exc.value.field == "上下文轮数"
+
+
+def test_rejects_energy_percent_out_of_range(tmp_path):
+    ini = """
+[识别]
+能量阈值百分比 = 0
+"""
+    with pytest.raises(ConfigError) as exc:
+        load_config(prepare(tmp_path, ini))
+    assert exc.value.field == "能量阈值百分比"
+
+
+def test_empty_prompt_disables_system_message(tmp_path):
+    ini = """
+[翻译]
+提示词 =
+"""
+    cfg = load_config(prepare(tmp_path, ini))
+    assert cfg["translation"]["system_prompt"] == ""
+
+
+def test_rejects_non_utf8_prompt_file(tmp_path):
+    prepare(tmp_path)
+    (tmp_path / "提示词.txt").write_bytes("中文".encode("gbk"))
+    with pytest.raises(ConfigError) as exc:
+        load_config(tmp_path)
+    assert exc.value.field == "提示词"

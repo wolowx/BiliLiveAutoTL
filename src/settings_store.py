@@ -1,0 +1,295 @@
+# -*- coding: utf-8 -*-
+"""设置 GUI 的配置读写：INI 按行更新、文本/JSON 读写。
+
+不依赖 GUI；所有异常统一抛 SettingsError，方便窗口层用中文提示。
+"""
+
+from __future__ import annotations
+
+import configparser
+import json
+import math
+import shutil
+from pathlib import Path
+
+PROMPT_FILE_NAME = "提示词.txt"
+
+
+class SettingsError(Exception):
+    """配置读写失败；message 可直接展示给用户。"""
+
+
+def read_ini(path: Path) -> dict[str, dict[str, str]]:
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        with open(path, encoding="utf-8-sig") as fp:
+            parser.read_file(fp)
+    except UnicodeDecodeError as exc:
+        raise SettingsError(
+            f"{Path(path).name} 不是 UTF-8 编码，请用记事本另存为 UTF-8"
+        ) from exc
+    except (OSError, configparser.Error) as exc:
+        raise SettingsError(f"读取 {Path(path).name} 失败: {exc}") from exc
+    return {section: dict(parser.items(section)) for section in parser.sections()}
+
+
+def update_ini(path: Path, updates: dict[tuple[str, str], str]) -> None:
+    """按行更新 INI，保留注释、空行和未知项；缺的段/键自动补齐。"""
+    path = Path(path)
+    if path.exists():
+        try:
+            lines = path.read_text(encoding="utf-8-sig").splitlines()
+        except UnicodeDecodeError as exc:
+            raise SettingsError(
+                f"{path.name} 不是 UTF-8 编码，请用记事本另存为 UTF-8"
+            ) from exc
+        except OSError as exc:
+            raise SettingsError(f"读取 {path.name} 失败: {exc}") from exc
+    else:
+        lines = []
+
+    pending = dict(updates)
+    current_section = None
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            current_section = stripped[1:-1].strip()
+            continue
+        if current_section is None or not stripped:
+            continue
+        if stripped.startswith(("#", ";")):
+            continue
+        if "=" not in line:
+            continue
+        key = line.split("=", 1)[0].strip()
+        token = (current_section, key)
+        if token in pending:
+            indent = line[: len(line) - len(line.lstrip())]
+            lines[index] = f"{indent}{key} = {pending.pop(token)}"
+
+    for (section, key), value in pending.items():
+        start = None
+        for index, line in enumerate(lines):
+            if line.strip() == f"[{section}]":
+                start = index
+                break
+        if start is None:
+            if lines and lines[-1].strip():
+                lines.append("")
+            lines.append(f"[{section}]")
+            lines.append(f"{key} = {value}")
+            continue
+
+        end = len(lines)
+        for index in range(start + 1, len(lines)):
+            stripped = lines[index].strip()
+            if stripped.startswith("[") and stripped.endswith("]"):
+                end = index
+                break
+        insert_at = end
+        while insert_at > start + 1 and lines[insert_at - 1].strip() == "":
+            insert_at -= 1
+        lines.insert(insert_at, f"{key} = {value}")
+
+    try:
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    except OSError as exc:
+        raise SettingsError(f"写入 {path.name} 失败: {exc}") from exc
+
+
+def ensure_file(path: Path, example: Path) -> None:
+    """目标不存在时从模板复制；已存在则绝不覆盖。"""
+    path = Path(path)
+    example = Path(example)
+    if path.exists():
+        return
+    if not example.exists():
+        raise SettingsError(f"找不到模板 {example.name}")
+    try:
+        shutil.copyfile(example, path)
+    except OSError as exc:
+        raise SettingsError(f"无法创建 {path.name}: {exc}") from exc
+
+
+def read_text(path: Path, default: str = "") -> str:
+    path = Path(path)
+    if not path.exists():
+        return default
+    try:
+        return path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise SettingsError(
+            f"{path.name} 不是 UTF-8 编码，请用记事本另存为 UTF-8"
+        ) from exc
+    except OSError as exc:
+        raise SettingsError(f"无法读取 {path.name}: {exc}") from exc
+
+
+def write_text(path: Path, text: str) -> None:
+    path = Path(path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    except OSError as exc:
+        raise SettingsError(f"无法写入 {path.name}: {exc}") from exc
+
+
+def _read_json(path: Path) -> dict:
+    path = Path(path)
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise SettingsError(
+            f"{path.name} 不是 UTF-8 编码，请用记事本另存为 UTF-8"
+        ) from exc
+    except OSError as exc:
+        raise SettingsError(f"无法读取 {path.name}: {exc}") from exc
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise SettingsError(f"{path.name} 不是合法 JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise SettingsError(f"{path.name} 顶层必须是对象")
+    return data
+
+
+def read_api_key(path: Path) -> str:
+    data = _read_json(path)
+    translation = data.get("translation")
+    if not isinstance(translation, dict):
+        return ""
+    return str(translation.get("api_key") or "")
+
+
+def write_api_key(path: Path, api_key: str) -> None:
+    path = Path(path)
+    data = _read_json(path)
+    translation = data.get("translation")
+    if translation is None:
+        translation = {}
+        data["translation"] = translation
+    if not isinstance(translation, dict):
+        raise SettingsError(f"{path.name} 的 translation 必须是对象")
+    translation["api_key"] = str(api_key)
+    try:
+        path.write_text(
+            json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        raise SettingsError(f"无法写入 {path.name}: {exc}") from exc
+
+
+_TRUE = {"是", "true", "1", "yes", "on", "开"}
+_FALSE = {"否", "false", "0", "no", "off", "关"}
+
+
+def _text(raw: dict, key: str) -> str:
+    return str(raw.get(key, "")).strip()
+
+
+def _int_value(raw: dict, key: str, label: str) -> int:
+    text = _text(raw, key)
+    try:
+        number = float(text)
+    except ValueError as exc:
+        raise SettingsError(f"{label} 必须填整数") from exc
+    if not math.isfinite(number) or not number.is_integer():
+        raise SettingsError(f"{label} 必须填整数")
+    return int(number)
+
+
+def _float_value(raw: dict, key: str, label: str) -> float:
+    text = _text(raw, key)
+    try:
+        number = float(text)
+    except ValueError as exc:
+        raise SettingsError(f"{label} 必须填数字") from exc
+    if not math.isfinite(number):
+        raise SettingsError(f"{label} 必须填数字")
+    return number
+
+
+def _bool_value(raw: dict, key: str, default: bool) -> bool:
+    value = raw.get(key, default)
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip().lower()
+    if text in _TRUE:
+        return True
+    if text in _FALSE:
+        return False
+    raise SettingsError(f"{key} 需要填 是 / 否")
+
+
+def parse_settings(raw: dict) -> dict:
+    """校验并转换 GUI 字段；失败时抛 SettingsError（中文，可直接展示）。"""
+    room_id = _int_value(raw, "room_id", "直播间号")
+    if room_id <= 0:
+        raise SettingsError("直播间号 必须填正整数")
+
+    interval_min = _float_value(raw, "interval_min", "发送间隔最小")
+    interval_max = _float_value(raw, "interval_max", "发送间隔最大")
+    if interval_min <= 0:
+        raise SettingsError("发送间隔最小 必须大于 0")
+    if interval_max < interval_min:
+        raise SettingsError("发送间隔最小 不能大于发送间隔最大")
+
+    max_length = _int_value(raw, "max_length", "最大字数")
+    min_length = _int_value(raw, "min_length", "最小字数")
+    if not 1 <= max_length <= 40:
+        raise SettingsError("最大字数 必须在 1~40 之间")
+    if not 1 <= min_length <= max_length:
+        raise SettingsError("最小字数 必须在 1~最大字数 之间")
+
+    energy_percent = _float_value(raw, "energy_percent", "能量阈值百分比")
+    if not 0 < energy_percent <= 100:
+        raise SettingsError("能量阈值百分比 必须在 0~100 之间（不含 0）")
+
+    context_turns = _int_value(raw, "context_turns", "上下文轮数")
+    if not 0 <= context_turns <= 20:
+        raise SettingsError("上下文轮数 必须在 0~20 之间")
+
+    model = _text(raw, "model")
+    if not model:
+        raise SettingsError("模型 不能为空")
+
+    return {
+        "room_id": room_id,
+        "dry_run": _bool_value(raw, "dry_run", True),
+        "interval_min": interval_min,
+        "interval_max": interval_max,
+        "prefix": _text(raw, "prefix"),
+        "suffix": _text(raw, "suffix"),
+        "max_length": max_length,
+        "min_length": min_length,
+        "strip_period": _bool_value(raw, "strip_period", True),
+        "energy_percent": energy_percent,
+        "model": model,
+        "context_turns": context_turns,
+        "api_key": _text(raw, "api_key"),
+    }
+
+
+def prompt_path(root: Path, value: str) -> Path:
+    """把 INI 的 提示词 值解析成文件路径；非 @ 值使用默认 提示词.txt。"""
+    root = Path(root)
+    text = str(value or "").strip()
+    if not text.startswith("@"):
+        return root / PROMPT_FILE_NAME
+    name = text[1:].strip()
+    if not name:
+        raise SettingsError("提示词 = @ 后面要写文件名")
+    path = Path(name)
+    return path if path.is_absolute() else root / path
+
+
+def prompt_value(path: Path, root: Path) -> str:
+    """把提示词文件路径写成 INI 值，优先用相对项目根目录的路径。"""
+    path = Path(path)
+    root = Path(root)
+    try:
+        relative = path.relative_to(root)
+    except ValueError:
+        return f"@{path}"
+    return f"@{relative}"

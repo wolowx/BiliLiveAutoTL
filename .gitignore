@@ -2,6 +2,7 @@
 data/
 config.json
 用户设置.ini
+提示词.txt
 __pycache__/
 .pytest_cache/
 *.pyc

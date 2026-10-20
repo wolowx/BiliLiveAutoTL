@@ -1,0 +1,787 @@
+# -*- coding: utf-8 -*-
+"""BiliLiveAutoTL 设置窗口。
+
+双击 settings.bat 启动；只读写真实配置文件，不碰 .example 模板。
+"""
+
+from __future__ import annotations
+
+import math
+import sys
+import traceback
+from pathlib import Path
+
+import tkinter as tk
+from tkinter import messagebox, ttk
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from src.config import DEFAULTS  # noqa: E402
+from src.settings_store import (  # noqa: E402
+    SettingsError,
+    ensure_file,
+    parse_settings,
+    prompt_path,
+    prompt_value,
+    read_api_key,
+    read_ini,
+    read_text,
+    update_ini,
+    write_api_key,
+    write_text,
+)
+
+_TRUE = {"是", "true", "1", "yes", "on", "开"}
+_FALSE = {"否", "false", "0", "no", "off", "关"}
+_FONT = ("Microsoft YaHei UI", 10)
+
+
+def _parse_bool(value, default: bool = True) -> bool:
+    if isinstance(value, bool):
+        return value
+    text = str(value or "").strip().lower()
+    if text in _TRUE:
+        return True
+    if text in _FALSE:
+        return False
+    return default
+
+
+def _safe_float(value, default: float) -> float:
+    text = str(value).strip()
+    if text.endswith(("%", "％")):
+        text = text[:-1].strip()
+    try:
+        number = float(text)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(number):
+        return default
+    return number
+
+
+def _fmt_number(value: float) -> str:
+    return f"{value:g}"
+
+
+def _enable_dpi_awareness() -> None:
+    try:
+        import ctypes
+
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:
+        pass
+
+
+class SettingsApp(ttk.Frame):
+    def __init__(self, master, base_dir: Path = ROOT):
+        super().__init__(master, padding=12)
+        self.root = master
+        self.base_dir = Path(base_dir)
+        self.ini_path = self.base_dir / "用户设置.ini"
+        self.config_path = self.base_dir / "config.json"
+        self.prompt_path = self.base_dir / "提示词.txt"
+        self.glossary_path = self.base_dir / "术语表.txt"
+        self.glossary_room_id = 0
+        self.prompt_is_literal = False
+        self.original: dict = {}
+        self.load_ok = False
+
+        try:
+            self.option_add("*Font", _FONT)
+        except tk.TclError:
+            pass
+
+        self._build_variables()
+        self._build_ui()
+        self.pack(fill="both", expand=True)
+        self.load()
+
+    # ---------------------------------------------------------------- 变量
+    def _build_variables(self) -> None:
+        danmaku = DEFAULTS["danmaku"]
+        self.var_room = tk.StringVar(value=str(DEFAULTS["room_id"]))
+        self.var_dry = tk.BooleanVar(value=bool(DEFAULTS["dry_run"]))
+        self.var_interval_min = tk.StringVar(
+            value=_fmt_number(danmaku["send_interval_min_seconds"])
+        )
+        self.var_interval_max = tk.StringVar(
+            value=_fmt_number(danmaku["send_interval_max_seconds"])
+        )
+        self.var_prefix = tk.StringVar(value=danmaku["prefix"])
+        self.var_suffix = tk.StringVar(value=danmaku["suffix"])
+        self.var_max_len = tk.StringVar(value=str(danmaku["max_length"]))
+        self.var_min_len = tk.StringVar(value=str(danmaku["min_length"]))
+        self.var_strip = tk.BooleanVar(value=bool(danmaku["strip_period"]))
+        self.var_energy = tk.DoubleVar(
+            value=DEFAULTS["vad"]["energy_threshold"] * 100.0
+        )
+        self.var_energy_text = tk.StringVar(value="当前：5%")
+        self.var_model = tk.StringVar(value=DEFAULTS["translation"]["model"])
+        self.var_context = tk.StringVar(
+            value=str(DEFAULTS["translation"]["context_turns"])
+        )
+        self.var_api_key = tk.StringVar(value="")
+        self.var_show_key = tk.BooleanVar(value=False)
+
+    # ---------------------------------------------------------------- 界面
+    def _build_ui(self) -> None:
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(1, weight=1)
+
+        self.banner = tk.Label(
+            self,
+            text="",
+            anchor="w",
+            padx=12,
+            pady=8,
+            font=("Microsoft YaHei UI", 10, "bold"),
+        )
+        self.banner.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+
+        self.notebook = ttk.Notebook(self)
+        self.notebook.grid(row=1, column=0, sticky="nsew")
+
+        self._build_run_tab()
+        self._build_danmaku_tab()
+        self._build_vad_tab()
+        self._build_translation_tab()
+        self._build_glossary_tab()
+
+        bottom = ttk.Frame(self)
+        bottom.grid(row=2, column=0, sticky="ew", pady=(8, 0))
+        bottom.columnconfigure(0, weight=1)
+        self.status = ttk.Label(bottom, text="")
+        self.status.grid(row=0, column=0, sticky="w")
+        ttk.Button(bottom, text="保存", command=self.save).grid(
+            row=0, column=1, padx=(8, 4)
+        )
+        ttk.Button(bottom, text="取消", command=self.on_close).grid(
+            row=0, column=2
+        )
+
+        self.var_dry.trace_add("write", lambda *_: self._update_banner())
+        self.var_energy.trace_add("write", lambda *_: self._update_energy_label())
+        self.var_room.trace_add("write", lambda *_: self._update_glossary_hint())
+        self._update_banner()
+        self._update_energy_label()
+
+    def _new_tab(self, title: str) -> ttk.Frame:
+        tab = ttk.Frame(self.notebook, padding=12)
+        self.notebook.add(tab, text=title)
+        return tab
+
+    def _build_run_tab(self) -> None:
+        tab = self._new_tab("运行")
+        tab.columnconfigure(1, weight=1)
+        ttk.Label(tab, text="直播间号").grid(
+            row=0, column=0, sticky="w", pady=6
+        )
+        ttk.Entry(tab, textvariable=self.var_room, width=18).grid(
+            row=0, column=1, sticky="w", pady=6
+        )
+        ttk.Checkbutton(
+            tab,
+            text="试运行（只翻译，不发弹幕）",
+            variable=self.var_dry,
+        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=6)
+        ttk.Label(
+            tab,
+            text="真实发送前建议先用试运行确认译文。保存后重启 start_bot.bat 生效。",
+            foreground="#666",
+            wraplength=620,
+            justify="left",
+        ).grid(row=2, column=0, columnspan=2, sticky="w", pady=(12, 0))
+
+    def _build_danmaku_tab(self) -> None:
+        tab = self._new_tab("弹幕")
+        tab.columnconfigure(1, weight=1)
+
+        ttk.Label(tab, text="发送间隔（秒）").grid(
+            row=0, column=0, sticky="w", pady=6
+        )
+        interval = ttk.Frame(tab)
+        interval.grid(row=0, column=1, sticky="w", pady=6)
+        ttk.Entry(interval, textvariable=self.var_interval_min, width=8).pack(
+            side="left"
+        )
+        ttk.Label(interval, text=" ~ ").pack(side="left")
+        ttk.Entry(interval, textvariable=self.var_interval_max, width=8).pack(
+            side="left"
+        )
+        ttk.Label(interval, text="（随机）", foreground="#666").pack(
+            side="left", padx=6
+        )
+
+        ttk.Label(tab, text="弹幕前后符号").grid(
+            row=1, column=0, sticky="w", pady=6
+        )
+        symbols = ttk.Frame(tab)
+        symbols.grid(row=1, column=1, sticky="w", pady=6)
+        ttk.Entry(symbols, textvariable=self.var_prefix, width=6).pack(
+            side="left"
+        )
+        ttk.Label(symbols, text=" 译文 ").pack(side="left")
+        ttk.Entry(symbols, textvariable=self.var_suffix, width=6).pack(
+            side="left"
+        )
+        ttk.Label(symbols, text="（留空 = 不加）", foreground="#666").pack(
+            side="left", padx=6
+        )
+
+        ttk.Label(tab, text="字数限制").grid(
+            row=2, column=0, sticky="w", pady=6
+        )
+        lengths = ttk.Frame(tab)
+        lengths.grid(row=2, column=1, sticky="w", pady=6)
+        ttk.Label(lengths, text="最少").pack(side="left")
+        ttk.Spinbox(
+            lengths, from_=1, to=40, textvariable=self.var_min_len, width=5
+        ).pack(side="left", padx=(4, 10))
+        ttk.Label(lengths, text="最多").pack(side="left")
+        ttk.Spinbox(
+            lengths, from_=1, to=40, textvariable=self.var_max_len, width=5
+        ).pack(side="left", padx=4)
+        ttk.Label(
+            lengths, text="（B站上限 40，含前后缀）", foreground="#666"
+        ).pack(side="left", padx=6)
+
+        ttk.Checkbutton(
+            tab,
+            text="删除译文末尾的句号",
+            variable=self.var_strip,
+        ).grid(row=3, column=0, columnspan=2, sticky="w", pady=6)
+
+    def _build_vad_tab(self) -> None:
+        tab = self._new_tab("识别")
+        tab.columnconfigure(0, weight=1)
+
+        ttk.Label(
+            tab,
+            text="检测方式：能量检测（固定，适合有游戏 BGM 的直播）",
+            font=("Microsoft YaHei UI", 10, "bold"),
+        ).grid(row=0, column=0, sticky="w", pady=(0, 12))
+
+        ttk.Label(tab, text="能量阈值百分比").grid(row=1, column=0, sticky="w")
+        scale_frame = ttk.Frame(tab)
+        scale_frame.grid(row=2, column=0, sticky="ew", pady=6)
+        scale_frame.columnconfigure(0, weight=1)
+        ttk.Scale(
+            scale_frame,
+            from_=0,
+            to=100,
+            variable=self.var_energy,
+            orient="horizontal",
+        ).grid(row=0, column=0, sticky="ew")
+        ttk.Spinbox(
+            scale_frame,
+            from_=0,
+            to=100,
+            increment=0.5,
+            textvariable=self.var_energy,
+            width=8,
+        ).grid(row=0, column=1, padx=(8, 0))
+
+        ttk.Label(tab, textvariable=self.var_energy_text).grid(
+            row=3, column=0, sticky="w"
+        )
+        ttk.Label(
+            tab,
+            text=(
+                "5 = 5%；越大越不灵敏。BGM/音效误触发多时往上调，"
+                "人声被 BGM 压低、识别不到时往下调。"
+            ),
+            foreground="#666",
+            wraplength=620,
+            justify="left",
+        ).grid(row=4, column=0, sticky="w", pady=(6, 0))
+
+    def _build_translation_tab(self) -> None:
+        tab = self._new_tab("翻译")
+        tab.columnconfigure(1, weight=1)
+        tab.rowconfigure(4, weight=1)
+
+        ttk.Label(tab, text="翻译模型").grid(
+            row=0, column=0, sticky="w", pady=4
+        )
+        ttk.Entry(tab, textvariable=self.var_model, width=24).grid(
+            row=0, column=1, sticky="w", pady=4
+        )
+
+        ttk.Label(tab, text="上下文轮数").grid(
+            row=1, column=0, sticky="w", pady=4
+        )
+        context = ttk.Frame(tab)
+        context.grid(row=1, column=1, sticky="w", pady=4)
+        ttk.Spinbox(
+            context, from_=0, to=20, textvariable=self.var_context, width=8
+        ).pack(side="left")
+        ttk.Label(
+            context, text="（0 = 不带上下文）", foreground="#666"
+        ).pack(side="left", padx=6)
+
+        ttk.Label(tab, text="API Key").grid(
+            row=2, column=0, sticky="w", pady=4
+        )
+        key_frame = ttk.Frame(tab)
+        key_frame.grid(row=2, column=1, sticky="ew", pady=4)
+        key_frame.columnconfigure(0, weight=1)
+        self.key_entry = ttk.Entry(
+            key_frame, textvariable=self.var_api_key, show="*"
+        )
+        self.key_entry.grid(row=0, column=0, sticky="ew")
+        ttk.Checkbutton(
+            key_frame,
+            text="显示",
+            variable=self.var_show_key,
+            command=self._toggle_key,
+        ).grid(row=0, column=1, padx=6)
+        ttk.Button(key_frame, text="清除", command=self._clear_key).grid(
+            row=0, column=2
+        )
+        ttk.Label(
+            tab,
+            text=(
+                "保存在 config.json；留空则使用环境变量 "
+                "DEEPSEEK_API_KEY（如果设置了）。"
+            ),
+            foreground="#666",
+            wraplength=620,
+            justify="left",
+        ).grid(row=3, column=0, columnspan=2, sticky="w", pady=(0, 8))
+
+        prompt_frame = ttk.LabelFrame(tab, text="提示词", padding=8)
+        prompt_frame.grid(row=4, column=0, columnspan=2, sticky="nsew")
+        prompt_frame.columnconfigure(0, weight=1)
+        prompt_frame.rowconfigure(1, weight=1)
+        header = ttk.Frame(prompt_frame)
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 4))
+        header.columnconfigure(0, weight=1)
+        self.prompt_label = ttk.Label(header, text="")
+        self.prompt_label.grid(row=0, column=0, sticky="w")
+        ttk.Button(
+            header, text="恢复默认", command=self._restore_prompt
+        ).grid(row=0, column=1)
+        self.prompt_text = tk.Text(
+            prompt_frame, wrap="word", height=10, undo=True, font=_FONT
+        )
+        self.prompt_text.grid(row=1, column=0, sticky="nsew")
+        scroll = ttk.Scrollbar(
+            prompt_frame, orient="vertical", command=self.prompt_text.yview
+        )
+        scroll.grid(row=1, column=1, sticky="ns")
+        self.prompt_text.configure(yscrollcommand=scroll.set)
+
+    def _build_glossary_tab(self) -> None:
+        tab = self._new_tab("术语表")
+        tab.columnconfigure(0, weight=1)
+        tab.rowconfigure(2, weight=1)
+
+        self.glossary_label = ttk.Label(tab, text="")
+        self.glossary_label.grid(row=0, column=0, sticky="w")
+        ttk.Label(
+            tab,
+            text=(
+                "每行“日文 中文”或“日文 => 中文”；# 开头的行是注释。"
+                "换房间号后保存时会询问写到哪个文件。"
+            ),
+            foreground="#666",
+            wraplength=620,
+            justify="left",
+        ).grid(row=1, column=0, sticky="w", pady=(4, 6))
+
+        text_frame = ttk.Frame(tab)
+        text_frame.grid(row=2, column=0, sticky="nsew")
+        text_frame.columnconfigure(0, weight=1)
+        text_frame.rowconfigure(0, weight=1)
+        self.glossary_text = tk.Text(
+            text_frame, wrap="word", height=14, undo=True, font=_FONT
+        )
+        self.glossary_text.grid(row=0, column=0, sticky="nsew")
+        scroll = ttk.Scrollbar(
+            text_frame, orient="vertical", command=self.glossary_text.yview
+        )
+        scroll.grid(row=0, column=1, sticky="ns")
+        self.glossary_text.configure(yscrollcommand=scroll.set)
+
+        self.glossary_hint = ttk.Label(
+            tab, text="", foreground="#b26a00", wraplength=620, justify="left"
+        )
+        self.glossary_hint.grid(row=3, column=0, sticky="w", pady=(6, 0))
+
+    # ---------------------------------------------------------------- 读取
+    def load(self) -> None:
+        self.load_ok = False
+        try:
+            ensure_file(
+                self.ini_path, self.base_dir / "用户设置.example.ini"
+            )
+            ini = read_ini(self.ini_path)
+        except SettingsError as exc:
+            messagebox.showerror("读取设置失败", str(exc), parent=self)
+            return
+
+        run = ini.get("运行", {})
+        danmaku = ini.get("弹幕", {})
+        vad = ini.get("识别", {})
+        translation = ini.get("翻译", {})
+
+        self.var_room.set(str(run.get("直播间号", DEFAULTS["room_id"])))
+        self.var_dry.set(_parse_bool(run.get("试运行"), True))
+        self.var_interval_min.set(
+            str(
+                danmaku.get(
+                    "发送间隔最小",
+                    _fmt_number(
+                        DEFAULTS["danmaku"]["send_interval_min_seconds"]
+                    ),
+                )
+            )
+        )
+        self.var_interval_max.set(
+            str(
+                danmaku.get(
+                    "发送间隔最大",
+                    _fmt_number(
+                        DEFAULTS["danmaku"]["send_interval_max_seconds"]
+                    ),
+                )
+            )
+        )
+        self.var_prefix.set(str(danmaku.get("前缀", DEFAULTS["danmaku"]["prefix"])))
+        self.var_suffix.set(str(danmaku.get("后缀", DEFAULTS["danmaku"]["suffix"])))
+        self.var_max_len.set(
+            str(danmaku.get("最大字数", DEFAULTS["danmaku"]["max_length"]))
+        )
+        self.var_min_len.set(
+            str(danmaku.get("最小字数", DEFAULTS["danmaku"]["min_length"]))
+        )
+        self.var_strip.set(_parse_bool(danmaku.get("删除末尾句号"), True))
+        self.var_energy.set(
+            _safe_float(
+                vad.get("能量阈值百分比"),
+                DEFAULTS["vad"]["energy_threshold"] * 100.0,
+            )
+        )
+        self.var_model.set(
+            str(translation.get("模型", DEFAULTS["translation"]["model"]))
+        )
+        self.var_context.set(
+            str(
+                translation.get(
+                    "上下文轮数", DEFAULTS["translation"]["context_turns"]
+                )
+            )
+        )
+
+        try:
+            ensure_file(
+                self.config_path, self.base_dir / "config.example.json"
+            )
+            self.var_api_key.set(read_api_key(self.config_path))
+        except SettingsError as exc:
+            messagebox.showerror("读取 API Key 失败", str(exc), parent=self)
+            self.var_api_key.set("")
+
+        raw_prompt = translation.get("提示词", "@提示词.txt")
+        self.prompt_is_literal = not str(raw_prompt).strip().startswith("@")
+        try:
+            self.prompt_path = prompt_path(self.base_dir, raw_prompt)
+            if self.prompt_is_literal:
+                prompt_content = str(raw_prompt)
+            else:
+                if self.prompt_path == self.base_dir / "提示词.txt":
+                    ensure_file(
+                        self.prompt_path, self.base_dir / "提示词.example.txt"
+                    )
+                prompt_content = read_text(self.prompt_path, "")
+        except SettingsError as exc:
+            messagebox.showerror("读取提示词失败", str(exc), parent=self)
+            prompt_content = ""
+            self.prompt_path = self.base_dir / "提示词.txt"
+        self.prompt_text.delete("1.0", "end")
+        self.prompt_text.insert("1.0", prompt_content)
+        self._update_prompt_label()
+
+        try:
+            room_id = int(self.var_room.get().strip())
+        except ValueError:
+            room_id = 0
+        self.glossary_room_id = room_id
+        self.glossary_path = self.base_dir / f"{room_id}术语表.txt"
+        try:
+            glossary_content = read_text(self.glossary_path, "")
+        except SettingsError as exc:
+            messagebox.showerror("读取术语表失败", str(exc), parent=self)
+            glossary_content = ""
+        self.glossary_text.delete("1.0", "end")
+        self.glossary_text.insert("1.0", glossary_content)
+        self._update_glossary_label()
+        self._update_glossary_hint()
+
+        self._update_banner()
+        self._update_energy_label()
+        self.original = self._collect()
+        self.status.configure(text="")
+        self.load_ok = True
+
+    # ---------------------------------------------------------------- 辅助
+    def _collect(self) -> dict:
+        return {
+            "room_id": self.var_room.get().strip(),
+            "dry_run": bool(self.var_dry.get()),
+            "interval_min": self.var_interval_min.get().strip(),
+            "interval_max": self.var_interval_max.get().strip(),
+            "prefix": self.var_prefix.get(),
+            "suffix": self.var_suffix.get(),
+            "max_length": self.var_max_len.get().strip(),
+            "min_length": self.var_min_len.get().strip(),
+            "strip_period": bool(self.var_strip.get()),
+            "energy_percent": self._energy_text(),
+            "model": self.var_model.get().strip(),
+            "context_turns": self.var_context.get().strip(),
+            "api_key": self.var_api_key.get(),
+            "prompt": self.prompt_text.get("1.0", "end-1c"),
+            "glossary": self.glossary_text.get("1.0", "end-1c"),
+            "glossary_room_id": self.glossary_room_id,
+        }
+
+    def _energy_text(self) -> str:
+        try:
+            return _fmt_number(self.var_energy.get())
+        except tk.TclError:
+            return ""
+
+    def _update_banner(self) -> None:
+        if self.var_dry.get():
+            self.banner.configure(
+                text="试运行：只翻译，不会发弹幕",
+                bg="#e8f5e9",
+                fg="#1b5e20",
+            )
+        else:
+            self.banner.configure(
+                text="真实发送：启动机器人后会发弹幕",
+                bg="#ffebee",
+                fg="#b71c1c",
+            )
+
+    def _update_energy_label(self) -> None:
+        try:
+            value = self.var_energy.get()
+        except tk.TclError:
+            self.var_energy_text.set("请输入数字")
+            return
+        self.var_energy_text.set(f"当前：{value:g}%")
+
+    def _update_prompt_label(self) -> None:
+        try:
+            display = str(self.prompt_path.relative_to(self.base_dir))
+        except ValueError:
+            display = str(self.prompt_path)
+        note = (
+            "（原提示词直接写在 INI 里，保存后会迁到文件）"
+            if self.prompt_is_literal
+            else ""
+        )
+        self.prompt_label.configure(text=f"文件：{display}{note}")
+
+    def _update_glossary_label(self) -> None:
+        try:
+            display = str(self.glossary_path.relative_to(self.base_dir))
+        except ValueError:
+            display = str(self.glossary_path)
+        self.glossary_label.configure(text=f"当前编辑：{display}")
+
+    def _update_glossary_hint(self) -> None:
+        try:
+            room = int(self.var_room.get().strip())
+        except ValueError:
+            room = 0
+        if room and room != self.glossary_room_id:
+            self.glossary_hint.configure(
+                text=(
+                    f"房间号已改为 {room}；保存时会询问术语表写到"
+                    f"新房间还是旧房间（{self.glossary_room_id}）。"
+                )
+            )
+        else:
+            self.glossary_hint.configure(text="")
+
+    def _toggle_key(self) -> None:
+        self.key_entry.configure(show="" if self.var_show_key.get() else "*")
+
+    def _clear_key(self) -> None:
+        if not self.var_api_key.get():
+            return
+        if messagebox.askyesno(
+            "清除 API Key",
+            "确定清空 API Key 吗？保存后机器人可能无法启动"
+            "（除非使用环境变量 DEEPSEEK_API_KEY）。",
+            parent=self,
+        ):
+            self.var_api_key.set("")
+
+    def _restore_prompt(self) -> None:
+        try:
+            default_text = read_text(
+                self.base_dir / "提示词.example.txt", ""
+            )
+        except SettingsError as exc:
+            messagebox.showerror("读取模板失败", str(exc), parent=self)
+            return
+        current = self.prompt_text.get("1.0", "end-1c")
+        if current.strip() and not messagebox.askyesno(
+            "恢复默认提示词",
+            "确定用默认提示词覆盖当前内容吗？（保存后才生效）",
+            parent=self,
+        ):
+            return
+        self.prompt_text.delete("1.0", "end")
+        self.prompt_text.insert("1.0", default_text)
+
+    # ---------------------------------------------------------------- 保存
+    def save(self) -> None:
+        if not self.load_ok:
+            messagebox.showerror(
+                "无法保存", "设置没有成功读取，请先修复错误再保存。", parent=self
+            )
+            return
+        raw = {
+            "room_id": self.var_room.get(),
+            "dry_run": self.var_dry.get(),
+            "interval_min": self.var_interval_min.get(),
+            "interval_max": self.var_interval_max.get(),
+            "prefix": self.var_prefix.get(),
+            "suffix": self.var_suffix.get(),
+            "max_length": self.var_max_len.get(),
+            "min_length": self.var_min_len.get(),
+            "strip_period": self.var_strip.get(),
+            "energy_percent": self._energy_text(),
+            "model": self.var_model.get(),
+            "context_turns": self.var_context.get(),
+            "api_key": self.var_api_key.get(),
+        }
+        try:
+            parsed = parse_settings(raw)
+        except SettingsError as exc:
+            messagebox.showerror("设置有误", str(exc), parent=self)
+            return
+
+        prompt_content = self.prompt_text.get("1.0", "end-1c")
+        if not prompt_content.strip() and not messagebox.askyesno(
+            "提示词为空",
+            "提示词为空，机器人将不使用系统提示词。仍要保存吗？",
+            parent=self,
+        ):
+            return
+        if not parsed["api_key"] and not messagebox.askyesno(
+            "API Key 为空",
+            "API Key 为空，机器人可能无法启动"
+            "（除非设置了环境变量 DEEPSEEK_API_KEY）。仍要保存吗？",
+            parent=self,
+        ):
+            return
+        if not parsed["dry_run"] and not messagebox.askyesno(
+            "真实发送",
+            "当前是真实发送模式，启动机器人后会真的发弹幕。确定保存吗？",
+            parent=self,
+        ):
+            return
+
+        glossary_content = self.glossary_text.get("1.0", "end-1c")
+        target_glossary = self.glossary_path
+        target_room = self.glossary_room_id
+        if parsed["room_id"] != self.glossary_room_id:
+            answer = messagebox.askyesnocancel(
+                "房间号已改变",
+                f"术语表当前编辑的是 {self.glossary_room_id}术语表.txt。\n"
+                f"要保存到新房间 {parsed['room_id']}术语表.txt 吗？\n\n"
+                "是：保存到新房间\n"
+                "否：仍保存到旧房间\n"
+                "取消：不保存",
+                parent=self,
+            )
+            if answer is None:
+                return
+            if answer:
+                target_room = parsed["room_id"]
+                target_glossary = (
+                    self.base_dir / f"{target_room}术语表.txt"
+                )
+
+        updates = {
+            ("运行", "直播间号"): str(parsed["room_id"]),
+            ("运行", "试运行"): "是" if parsed["dry_run"] else "否",
+            ("弹幕", "发送间隔最小"): _fmt_number(parsed["interval_min"]),
+            ("弹幕", "发送间隔最大"): _fmt_number(parsed["interval_max"]),
+            ("弹幕", "前缀"): parsed["prefix"],
+            ("弹幕", "后缀"): parsed["suffix"],
+            ("弹幕", "最大字数"): str(parsed["max_length"]),
+            ("弹幕", "最小字数"): str(parsed["min_length"]),
+            ("弹幕", "删除末尾句号"): (
+                "是" if parsed["strip_period"] else "否"
+            ),
+            ("识别", "能量阈值百分比"): _fmt_number(parsed["energy_percent"]),
+            ("翻译", "模型"): parsed["model"],
+            ("翻译", "提示词"): prompt_value(
+                self.prompt_path, self.base_dir
+            ),
+            ("翻译", "上下文轮数"): str(parsed["context_turns"]),
+        }
+        try:
+            update_ini(self.ini_path, updates)
+            write_text(self.prompt_path, prompt_content)
+            if glossary_content or target_glossary.exists():
+                write_text(target_glossary, glossary_content)
+            write_api_key(self.config_path, parsed["api_key"])
+        except SettingsError as exc:
+            messagebox.showerror("保存失败", str(exc), parent=self)
+            return
+
+        self.glossary_room_id = target_room
+        self.glossary_path = target_glossary
+        self.load()
+        self.status.configure(text="已保存，重启 start_bot.bat 生效")
+        messagebox.showinfo(
+            "已保存", "设置已保存。请重启 start_bot.bat 生效。", parent=self
+        )
+
+    def on_close(self) -> None:
+        if self.load_ok and self._collect() != self.original:
+            if not messagebox.askyesno(
+                "未保存", "有未保存的修改，确定关闭吗？", parent=self
+            ):
+                return
+        self.winfo_toplevel().destroy()
+
+
+def main() -> None:
+    _enable_dpi_awareness()
+    root = tk.Tk()
+    root.title("BiliLiveAutoTL 设置")
+    root.geometry("780x680")
+    root.minsize(700, 600)
+    app = SettingsApp(root, base_dir=ROOT)
+    root.protocol("WM_DELETE_WINDOW", app.on_close)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        log_path = ROOT / "data" / "logs" / "settings_error.log"
+        try:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            log_path.write_text(traceback.format_exc(), encoding="utf-8")
+        except Exception:
+            pass
+        try:
+            messagebox.showerror(
+                "设置启动失败", f"启动失败，详见：\n{log_path}"
+            )
+        except Exception:
+            pass

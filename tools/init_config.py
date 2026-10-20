@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PAIRS = (
     ("config.example.json", "config.json"),
     ("用户设置.example.ini", "用户设置.ini"),
+    ("提示词.example.txt", "提示词.txt"),
 )
 
 for source_name, target_name in PAIRS:
