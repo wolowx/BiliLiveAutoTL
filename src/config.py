@@ -222,6 +222,7 @@ def _apply_user_settings(cfg: dict, ini_path: Path) -> None:
                     raw = text[:-1].strip()
             value = _parse_value(key, raw, typ)
             if key in _PERCENT_SETTINGS:
+                value = int(math.floor(value + 0.5))
                 value = value / 100.0
             if target_section:
                 cfg.setdefault(target_section, {})[field] = value
@@ -341,7 +342,7 @@ def validate_config(cfg: dict) -> None:
     if not 0 < energy_threshold <= 1.0:
         raise ConfigError(
             "能量阈值百分比",
-            "必须在 0~100 之间（不含 0；100 表示几乎不触发）；"
+            "必须是 0~100 的整数（不含 0；100 表示几乎不触发）；"
             "config.json 的 energy_threshold 是 0~1 的小数",
         )
 

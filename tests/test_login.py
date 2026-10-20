@@ -25,6 +25,45 @@ def test_confirm_or_check_requires_login_when_not_pinned():
         login_mod._confirm_or_check(cfg, data, 1, "某人", None, False)
 
 
+def test_confirm_or_check_allows_new_identity(monkeypatch):
+    cfg = {"expected_uid": 111, "expected_uname": "旧号"}
+    data = {"uid": 222, "uname": "新号"}
+    pinned = []
+    monkeypatch.setattr(
+        login_mod,
+        "_pin_identity",
+        lambda uid, uname: pinned.append((uid, uname)),
+    )
+    monkeypatch.setattr("builtins.input", lambda prompt="": "yes")
+
+    login_mod._confirm_or_check(
+        cfg, data, 222, "新号", None, True, allow_new_identity=True
+    )
+
+    assert pinned == [(222, "新号")]
+    assert cfg["expected_uid"] == 222
+    assert cfg["expected_uname"] == "新号"
+
+
+def test_confirm_or_check_new_identity_can_be_cancelled(monkeypatch):
+    cfg = {"expected_uid": 111, "expected_uname": "旧号"}
+    data = {"uid": 222, "uname": "新号"}
+    pinned = []
+    monkeypatch.setattr(
+        login_mod,
+        "_pin_identity",
+        lambda uid, uname: pinned.append((uid, uname)),
+    )
+    monkeypatch.setattr("builtins.input", lambda prompt="": "no")
+
+    with pytest.raises(LoginError):
+        login_mod._confirm_or_check(
+            cfg, data, 222, "新号", None, True, allow_new_identity=True
+        )
+
+    assert pinned == []
+
+
 async def test_force_login_drops_saved_credential(tmp_path, monkeypatch):
     cred_path = tmp_path / "credential.json"
     cred_path.write_text('{"sessdata": "old"}', encoding="utf-8")
@@ -41,17 +80,29 @@ async def test_force_login_drops_saved_credential(tmp_path, monkeypatch):
 
     confirm_calls = []
 
-    def fake_confirm(cfg, data, uid, uname, notifier, interactive):
-        confirm_calls.append((uid, uname, interactive))
+    def fake_confirm(
+        cfg,
+        data,
+        uid,
+        uname,
+        notifier,
+        interactive,
+        allow_new_identity=False,
+    ):
+        confirm_calls.append((uid, uname, interactive, allow_new_identity))
 
     monkeypatch.setattr(login_mod, "_confirm_or_check", fake_confirm)
 
     cfg = {"expected_uid": 7, "expected_uname": "小号"}
     cred = await login_mod.ensure_login(
-        cfg, None, interactive=True, force_login=True
+        cfg,
+        None,
+        interactive=True,
+        force_login=True,
+        allow_new_identity=True,
     )
 
     assert cred == "cred"
     assert len(qr_calls) == 1
-    assert confirm_calls == [(7, "小号", True)]
+    assert confirm_calls == [(7, "小号", True, True)]
     assert not cred_path.exists()

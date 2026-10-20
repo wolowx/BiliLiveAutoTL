@@ -10,6 +10,7 @@ from src.settings_store import (
     parse_settings,
     prompt_path,
     prompt_value,
+    read_account,
     read_api_key,
     read_ini,
     read_text,
@@ -151,6 +152,33 @@ def test_read_api_key_invalid_json_raises(tmp_path):
         read_api_key(path)
 
 
+def test_read_account(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text(
+        json.dumps(
+            {"expected_uid": 123, "expected_uname": "小号"},
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    assert read_account(path) == (123, "小号")
+
+
+def test_read_account_missing_identity(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text("{}", encoding="utf-8")
+    assert read_account(path) == (0, "")
+
+
+def test_read_account_invalid_uid(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text(
+        '{"expected_uid": "x", "expected_uname": "新号"}',
+        encoding="utf-8",
+    )
+    assert read_account(path) == (0, "新号")
+
+
 def test_prompt_path_resolves_relative_and_absolute(tmp_path):
     assert prompt_path(tmp_path, "@提示词.txt") == tmp_path / "提示词.txt"
     assert prompt_path(tmp_path, "@sub/提示词.txt") == tmp_path / "sub" / "提示词.txt"
@@ -198,7 +226,8 @@ def test_parse_settings_returns_typed_values():
     assert parsed["interval_max"] == pytest.approx(3.0)
     assert parsed["prefix"] == "【"
     assert parsed["max_length"] == 40
-    assert parsed["energy_percent"] == pytest.approx(5.0)
+    assert parsed["energy_percent"] == 5
+    assert isinstance(parsed["energy_percent"], int)
     assert parsed["context_turns"] == 3
     assert parsed["api_key"] == "sk-test"
 
@@ -213,6 +242,7 @@ def test_parse_settings_returns_typed_values():
         ("max_length", "41", "最大字数"),
         ("min_length", "41", "最小字数"),
         ("energy_percent", "0", "能量阈值百分比"),
+        ("energy_percent", "5.5", "能量阈值百分比"),
         ("energy_percent", "101", "能量阈值百分比"),
         ("context_turns", "21", "上下文轮数"),
         ("context_turns", "-1", "上下文轮数"),

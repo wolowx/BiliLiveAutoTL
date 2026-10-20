@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import math
+import subprocess
 import sys
 import traceback
 from pathlib import Path
@@ -25,6 +26,7 @@ from src.settings_store import (  # noqa: E402
     parse_settings,
     prompt_path,
     prompt_value,
+    read_account,
     read_api_key,
     read_ini,
     read_text,
@@ -66,6 +68,10 @@ def _fmt_number(value: float) -> str:
     return f"{value:g}"
 
 
+def _round_percent(value: float) -> int:
+    return int(math.floor(float(value) + 0.5))
+
+
 def _enable_dpi_awareness() -> None:
     try:
         import ctypes
@@ -88,6 +94,7 @@ class SettingsApp(ttk.Frame):
         self.prompt_is_literal = False
         self.original: dict = {}
         self.load_ok = False
+        self.login_process = None
 
         try:
             self.option_add("*Font", _FONT)
@@ -115,8 +122,10 @@ class SettingsApp(ttk.Frame):
         self.var_max_len = tk.StringVar(value=str(danmaku["max_length"]))
         self.var_min_len = tk.StringVar(value=str(danmaku["min_length"]))
         self.var_strip = tk.BooleanVar(value=bool(danmaku["strip_period"]))
-        self.var_energy = tk.DoubleVar(
-            value=DEFAULTS["vad"]["energy_threshold"] * 100.0
+        self.var_energy = tk.StringVar(
+            value=str(
+                _round_percent(DEFAULTS["vad"]["energy_threshold"] * 100.0)
+            )
         )
         self.var_energy_text = tk.StringVar(value="当前：5%")
         self.var_model = tk.StringVar(value=DEFAULTS["translation"]["model"])
@@ -125,6 +134,7 @@ class SettingsApp(ttk.Frame):
         )
         self.var_api_key = tk.StringVar(value="")
         self.var_show_key = tk.BooleanVar(value=False)
+        self.account_text = tk.StringVar(value="读取中…")
 
     # ---------------------------------------------------------------- 界面
     def _build_ui(self) -> None:
@@ -187,13 +197,43 @@ class SettingsApp(ttk.Frame):
             text="试运行（只翻译，不发弹幕）",
             variable=self.var_dry,
         ).grid(row=1, column=0, columnspan=2, sticky="w", pady=6)
+
+        account = ttk.LabelFrame(tab, text="发送账号", padding=8)
+        account.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        account.columnconfigure(0, weight=1)
+        ttk.Label(account, textvariable=self.account_text).grid(
+            row=0, column=0, sticky="w"
+        )
+        account_buttons = ttk.Frame(account)
+        account_buttons.grid(row=0, column=1, sticky="e")
+        ttk.Button(
+            account_buttons,
+            text="更换账号（扫码）",
+            command=self.change_account,
+        ).pack(side="left", padx=(0, 6))
+        ttk.Button(
+            account_buttons,
+            text="刷新",
+            command=self.refresh_account,
+        ).pack(side="left")
+        ttk.Label(
+            account,
+            text=(
+                "更换账号会删除当前凭据并打开扫码窗口；"
+                "请先关闭正在运行的 start_bot.bat。"
+            ),
+            foreground="#666",
+            wraplength=620,
+            justify="left",
+        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 0))
+
         ttk.Label(
             tab,
             text="真实发送前建议先用试运行确认译文。保存后重启 start_bot.bat 生效。",
             foreground="#666",
             wraplength=620,
             justify="left",
-        ).grid(row=2, column=0, columnspan=2, sticky="w", pady=(12, 0))
+        ).grid(row=3, column=0, columnspan=2, sticky="w", pady=(12, 0))
 
     def _build_danmaku_tab(self) -> None:
         tab = self._new_tab("弹幕")
@@ -274,14 +314,16 @@ class SettingsApp(ttk.Frame):
             to=100,
             variable=self.var_energy,
             orient="horizontal",
+            command=self._on_energy_scale,
         ).grid(row=0, column=0, sticky="ew")
         ttk.Spinbox(
             scale_frame,
             from_=0,
             to=100,
-            increment=0.5,
+            increment=1,
             textvariable=self.var_energy,
             width=8,
+            command=self._on_energy_spin,
         ).grid(row=0, column=1, padx=(8, 0))
 
         ttk.Label(tab, textvariable=self.var_energy_text).grid(
@@ -290,7 +332,7 @@ class SettingsApp(ttk.Frame):
         ttk.Label(
             tab,
             text=(
-                "5 = 5%；越大越不灵敏。BGM/音效误触发多时往上调，"
+                "5 = 5%（整数）；越大越不灵敏。BGM/音效误触发多时往上调，"
                 "人声被 BGM 压低、识别不到时往下调。"
             ),
             foreground="#666",
@@ -459,12 +501,11 @@ class SettingsApp(ttk.Frame):
             str(danmaku.get("最小字数", DEFAULTS["danmaku"]["min_length"]))
         )
         self.var_strip.set(_parse_bool(danmaku.get("删除末尾句号"), True))
-        self.var_energy.set(
-            _safe_float(
-                vad.get("能量阈值百分比"),
-                DEFAULTS["vad"]["energy_threshold"] * 100.0,
-            )
+        energy_value = _safe_float(
+            vad.get("能量阈值百分比"),
+            DEFAULTS["vad"]["energy_threshold"] * 100.0,
         )
+        self.var_energy.set(str(_round_percent(energy_value)))
         self.var_model.set(
             str(translation.get("模型", DEFAULTS["translation"]["model"]))
         )
@@ -484,6 +525,8 @@ class SettingsApp(ttk.Frame):
         except SettingsError as exc:
             messagebox.showerror("读取 API Key 失败", str(exc), parent=self)
             self.var_api_key.set("")
+
+        self._refresh_account()
 
         raw_prompt = translation.get("提示词", "@提示词.txt")
         self.prompt_is_literal = not str(raw_prompt).strip().startswith("@")
@@ -550,9 +593,26 @@ class SettingsApp(ttk.Frame):
 
     def _energy_text(self) -> str:
         try:
-            return _fmt_number(self.var_energy.get())
-        except tk.TclError:
+            return str(_round_percent(float(self.var_energy.get())))
+        except (tk.TclError, TypeError, ValueError):
             return ""
+
+    def _on_energy_scale(self, value) -> None:
+        try:
+            rounded = _round_percent(float(value))
+        except (TypeError, ValueError):
+            return
+        rounded = max(0, min(100, rounded))
+        if self.var_energy.get() != str(rounded):
+            self.var_energy.set(str(rounded))
+
+    def _on_energy_spin(self) -> None:
+        try:
+            rounded = _round_percent(float(self.var_energy.get()))
+        except (tk.TclError, TypeError, ValueError):
+            return
+        rounded = max(0, min(100, rounded))
+        self.var_energy.set(str(rounded))
 
     def _update_banner(self) -> None:
         if self.var_dry.get():
@@ -569,12 +629,8 @@ class SettingsApp(ttk.Frame):
             )
 
     def _update_energy_label(self) -> None:
-        try:
-            value = self.var_energy.get()
-        except tk.TclError:
-            self.var_energy_text.set("请输入数字")
-            return
-        self.var_energy_text.set(f"当前：{value:g}%")
+        text = self._energy_text()
+        self.var_energy_text.set(f"当前：{text}%" if text else "请输入整数")
 
     def _update_prompt_label(self) -> None:
         try:
@@ -609,6 +665,89 @@ class SettingsApp(ttk.Frame):
             )
         else:
             self.glossary_hint.configure(text="")
+
+    # ---------------------------------------------------------------- 账号
+    def _refresh_account(self) -> None:
+        try:
+            uid, uname = read_account(self.config_path)
+        except SettingsError:
+            self.account_text.set("账号信息读取失败")
+            return
+        if uid or uname:
+            self.account_text.set(f"{uname or '未命名'}（UID {uid}）")
+        else:
+            self.account_text.set("未配置（请扫码登录）")
+
+    def refresh_account(self) -> None:
+        self._refresh_account()
+        self.status.configure(text="账号信息已刷新")
+
+    def change_account(self) -> None:
+        if (
+            self.login_process is not None
+            and self.login_process.poll() is None
+        ):
+            messagebox.showinfo(
+                "请稍候",
+                "扫码窗口已经打开，请先完成扫码。",
+                parent=self,
+            )
+            return
+        if not messagebox.askyesno(
+            "更换发送账号",
+            "会删除当前登录凭据，并打开扫码窗口。\n"
+            "请先关闭正在运行的 start_bot.bat；如果刚改过 API Key，请先保存。\n\n"
+            "如果扫码取消，需要重新登录才能使用。确定继续吗？",
+            parent=self,
+        ):
+            return
+        bat = self.base_dir / "change_account.bat"
+        if not bat.exists():
+            messagebox.showerror(
+                "找不到脚本", f"缺少 {bat.name}", parent=self
+            )
+            return
+        try:
+            self.login_process = subprocess.Popen(
+                ["cmd.exe", "/c", "change_account.bat"],
+                cwd=str(self.base_dir),
+                creationflags=getattr(
+                    subprocess, "CREATE_NEW_CONSOLE", 0
+                ),
+            )
+        except OSError as exc:
+            messagebox.showerror("启动失败", str(exc), parent=self)
+            return
+        self.status.configure(
+            text="扫码窗口已打开；扫码完成后会自动刷新账号。"
+        )
+        self.after(1000, self._poll_login)
+
+    def _poll_login(self) -> None:
+        proc = self.login_process
+        if proc is None:
+            return
+        if proc.poll() is None:
+            self.after(1000, self._poll_login)
+            return
+        code = proc.returncode
+        self.login_process = None
+        self._refresh_account()
+        if code == 0:
+            self.status.configure(text="发送账号已更新")
+            messagebox.showinfo(
+                "账号已更新",
+                "发送账号已更换。请重启 start_bot.bat 生效。",
+                parent=self,
+            )
+        else:
+            self.status.configure(text="更换账号未完成")
+            messagebox.showwarning(
+                "更换账号未完成",
+                "扫码窗口已关闭，账号可能没有更换。\n"
+                "请检查黑色窗口里的提示，或重新点“更换账号（扫码）”。",
+                parent=self,
+            )
 
     def _toggle_key(self) -> None:
         self.key_entry.configure(show="" if self.var_show_key.get() else "*")
@@ -647,6 +786,14 @@ class SettingsApp(ttk.Frame):
         if not self.load_ok:
             messagebox.showerror(
                 "无法保存", "设置没有成功读取，请先修复错误再保存。", parent=self
+            )
+            return
+        if (
+            self.login_process is not None
+            and self.login_process.poll() is None
+        ):
+            messagebox.showinfo(
+                "请稍候", "扫码窗口还在运行，请完成后再保存。", parent=self
             )
             return
         raw = {
@@ -750,6 +897,17 @@ class SettingsApp(ttk.Frame):
         )
 
     def on_close(self) -> None:
+        if (
+            self.login_process is not None
+            and self.login_process.poll() is None
+            and not messagebox.askyesno(
+                "扫码进行中",
+                "扫码窗口还在运行。关闭设置窗口不会停止扫码，"
+                "只是不再自动刷新。确定关闭吗？",
+                parent=self,
+            )
+        ):
+            return
         if self.load_ok and self._collect() != self.original:
             if not messagebox.askyesno(
                 "未保存", "有未保存的修改，确定关闭吗？", parent=self

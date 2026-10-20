@@ -7,6 +7,7 @@ import pytest
 
 tkinter = pytest.importorskip("tkinter")
 
+from tools import settings_gui as gui_mod
 from tools.settings_gui import SettingsApp
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,12 +32,104 @@ def test_settings_app_loads_example_files(tmp_path):
         app = SettingsApp(root, base_dir=tmp_path)
         assert app.var_room.get() == "21399689"
         assert app.var_dry.get() is True
-        assert app.var_energy.get() == pytest.approx(5.0)
+        assert app.var_energy.get() == "5"
         assert app.var_context.get() == "3"
         assert "日语直播同传翻译" in app.prompt_text.get("1.0", "end-1c")
         assert app.var_api_key.get() == ""
+        assert "未配置" in app.account_text.get()
     finally:
         root.destroy()
+
+
+def test_settings_app_energy_controls_round_to_integer(tmp_path):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app._on_energy_scale("40.6")
+        assert app.var_energy.get() == "41"
+        app.var_energy.set("7.5")
+        app._on_energy_spin()
+        assert app.var_energy.get() == "8"
+    finally:
+        root.destroy()
+
+
+def test_settings_app_shows_bound_account(tmp_path):
+    prepare(tmp_path)
+    example = tmp_path / "config.example.json"
+    data = json.loads(example.read_text(encoding="utf-8"))
+    data["expected_uid"] = 123
+    data["expected_uname"] = "小号"
+    example.write_text(
+        json.dumps(data, ensure_ascii=False), encoding="utf-8"
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        assert "小号" in app.account_text.get()
+        assert "123" in app.account_text.get()
+    finally:
+        root.destroy()
+
+
+def test_settings_app_change_account_launches_script(tmp_path, monkeypatch):
+    prepare(tmp_path)
+    (tmp_path / "change_account.bat").write_text(
+        "@echo off\n", encoding="utf-8"
+    )
+    calls = []
+
+    class FakeProc:
+        returncode = 0
+
+        def poll(self):
+            return 0
+
+    def fake_popen(args, **kwargs):
+        calls.append((args, kwargs))
+        return FakeProc()
+
+    monkeypatch.setattr(gui_mod.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(
+        "tools.settings_gui.messagebox.askyesno",
+        lambda *args, **kwargs: True,
+    )
+    monkeypatch.setattr(
+        "tools.settings_gui.messagebox.showinfo",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        "tools.settings_gui.messagebox.showwarning",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        "tools.settings_gui.messagebox.showerror",
+        lambda *args, **kwargs: None,
+    )
+
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app.change_account()
+    finally:
+        root.destroy()
+
+    assert calls
+    assert calls[0][0] == ["cmd.exe", "/c", "change_account.bat"]
+    assert calls[0][1]["cwd"] == str(tmp_path)
 
 
 def test_settings_app_loads_literal_prompt(tmp_path):
@@ -71,7 +164,25 @@ def test_settings_app_loads_percent_sign(tmp_path):
     root.withdraw()
     try:
         app = SettingsApp(root, base_dir=tmp_path)
-        assert app.var_energy.get() == pytest.approx(7.0)
+        assert app.var_energy.get() == "7"
+    finally:
+        root.destroy()
+
+
+def test_settings_app_rounds_energy_to_integer(tmp_path):
+    prepare(tmp_path)
+    (tmp_path / "用户设置.ini").write_text(
+        "[识别]\n能量阈值百分比 = 40.6091\n", encoding="utf-8"
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        assert app.var_energy.get() == "41"
+        assert "41%" in app.var_energy_text.get()
     finally:
         root.destroy()
 
@@ -107,7 +218,7 @@ def test_settings_app_save_writes_real_files(tmp_path, monkeypatch):
         app = SettingsApp(root, base_dir=tmp_path)
         app.var_dry.set(False)
         app.var_room.set("24481463")
-        app.var_energy.set(7.5)
+        app.var_energy.set("41")
         app.var_context.set("5")
         app.prompt_text.delete("1.0", "end")
         app.prompt_text.insert("1.0", "新的提示词")
@@ -121,7 +232,7 @@ def test_settings_app_save_writes_real_files(tmp_path, monkeypatch):
     ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
     assert "试运行 = 否" in ini_text
     assert "直播间号 = 24481463" in ini_text
-    assert "能量阈值百分比 = 7.5" in ini_text
+    assert "能量阈值百分比 = 41" in ini_text
     assert "上下文轮数 = 5" in ini_text
     assert "提示词 = @提示词.txt" in ini_text
     assert (

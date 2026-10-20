@@ -161,6 +161,15 @@ def read_api_key(path: Path) -> str:
     return str(translation.get("api_key") or "")
 
 
+def read_account(path: Path) -> tuple[int, str]:
+    """读取 config.json 里绑定的小号身份；不读取凭据文件。"""
+    data = _read_json(path)
+    uid = data.get("expected_uid", 0)
+    if isinstance(uid, bool) or not isinstance(uid, int):
+        uid = 0
+    return uid, str(data.get("expected_uname") or "")
+
+
 def write_api_key(path: Path, api_key: str) -> None:
     path = Path(path)
     data = _read_json(path)
@@ -242,9 +251,9 @@ def parse_settings(raw: dict) -> dict:
     if not 1 <= min_length <= max_length:
         raise SettingsError("最小字数 必须在 1~最大字数 之间")
 
-    energy_percent = _float_value(raw, "energy_percent", "能量阈值百分比")
+    energy_percent = _int_value(raw, "energy_percent", "能量阈值百分比")
     if not 0 < energy_percent <= 100:
-        raise SettingsError("能量阈值百分比 必须在 0~100 之间（不含 0）")
+        raise SettingsError("能量阈值百分比 必须是 0~100 的整数（不含 0）")
 
     context_turns = _int_value(raw, "context_turns", "上下文轮数")
     if not 0 <= context_turns <= 20:

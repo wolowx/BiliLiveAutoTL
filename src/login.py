@@ -131,14 +131,22 @@ async def _qr_login(notifier) -> dict:
                 break
 
 
-def _confirm_or_check(cfg: dict, data: dict, uid: int, uname: str, notifier, interactive: bool) -> None:
+def _confirm_or_check(
+    cfg: dict,
+    data: dict,
+    uid: int,
+    uname: str,
+    notifier,
+    interactive: bool,
+    allow_new_identity: bool = False,
+) -> None:
     expected_uid = int(cfg.get("expected_uid", 0) or 0)
     expected_uname = str(cfg.get("expected_uname", "") or "")
-    if expected_uid or expected_uname:
+    if not allow_new_identity and (expected_uid or expected_uname):
         check_identity(data, expected_uid, expected_uname)
         return
     if not interactive:
-        raise LoginError("还没有确认小号身份，请先运行 login.bat")
+        raise LoginError("还没有确认小号身份，请先运行 login.bat 或 change_account.bat")
     print(f"[login] 当前登录：{uname}（UID {uid}）", flush=True)
     answer = input("确认这是你的小号？输入 yes 继续：").strip().lower()
     if answer not in ("yes", "y", "是"):
@@ -152,7 +160,11 @@ def _confirm_or_check(cfg: dict, data: dict, uid: int, uname: str, notifier, int
 
 
 async def ensure_login(
-    cfg: dict, notifier, interactive: bool = True, force_login: bool = False
+    cfg: dict,
+    notifier,
+    interactive: bool = True,
+    force_login: bool = False,
+    allow_new_identity: bool = False,
 ):
     """返回可用的 Credential；失败抛 LoginError。"""
     if force_login:
@@ -178,7 +190,15 @@ async def ensure_login(
             else:
                 data["uid"], data["uname"] = uid, uname
                 save_credential_data(CRED_PATH, data)
-                _confirm_or_check(cfg, data, uid, uname, notifier, interactive)
+                _confirm_or_check(
+                    cfg,
+                    data,
+                    uid,
+                    uname,
+                    notifier,
+                    interactive,
+                    allow_new_identity,
+                )
                 return cred
         if notifier:
             notifier.notify("auth_error", "登录失效", "小号凭据无效，需要重新扫码")
@@ -190,7 +210,9 @@ async def ensure_login(
     data = await _qr_login(notifier)
     uid = int(data["uid"])
     uname = str(data["uname"])
-    _confirm_or_check(cfg, data, uid, uname, notifier, True)
+    _confirm_or_check(
+        cfg, data, uid, uname, notifier, True, allow_new_identity
+    )
     return _make_credential(data)
 
 
@@ -203,6 +225,11 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--login-only", action="store_true")
     parser.add_argument("--force", action="store_true", help="删除旧凭据并重新扫码")
+    parser.add_argument(
+        "--change-account",
+        action="store_true",
+        help="允许扫码更换小号并重新绑定身份",
+    )
     args = parser.parse_args()
 
     try:
@@ -216,7 +243,11 @@ def main() -> int:
     try:
         asyncio.run(
             ensure_login(
-                cfg, notifier, interactive=True, force_login=args.force
+                cfg,
+                notifier,
+                interactive=True,
+                force_login=args.force or args.change_account,
+                allow_new_identity=args.change_account,
             )
         )
     except LoginError as exc:

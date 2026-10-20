@@ -177,10 +177,28 @@ def test_user_ini_overrides_prompt_context_and_energy_percent(tmp_path):
 def test_energy_percent_accepts_percent_sign(tmp_path):
     ini = """
 [识别]
-能量阈值百分比 = 12.5%
+能量阈值百分比 = 12%
 """
     cfg = load_config(prepare(tmp_path, ini))
-    assert cfg["vad"]["energy_threshold"] == pytest.approx(0.125)
+    assert cfg["vad"]["energy_threshold"] == pytest.approx(0.12)
+
+
+def test_energy_percent_rounds_to_integer(tmp_path):
+    ini = """
+[识别]
+能量阈值百分比 = 40.6
+"""
+    cfg = load_config(prepare(tmp_path, ini))
+    assert cfg["vad"]["energy_threshold"] == pytest.approx(0.41)
+
+
+def test_energy_percent_rounds_half_up(tmp_path):
+    ini = """
+[识别]
+能量阈值百分比 = 12.5
+"""
+    cfg = load_config(prepare(tmp_path, ini))
+    assert cfg["vad"]["energy_threshold"] == pytest.approx(0.13)
 
 
 def test_prompt_file_is_loaded(tmp_path):
