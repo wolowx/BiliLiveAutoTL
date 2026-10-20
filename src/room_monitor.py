@@ -1,0 +1,128 @@
+# -*- coding: utf-8 -*-
+"""开播/下播状态机与轮询。"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+
+log = logging.getLogger(__name__)
+
+
+class RoomMonitorError(Exception):
+    pass
+
+
+class RoomStateMachine:
+    def __init__(self, offline_exit_seconds: float):
+        self.offline_exit_seconds = float(offline_exit_seconds)
+        self._seen_live = False
+        self._offline_since: float | None = None
+
+    def update(self, is_live: bool, now: float) -> str:
+        if is_live:
+            self._seen_live = True
+            self._offline_since = None
+            return "live"
+        if not self._seen_live:
+            return "waiting"
+        if self._offline_since is None:
+            self._offline_since = float(now)
+            return "offline"
+        if float(now) - self._offline_since >= self.offline_exit_seconds:
+            return "exit"
+        return "offline"
+
+
+class RoomMonitor:
+    def __init__(
+        self,
+        cfg: dict,
+        get_room_info,
+        notifier,
+        sleep=asyncio.sleep,
+        clock=None,
+    ):
+        self.cfg = cfg or {}
+        self.get_room_info = get_room_info
+        self.notifier = notifier
+        self.sleep = sleep
+        self.clock = clock or time.monotonic
+
+        self.poll_interval = max(
+            1.0, float(self.cfg.get("poll_interval_seconds", 30))
+        )
+        self.max_wait = float(self.cfg.get("max_wait_for_live_seconds", 7200))
+        self.offline_exit = float(self.cfg.get("offline_exit_seconds", 600))
+        self.api_error_timeout = 1800.0
+
+        self._api_error_count = 0
+        self._api_error_since: float | None = None
+
+    @staticmethod
+    def _extract_live(info: dict) -> bool:
+        if not isinstance(info, dict):
+            return False
+        status = info.get("live_status")
+        if status is None and isinstance(info.get("room_info"), dict):
+            status = info["room_info"].get("live_status")
+        return status == 1
+
+    async def _poll(self) -> bool | None:
+        now = self.clock()
+        try:
+            info = await self.get_room_info()
+        except Exception as exc:
+            self._api_error_count += 1
+            if self._api_error_since is None:
+                self._api_error_since = now
+                log.warning("获取直播状态失败: %s", exc)
+            if self._api_error_count == 5:
+                self._notify(
+                    "pipeline_error",
+                    "直播状态获取失败",
+                    "连续 5 次失败，继续重试",
+                )
+            if now - self._api_error_since >= self.api_error_timeout:
+                self._notify(
+                    "pipeline_error",
+                    "直播状态获取失败",
+                    "30 分钟仍失败，退出",
+                )
+                raise RoomMonitorError("获取直播状态连续失败 30 分钟")
+            return None
+
+        self._api_error_count = 0
+        self._api_error_since = None
+        return self._extract_live(info)
+
+    async def wait_for_live(self) -> bool:
+        start = self.clock()
+        while True:
+            live = await self._poll()
+            if live is True:
+                return True
+            if self.clock() - start >= self.max_wait:
+                return False
+            await self.sleep(self.poll_interval)
+
+    async def wait_until_offline(self) -> None:
+        state = RoomStateMachine(self.offline_exit)
+        state.update(True, self.clock())
+        while True:
+            live = await self._poll()
+            if live is None:
+                await self.sleep(self.poll_interval)
+                continue
+            if state.update(live, self.clock()) == "exit":
+                return
+            await self.sleep(self.poll_interval)
+
+    def _notify(self, event: str, title: str, message: str) -> None:
+        if not self.notifier:
+            return
+        try:
+            self.notifier.notify(event, title, message)
+        except Exception as exc:
+            log.warning("通知失败: %s", exc)
