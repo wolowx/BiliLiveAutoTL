@@ -719,7 +719,7 @@ pillow
 E:\BiliLiveAutoTL\
 ├─ start_bot.bat
 ├─ login.bat
-├─ init_config.bat
+├─ init_config.bat              (调用 tools/init_config.py)
 ├─ requirements.txt
 ├─ config.example.json
 ├─ config.json                 (运行时生成，含密钥，gitignore)
@@ -746,12 +746,29 @@ E:\BiliLiveAutoTL\
 │  ├─ text_split.py            断句/格式（参考 sender_server 规则）
 │  ├─ danmaku_sender.py        B站发送队列
 │  ├─ transcript_logger.py     译文记录
+│  ├─ watchdog.py              组件看门狗
 │  └─ sleep_guard.py           防睡眠
+├─ tools/
+│  ├─ init_config.py           复制配置模板（避免 .bat 中文文件名）
+│  ├─ asr_smoke.py             人工验证 SenseVoice
+│  └─ spike_send_danmaku.py    Milestone 0 验证脚本
 ├─ tests/
-│  ├─ test_text_split.py
 │  ├─ test_config.py
+│  ├─ test_text_split.py
+│  ├─ test_logging_setup.py
+│  ├─ test_lock.py
+│  ├─ test_notifier.py
+│  ├─ test_credential_store.py
+│  ├─ test_asr_client.py
+│  ├─ test_stream_source.py
 │  ├─ test_vad.py
-│  └─ test_queue.py
+│  ├─ test_translator.py
+│  ├─ test_danmaku_sender.py
+│  ├─ test_room_monitor.py
+│  ├─ test_transcript_logger.py
+│  ├─ test_watchdog.py
+│  ├─ test_sleep_guard.py
+│  └─ test_main.py
 └─ data/                       (运行时生成，gitignore)
    ├─ credential.json
    ├─ logs/

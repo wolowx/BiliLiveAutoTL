@@ -1,0 +1,254 @@
+# -*- coding: utf-8 -*-
+import asyncio
+
+import numpy as np
+
+from src.main import Deps, run
+from src.translator import TranslationAuthError, TranslationError
+
+SR = 16000
+
+
+def tone(seconds, amp=0.1):
+    n = int(SR * seconds)
+    t = np.arange(n) / SR
+    return (np.sin(2 * np.pi * 440 * t) * amp * 32767).astype("<i2").tobytes()
+
+
+def silence(seconds):
+    return np.zeros(int(SR * seconds), dtype="<i2").tobytes()
+
+
+def make_cfg(dry_run=True):
+    return {
+        "dry_run": dry_run,
+        "vad": {
+            "frame_ms": 30,
+            "energy_threshold": 0.05,
+            "min_speech_seconds": 1.5,
+            "max_speech_seconds": 5.0,
+            "silence_seconds": 0.3,
+            "pre_roll_ms": 200,
+        },
+        "danmaku": {
+            "prefix": "【",
+            "suffix": "】",
+            "max_length": 40,
+            "min_length": 2,
+            "strip_period": True,
+        },
+        "translation": {"context_turns": 3},
+        "logging": {"transcript_retention_days": 30},
+    }
+
+
+class FakeNotifier:
+    def __init__(self):
+        self.calls = []
+
+    def notify(self, *args, **kwargs):
+        self.calls.append((args, kwargs))
+
+
+class FakeTranscript:
+    def __init__(self):
+        self.logs = []
+
+    def log(self, original, translation, sent):
+        self.logs.append((original, translation, sent))
+
+
+class FakeASR:
+    async def transcribe(self, pcm):
+        return "テスト"
+
+
+class FakeTranslator:
+    def __init__(self, result="测试", error=None):
+        self.result = result
+        self.error = error
+        self.calls = 0
+
+    async def translate(self, text, context):
+        self.calls += 1
+        if self.error:
+            raise self.error
+        return self.result
+
+
+class FakeSender:
+    def __init__(self, exit_code=0, immediate=False):
+        self.exit_code = exit_code
+        self.immediate = immediate
+        self.enqueued = []
+        self.done = asyncio.Event()
+        self._stop = asyncio.Event()
+        self.stopped = False
+
+    async def run(self):
+        if self.immediate:
+            return
+        await self._stop.wait()
+
+    async def stop(self):
+        self.stopped = True
+        self._stop.set()
+
+    async def enqueue(self, text):
+        self.enqueued.append(text)
+        self.done.set()
+
+
+class FakeRoomMonitor:
+    def __init__(self, live=True, offline_event=None):
+        self.live = live
+        self.offline_event = offline_event
+
+    async def wait_for_live(self):
+        return self.live
+
+    async def wait_until_offline(self):
+        if self.offline_event is not None:
+            await self.offline_event.wait()
+        else:
+            await asyncio.Event().wait()
+
+
+def make_deps(
+    *,
+    audio_factory,
+    sender=None,
+    translator=None,
+    room_monitor=None,
+    sleeps=None,
+):
+    sleeps = sleeps if sleeps is not None else []
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+        await asyncio.sleep(0)
+
+    return Deps(
+        notifier=FakeNotifier(),
+        transcript=FakeTranscript(),
+        asr=FakeASR(),
+        translator=translator or FakeTranslator(),
+        sender=sender or FakeSender(),
+        room_monitor=room_monitor or FakeRoomMonitor(),
+        audio_source=audio_factory,
+        sleep=fake_sleep,
+    )
+
+
+def once_then_wait(pcm):
+    async def gen():
+        yield pcm
+        await asyncio.Event().wait()
+
+    return gen
+
+
+async def test_dry_run_processes_one_utterance_and_exits():
+    pcm = tone(2.0) + silence(0.4)
+    sender = FakeSender()
+    deps = make_deps(
+        audio_factory=once_then_wait(pcm),
+        sender=sender,
+        room_monitor=FakeRoomMonitor(live=True, offline_event=sender.done),
+    )
+    code = await run(make_cfg(dry_run=True), deps)
+    assert code == 0
+    assert sender.enqueued == ["测试"]
+    assert deps.transcript.logs == [("テスト", "测试", ["【测试】"])]
+    assert any(call[0][0] == "live_start" for call in deps.notifier.calls)
+
+
+async def test_not_live_exits_after_max_wait():
+    sender = FakeSender()
+    deps = make_deps(
+        audio_factory=once_then_wait(b""),
+        sender=sender,
+        room_monitor=FakeRoomMonitor(live=False),
+    )
+    code = await run(make_cfg(), deps)
+    assert code == 0
+    assert sender.stopped is True
+
+
+async def test_offline_after_grace_exits():
+    offline = asyncio.Event()
+    offline.set()
+    sender = FakeSender()
+
+    async def never_audio():
+        await asyncio.Event().wait()
+        yield b""
+
+    deps = make_deps(
+        audio_factory=lambda: never_audio(),
+        sender=sender,
+        room_monitor=FakeRoomMonitor(live=True, offline_event=offline),
+    )
+    code = await run(make_cfg(), deps)
+    assert code == 0
+
+
+async def test_auth_error_returns_3():
+    sender = FakeSender(exit_code=3, immediate=True)
+    deps = make_deps(
+        audio_factory=once_then_wait(b""),
+        sender=sender,
+        room_monitor=FakeRoomMonitor(live=True),
+    )
+    code = await run(make_cfg(), deps)
+    assert code == 3
+
+
+async def test_translation_auth_error_returns_7():
+    pcm = tone(2.0) + silence(0.4)
+    deps = make_deps(
+        audio_factory=once_then_wait(pcm),
+        translator=FakeTranslator(error=TranslationAuthError("auth")),
+        room_monitor=FakeRoomMonitor(live=True),
+    )
+    code = await run(make_cfg(), deps)
+    assert code == 7
+
+
+async def test_repeated_translation_failures_return_7():
+    pcm = (tone(2.0) + silence(0.4)) * 15
+    sleeps = []
+    deps = make_deps(
+        audio_factory=once_then_wait(pcm),
+        translator=FakeTranslator(error=TranslationError("boom")),
+        room_monitor=FakeRoomMonitor(live=True),
+        sleeps=sleeps,
+    )
+    code = await run(make_cfg(), deps)
+    assert code == 7
+    assert deps.translator.calls >= 30
+    assert 60 in sleeps
+
+
+async def test_ffmpeg_reconnect_gives_up_after_5():
+    calls = {"n": 0}
+    sleeps = []
+
+    def broken_audio():
+        calls["n"] += 1
+
+        async def gen():
+            raise RuntimeError("ffmpeg died")
+            yield b""
+
+        return gen()
+
+    deps = make_deps(
+        audio_factory=broken_audio,
+        room_monitor=FakeRoomMonitor(live=True),
+        sleeps=sleeps,
+    )
+    code = await run(make_cfg(), deps)
+    assert code == 5
+    assert calls["n"] == 6
+    assert [1.0, 2.0, 4.0, 8.0, 16.0] == sleeps[:5]

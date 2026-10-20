@@ -830,6 +830,7 @@ git commit -m "feat: add watchdog and sleep guard"
 **Files:**
 - Create: `src/main.py`
 - Create: `start_bot.bat`, `init_config.bat`
+- Create: `tools/init_config.py`
 - Create: `tests/test_main.py`
 
 **Interfaces:**
@@ -871,7 +872,7 @@ async def test_ffmpeg_reconnect_gives_up_after_5(): ...
 - 开发阶段所有联调用测试房间 24481463；正式验收再切回 21399689。
 - Ctrl+C：停止 ffmpeg、关闭 ASR、flush 日志、释放锁。
 - `start_bot.bat`：调用 `.venv\Scripts\python.exe src\main.py`，错误 `pause`。
-- `init_config.bat`：复制 `config.example.json` → `config.json`，复制 `用户设置.example.ini` → `用户设置.ini`（不覆盖已有文件）。
+- `init_config.bat` 调用 `tools/init_config.py`：复制 `config.example.json` → `config.json`，复制 `用户设置.example.ini` → `用户设置.ini`（不覆盖已有文件）。用 Python 做复制，避免中文文件名写进 .bat 的编码问题。
 
 - [ ] **Step 4: 运行通过并提交**
 
