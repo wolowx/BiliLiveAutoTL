@@ -1,0 +1,199 @@
+# -*- coding: utf-8 -*-
+"""弹幕发送队列：断句、2~3 秒随机间隔、去重、过期丢弃、试运行。"""
+
+from __future__ import annotations
+
+import asyncio
+import collections
+import logging
+import random
+import time
+from dataclasses import dataclass
+
+from src.text_split import format_texts
+
+log = logging.getLogger(__name__)
+
+
+class SendAuthError(Exception):
+    """登录失效 / 被禁言 / 权限不足：应立即停止。"""
+
+
+class SendTransientError(Exception):
+    """网络/限流/服务端错误：可重试或进入冷却。"""
+
+
+@dataclass
+class _Message:
+    text: str
+    created_at: float
+
+
+class DanmakuSender:
+    def __init__(
+        self,
+        cfg: dict,
+        send_func,
+        notifier,
+        *,
+        rng=None,
+        clock=None,
+        sleep=None,
+    ):
+        dcfg = (cfg or {}).get("danmaku", {})
+        self.cfg = cfg or {}
+        self.send_func = send_func
+        self.notifier = notifier
+
+        self.prefix = str(dcfg.get("prefix", "【"))
+        self.suffix = str(dcfg.get("suffix", "】"))
+        self.max_length = int(dcfg.get("max_length", 40))
+        self.min_length = int(dcfg.get("min_length", 2))
+        self.strip_period = bool(dcfg.get("strip_period", True))
+
+        self.dry_run = bool(self.cfg.get("dry_run", True))
+        self.min_interval = float(dcfg.get("send_interval_min_seconds", 2.0))
+        self.max_interval = float(dcfg.get("send_interval_max_seconds", 3.0))
+        if self.max_interval < self.min_interval:
+            self.max_interval = self.min_interval
+        self.dedupe_seconds = float(dcfg.get("dedupe_seconds", 15))
+        self.max_queue = max(1, int(dcfg.get("max_queue", 50)))
+        self.max_age = float(dcfg.get("max_pipeline_age_seconds", 30))
+        self.retry_count = max(0, int(dcfg.get("retry_count", 2)))
+        self.failure_cooldown = float(
+            dcfg.get("send_failure_cooldown_seconds", 300)
+        )
+        self.max_cooldowns = max(1, int(dcfg.get("send_failure_max_cooldowns", 3)))
+
+        self.rng = rng or random.Random()
+        self.clock = clock or time.monotonic
+        self.sleep = sleep or asyncio.sleep
+
+        self._queue: collections.deque[_Message] = collections.deque()
+        self._event = asyncio.Event()
+        self._idle = asyncio.Event()
+        self._idle.set()
+        self._stopped = False
+        self._running = False
+        self._last_send_at: float | None = None
+        self._last_enqueue: dict[str, float] = {}
+
+        self.exit_code = 0
+        self.sent_count = 0
+        self.consecutive_failures = 0
+        self.cooldown_count = 0
+
+    async def enqueue(self, text: str) -> None:
+        if self._stopped:
+            return
+        parts = format_texts(
+            text,
+            prefix=self.prefix,
+            suffix=self.suffix,
+            max_length=self.max_length,
+            min_length=self.min_length,
+            strip_period=self.strip_period,
+        )
+        if not parts:
+            return
+
+        now = self.clock()
+        key = "\n".join(parts)
+        last = self._last_enqueue.get(key)
+        if last is not None and now - last < self.dedupe_seconds:
+            log.debug("dedupe enqueue: %s", key)
+            return
+        self._last_enqueue[key] = now
+        cutoff = now - max(self.dedupe_seconds, 60.0)
+        self._last_enqueue = {
+            item: ts for item, ts in self._last_enqueue.items() if ts >= cutoff
+        }
+
+        for part in parts:
+            self._queue.append(_Message(text=part, created_at=now))
+        while len(self._queue) > self.max_queue:
+            dropped = self._queue.popleft()
+            log.warning("send queue full, dropped oldest: %s", dropped.text)
+
+        self._idle.clear()
+        self._event.set()
+
+    async def wait_idle(self) -> None:
+        await self._idle.wait()
+
+    async def run(self) -> None:
+        if self._running:
+            return
+        self._running = True
+        try:
+            while not self._stopped:
+                self._event.clear()
+                if not self._queue:
+                    self._idle.set()
+                    await self._event.wait()
+                    continue
+
+                msg = self._queue.popleft()
+                if self.clock() - msg.created_at > self.max_age:
+                    log.warning("dropped stale message: %s", msg.text)
+                    if not self._queue:
+                        self._idle.set()
+                    continue
+
+                await self._send_one(msg)
+                if not self._queue:
+                    self._idle.set()
+        finally:
+            self._running = False
+            self._idle.set()
+
+    async def stop(self) -> None:
+        self._stopped = True
+        self._event.set()
+        self._idle.set()
+
+    async def _send_one(self, msg: _Message) -> None:
+        if self._last_send_at is not None:
+            interval = self.rng.uniform(self.min_interval, self.max_interval)
+            wait = self._last_send_at + interval - self.clock()
+            if wait > 0:
+                await self.sleep(wait)
+        if self._stopped:
+            return
+
+        if self.dry_run:
+            log.info("[dry-run] 将发送: %s", msg.text)
+            self._last_send_at = self.clock()
+            self.sent_count += 1
+            return
+
+        try:
+            await self.send_func(msg.text)
+        except SendAuthError as exc:
+            log.error("发送认证失败: %s", exc)
+            self.exit_code = 3
+            self._notify(
+                "send_failure",
+                "弹幕发送失败",
+                "小号登录/权限失效，机器人已停止",
+            )
+            self._stopped = True
+            self._event.set()
+            return
+        except SendTransientError as exc:
+            log.warning("发送临时失败: %s", exc)
+            self.consecutive_failures += 1
+            return
+        else:
+            self.consecutive_failures = 0
+            self.sent_count += 1
+
+        self._last_send_at = self.clock()
+
+    def _notify(self, event: str, title: str, message: str) -> None:
+        if not self.notifier:
+            return
+        try:
+            self.notifier.notify(event, title, message)
+        except Exception as exc:
+            log.warning("通知失败: %s", exc)
