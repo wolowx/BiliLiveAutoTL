@@ -1,0 +1,10 @@
+bilibili-api-python==17.4.2
+httpx
+aiohttp
+openai>=1.0
+numpy
+imageio-ffmpeg
+winotify
+qrcode
+pillow
+qrcode-terminal
