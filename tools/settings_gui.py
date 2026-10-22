@@ -20,6 +20,14 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from src.config import DEFAULTS  # noqa: E402
+from src.room_history import (  # noqa: E402
+    MAX_HISTORY,
+    add_room,
+    history_path,
+    load_history,
+    normalize_rooms,
+    rooms_from_glossaries,
+)
 from src.settings_store import (  # noqa: E402
     SettingsError,
     ensure_file,
@@ -91,6 +99,11 @@ class SettingsApp(ttk.Frame):
         self.prompt_path = self.base_dir / "提示词.txt"
         self.glossary_path = self.base_dir / "术语表.txt"
         self.glossary_room_id = 0
+        self.glossary_drafts: dict[int, str] = {}
+        self.history_path = history_path(self.base_dir)
+        self.room_history: list[int] = []
+        self.room_switch_job = None
+        self.loading = False
         self.prompt_is_literal = False
         self.original: dict = {}
         self.load_ok = False
@@ -174,7 +187,7 @@ class SettingsApp(ttk.Frame):
 
         self.var_dry.trace_add("write", lambda *_: self._update_banner())
         self.var_energy.trace_add("write", lambda *_: self._update_energy_label())
-        self.var_room.trace_add("write", lambda *_: self._update_glossary_hint())
+        self.var_room.trace_add("write", lambda *_: self._on_room_changed())
         self._update_banner()
         self._update_energy_label()
 
@@ -189,9 +202,23 @@ class SettingsApp(ttk.Frame):
         ttk.Label(tab, text="直播间号").grid(
             row=0, column=0, sticky="w", pady=6
         )
-        ttk.Entry(tab, textvariable=self.var_room, width=18).grid(
-            row=0, column=1, sticky="w", pady=6
+        room_frame = ttk.Frame(tab)
+        room_frame.grid(row=0, column=1, sticky="w", pady=6)
+        self.room_combo = ttk.Combobox(
+            room_frame,
+            textvariable=self.var_room,
+            width=18,
+            values=[],
         )
+        self.room_combo.pack(side="left")
+        self.room_combo.bind(
+            "<<ComboboxSelected>>", lambda _event: self._select_room_now()
+        )
+        ttk.Label(
+            room_frame,
+            text="（可直接输入，或下拉选择用过的直播间）",
+            foreground="#666",
+        ).pack(side="left", padx=6)
         ttk.Checkbutton(
             tab,
             text="试运行（只翻译，不发弹幕）",
@@ -455,6 +482,15 @@ class SettingsApp(ttk.Frame):
 
     # ---------------------------------------------------------------- 读取
     def load(self) -> None:
+        self.loading = True
+        self._cancel_room_switch()
+        self.glossary_drafts = {}
+        try:
+            self._load()
+        finally:
+            self.loading = False
+
+    def _load(self) -> None:
         self.load_ok = False
         try:
             ensure_file(
@@ -552,6 +588,7 @@ class SettingsApp(ttk.Frame):
             room_id = int(self.var_room.get().strip())
         except ValueError:
             room_id = 0
+        self._refresh_room_history(room_id)
         self.glossary_room_id = room_id
         self.glossary_path = self.base_dir / f"{room_id}术语表.txt"
         try:
@@ -651,16 +688,88 @@ class SettingsApp(ttk.Frame):
             display = str(self.glossary_path)
         self.glossary_label.configure(text=f"当前编辑：{display}")
 
+    def _refresh_room_history(self, current_room: int) -> None:
+        candidates = []
+        if current_room > 0:
+            candidates.append(current_room)
+        candidates.extend(load_history(self.history_path))
+        candidates.extend(rooms_from_glossaries(self.base_dir))
+        self.room_history = normalize_rooms(candidates)[:MAX_HISTORY]
+        self._update_room_choices()
+
+    def _update_room_choices(self) -> None:
+        combo = getattr(self, "room_combo", None)
+        if combo is not None:
+            combo.configure(values=[str(room) for room in self.room_history])
+
+    def _on_room_changed(self) -> None:
+        if self.loading:
+            return
+        self._update_glossary_hint()
+        self._cancel_room_switch()
+        # 输入过程中不要每按一个数字就切文件，停顿后再切。
+        self.room_switch_job = self.after(350, self._apply_room_change)
+
+    def _cancel_room_switch(self) -> None:
+        if self.room_switch_job is None:
+            return
+        try:
+            self.after_cancel(self.room_switch_job)
+        except tk.TclError:
+            pass
+        self.room_switch_job = None
+
+    def _select_room_now(self) -> None:
+        self._cancel_room_switch()
+        self._apply_room_change()
+
+    def _apply_room_change(self) -> None:
+        self.room_switch_job = None
+        if self.loading:
+            return
+        try:
+            room = int(self.var_room.get().strip())
+        except (TypeError, ValueError):
+            self._update_glossary_hint()
+            return
+        if room <= 0 or room == self.glossary_room_id:
+            self._update_glossary_hint()
+            return
+        self._stash_glossary()
+        self._load_glossary_room(room)
+        self._update_glossary_hint()
+
+    def _load_glossary_room(self, room: int) -> None:
+        self.glossary_room_id = room
+        self.glossary_path = self.base_dir / f"{room}术语表.txt"
+        if room in self.glossary_drafts:
+            content = self.glossary_drafts[room]
+        else:
+            try:
+                content = read_text(self.glossary_path, "")
+            except SettingsError as exc:
+                messagebox.showerror("读取术语表失败", str(exc), parent=self)
+                content = ""
+        self.glossary_text.delete("1.0", "end")
+        self.glossary_text.insert("1.0", content)
+        self._update_glossary_label()
+
+    def _stash_glossary(self) -> None:
+        if self.glossary_room_id > 0:
+            self.glossary_drafts[self.glossary_room_id] = (
+                self.glossary_text.get("1.0", "end-1c")
+            )
+
     def _update_glossary_hint(self) -> None:
         try:
             room = int(self.var_room.get().strip())
-        except ValueError:
+        except (TypeError, ValueError):
             room = 0
-        if room and room != self.glossary_room_id:
+        if room > 0 and room != self.glossary_room_id:
             self.glossary_hint.configure(
                 text=(
-                    f"房间号已改为 {room}；保存时会询问术语表写到"
-                    f"新房间还是旧房间（{self.glossary_room_id}）。"
+                    f"正在切换到 {room}术语表.txt；"
+                    "不同房间的术语互不影响。"
                 )
             )
         else:
@@ -838,26 +947,17 @@ class SettingsApp(ttk.Frame):
         ):
             return
 
-        glossary_content = self.glossary_text.get("1.0", "end-1c")
-        target_glossary = self.glossary_path
-        target_room = self.glossary_room_id
+        self._cancel_room_switch()
+        self._stash_glossary()
         if parsed["room_id"] != self.glossary_room_id:
-            answer = messagebox.askyesnocancel(
-                "房间号已改变",
-                f"术语表当前编辑的是 {self.glossary_room_id}术语表.txt。\n"
-                f"要保存到新房间 {parsed['room_id']}术语表.txt 吗？\n\n"
-                "是：保存到新房间\n"
-                "否：仍保存到旧房间\n"
-                "取消：不保存",
-                parent=self,
-            )
-            if answer is None:
-                return
-            if answer:
-                target_room = parsed["room_id"]
-                target_glossary = (
-                    self.base_dir / f"{target_room}术语表.txt"
-                )
+            self._load_glossary_room(parsed["room_id"])
+            self._stash_glossary()
+
+        glossary_writes = []
+        for room_id, content in self.glossary_drafts.items():
+            path = self.base_dir / f"{room_id}术语表.txt"
+            if content or path.exists():
+                glossary_writes.append((path, content))
 
         updates = {
             ("运行", "直播间号"): str(parsed["room_id"]),
@@ -881,19 +981,32 @@ class SettingsApp(ttk.Frame):
         try:
             update_ini(self.ini_path, updates)
             write_text(self.prompt_path, prompt_content)
-            if glossary_content or target_glossary.exists():
-                write_text(target_glossary, glossary_content)
+            for glossary_path, glossary_content in glossary_writes:
+                write_text(glossary_path, glossary_content)
             write_api_key(self.config_path, parsed["api_key"])
         except SettingsError as exc:
             messagebox.showerror("保存失败", str(exc), parent=self)
             return
 
-        self.glossary_room_id = target_room
-        self.glossary_path = target_glossary
+        history_note = ""
+        try:
+            self.room_history = add_room(
+                self.history_path,
+                parsed["room_id"],
+                known=self.room_history,
+            )
+            self._update_room_choices()
+        except OSError:
+            history_note = "；直播间历史写入失败"
+
         self.load()
-        self.status.configure(text="已保存，重启 start_bot.bat 生效")
+        self.status.configure(
+            text=f"已保存，重启 start_bot.bat 生效{history_note}"
+        )
         messagebox.showinfo(
-            "已保存", "设置已保存。请重启 start_bot.bat 生效。", parent=self
+            "已保存",
+            f"设置已保存。请重启 start_bot.bat 生效。{history_note}",
+            parent=self,
         )
 
     def on_close(self) -> None:
@@ -913,6 +1026,7 @@ class SettingsApp(ttk.Frame):
                 "未保存", "有未保存的修改，确定关闭吗？", parent=self
             ):
                 return
+        self._cancel_room_switch()
         self.winfo_toplevel().destroy()
 
 

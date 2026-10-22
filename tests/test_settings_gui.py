@@ -41,6 +41,61 @@ def test_settings_app_loads_example_files(tmp_path):
         root.destroy()
 
 
+def test_settings_app_room_combo_lists_history_and_glossaries(tmp_path):
+    prepare(tmp_path)
+    (tmp_path / "24481463术语表.txt").write_text("a", encoding="utf-8")
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "直播间历史.json").write_text(
+        "[22748536]", encoding="utf-8"
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        values = list(app.room_combo.cget("values"))
+        assert "21399689" in values
+        assert "24481463" in values
+        assert "22748536" in values
+    finally:
+        root.destroy()
+
+
+def test_settings_app_switching_room_auto_loads_glossary(tmp_path):
+    prepare(tmp_path)
+    (tmp_path / "21399689术语表.txt").write_text(
+        "旧房间 => 旧", encoding="utf-8"
+    )
+    (tmp_path / "24481463术语表.txt").write_text(
+        "新房间 => 新", encoding="utf-8"
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        assert app.glossary_text.get("1.0", "end-1c") == "旧房间 => 旧"
+
+        app.glossary_text.delete("1.0", "end")
+        app.glossary_text.insert("1.0", "旧房间 => 改过")
+        app.var_room.set("24481463")
+        app._apply_room_change()
+        assert app.glossary_room_id == 24481463
+        assert app.glossary_text.get("1.0", "end-1c") == "新房间 => 新"
+
+        app.var_room.set("21399689")
+        app._apply_room_change()
+        assert app.glossary_room_id == 21399689
+        assert app.glossary_text.get("1.0", "end-1c") == "旧房间 => 改过"
+    finally:
+        root.destroy()
+
+
 def test_settings_app_energy_controls_round_to_integer(tmp_path):
     prepare(tmp_path)
     try:
@@ -218,6 +273,7 @@ def test_settings_app_save_writes_real_files(tmp_path, monkeypatch):
         app = SettingsApp(root, base_dir=tmp_path)
         app.var_dry.set(False)
         app.var_room.set("24481463")
+        app._apply_room_change()
         app.var_energy.set("41")
         app.var_context.set("5")
         app.prompt_text.delete("1.0", "end")
@@ -245,3 +301,7 @@ def test_settings_app_save_writes_real_files(tmp_path, monkeypatch):
         (tmp_path / "config.json").read_text(encoding="utf-8")
     )
     assert data["translation"]["api_key"] == "sk-new"
+    history = json.loads(
+        (tmp_path / "data" / "直播间历史.json").read_text(encoding="utf-8")
+    )
+    assert history[0] == 24481463
