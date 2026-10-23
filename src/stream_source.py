@@ -38,18 +38,22 @@ def build_ffmpeg_cmd(ffmpeg: str, url: str, audio_cfg: dict) -> list[str]:
     sample_rate = int(audio_cfg.get("sample_rate", 16000))
     channels = int(audio_cfg.get("channels", 1))
     low_latency = bool(audio_cfg.get("low_latency", True))
+    gain_db = float(audio_cfg.get("gain_db", 0.0) or 0.0)
 
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "warning", "-nostdin"]
     if low_latency:
         # 不要用 probesize=32/analyzeduration=0：FLV 会因帧数不足直接
         # “Output file does not contain any stream”（2026-10-20 实测）。
         cmd += ["-fflags", "nobuffer", "-flags", "low_delay"]
+    cmd += ["-headers", _HTTP_HEADERS, "-i", url, "-vn"]
+    if gain_db:
+        # 原始流通常比播放器 AGC 后的声音小；固定增益 + 限幅，
+        # 不改变语音与 BGM 的相对电平，也不会增加延迟。
+        cmd += [
+            "-af",
+            f"volume={gain_db:g}dB,alimiter=limit=0.95:latency=1",
+        ]
     cmd += [
-        "-headers",
-        _HTTP_HEADERS,
-        "-i",
-        url,
-        "-vn",
         "-ac",
         str(channels),
         "-ar",

@@ -201,6 +201,25 @@ def test_energy_percent_rounds_half_up(tmp_path):
     assert cfg["vad"]["energy_threshold"] == pytest.approx(0.13)
 
 
+def test_user_ini_sets_audio_gain(tmp_path):
+    ini = """
+[音频]
+音量增益 = 10
+"""
+    cfg = load_config(prepare(tmp_path, ini))
+    assert cfg["audio"]["gain_db"] == pytest.approx(10.0)
+
+
+def test_rejects_audio_gain_out_of_range(tmp_path):
+    ini = """
+[音频]
+音量增益 = 31
+"""
+    with pytest.raises(ConfigError) as exc:
+        load_config(prepare(tmp_path, ini))
+    assert exc.value.field == "音量增益"
+
+
 def test_prompt_file_is_loaded(tmp_path):
     prepare(tmp_path)
     (tmp_path / "提示词.txt").write_text(

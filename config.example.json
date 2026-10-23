@@ -17,7 +17,8 @@
     "channels": 1,
     "chunk_ms": 100,
     "low_latency": true,
-    "stall_seconds": 5.0
+    "stall_seconds": 5.0,
+    "gain_db": 0.0
   },
 
   "vad": {

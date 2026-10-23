@@ -45,6 +45,7 @@ DEFAULTS: dict = {
         "chunk_ms": 100,
         "low_latency": True,
         "stall_seconds": 5.0,
+        "gain_db": 0.0,
     },
     "vad": {
         "frame_ms": 30,
@@ -120,6 +121,7 @@ USER_SETTING_MAP: dict[str, tuple[str, str, type]] = {
     "试运行": ("", "dry_run", bool),
     "直播间号": ("", "room_id", int),
     "能量阈值百分比": ("vad", "energy_threshold", float),
+    "音量增益": ("audio", "gain_db", float),
     "提示词": ("translation", "system_prompt", str),
     "上下文轮数": ("translation", "context_turns", int),
     "模型": ("translation", "model", str),
@@ -345,6 +347,10 @@ def validate_config(cfg: dict) -> None:
             "必须是 0~100 的整数（不含 0；100 表示几乎不触发）；"
             "config.json 的 energy_threshold 是 0~1 的小数",
         )
+
+    gain_db = _require_number(cfg, "audio", "gain_db", "音量增益")
+    if not -30 <= gain_db <= 30:
+        raise ConfigError("音量增益", "必须在 -30~30 dB 之间")
 
     expected_uid = cfg.get("expected_uid", 0)
     if isinstance(expected_uid, bool) or not isinstance(expected_uid, int) or expected_uid < 0:

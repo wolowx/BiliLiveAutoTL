@@ -62,6 +62,27 @@ def test_ffmpeg_cmd_without_low_latency_omits_flags():
     assert "-headers" in cmd
 
 
+def test_ffmpeg_cmd_applies_gain_and_limiter():
+    cmd = build_ffmpeg_cmd(
+        "ffmpeg",
+        "http://example/live.flv",
+        {"sample_rate": 16000, "channels": 1, "gain_db": 10},
+    )
+    audio_filter = cmd[cmd.index("-af") + 1]
+    assert "volume=10dB" in audio_filter
+    assert "alimiter" in audio_filter
+    assert cmd.index("-af") < cmd.index("-ac")
+
+
+def test_ffmpeg_cmd_omits_filter_without_gain():
+    cmd = build_ffmpeg_cmd(
+        "ffmpeg",
+        "http://example/live.flv",
+        {"sample_rate": 16000, "channels": 1, "gain_db": 0},
+    )
+    assert "-af" not in cmd
+
+
 async def test_get_audio_url_prefers_dash_audio():
     room = FakeRoom(
         {
