@@ -33,6 +33,21 @@ from src.stream_source import (  # noqa: E402
 )
 
 
+def apply_overrides(
+    cfg: dict, room: int | None = None, gain_db: float | None = None
+) -> dict:
+    """让测量使用设置窗口里尚未保存的房间/增益。"""
+    if room is not None:
+        if room <= 0:
+            raise ValueError("直播间号必须是正整数")
+        cfg["room_id"] = room
+    if gain_db is not None:
+        if not -30 <= gain_db <= 30:
+            raise ValueError("音量增益必须在 -30~30 dB 之间")
+        cfg["audio"]["gain_db"] = gain_db
+    return cfg
+
+
 async def record_pcm(cfg: dict, seconds: int) -> bytes:
     from bilibili_api import live
 
@@ -86,6 +101,7 @@ def analyze(pcm: bytes, cfg: dict, seconds: int) -> dict:
     margin = max(4, min(10, margin))
     return {
         "ok": True,
+        "room_id": cfg["room_id"],
         "seconds": round(len(audio) / sr, 2),
         "requested_seconds": seconds,
         "percentiles_dbfs": percentiles,
@@ -111,7 +127,10 @@ def print_report(result: dict) -> None:
     p = result["percentiles_dbfs"]
     current = result["current"]
     print()
-    print(f"录制 {result['seconds']:.1f} 秒")
+    print(
+        f"房间 {result.get('room_id', '-')}，"
+        f"录制 {result['seconds']:.1f} 秒"
+    )
     print(f"底噪（20 分位）: {result['noise_floor_dbfs']:.1f} dBFS")
     print(f"人声（90 分位）: {result['speech_level_dbfs']:.1f} dBFS")
     print(f"峰值: {result['peak_dbfs']:.1f} dBFS")
@@ -154,13 +173,17 @@ def main() -> int:
         default=30,
         help="录制秒数（10~300，默认 30）",
     )
+    parser.add_argument("--room", type=int, help="覆盖设置文件里的直播间号")
+    parser.add_argument("--gain-db", type=float, help="覆盖设置文件里的音量增益")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--save", type=Path, default=None)
     args = parser.parse_args()
     seconds = max(10, min(300, args.seconds))
 
     try:
-        cfg = load_config(ROOT)
+        cfg = apply_overrides(
+            load_config(ROOT), room=args.room, gain_db=args.gain_db
+        )
         pcm = asyncio.run(record_pcm(cfg, seconds))
         result = analyze(pcm, cfg, seconds)
     except Exception as exc:

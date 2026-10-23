@@ -1194,10 +1194,31 @@ class SettingsApp(ttk.Frame):
             return
         seconds = max(10, min(300, seconds))
         self.var_probe_seconds.set(str(seconds))
+        try:
+            room = int(self.var_room.get().strip())
+            if room <= 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            messagebox.showerror(
+                "直播间号", "直播间号必须是正整数", parent=self
+            )
+            return
+        try:
+            gain_db = float(self.var_gain_db.get().strip())
+        except (TypeError, ValueError):
+            messagebox.showerror(
+                "音量增益", "音量增益必须填数字", parent=self
+            )
+            return
+        if not -30 <= gain_db <= 30:
+            messagebox.showerror(
+                "音量增益", "音量增益必须在 -30~30 dB 之间", parent=self
+            )
+            return
         if not messagebox.askyesno(
             "测量当前直播间音量",
-            f"会连接当前直播间录制 {seconds} 秒并分析底噪/人声电平，"
-            "不会发弹幕，也不会改变试运行设置。\n\n"
+            f"会连接当前选中的直播间 {room} 录制 {seconds} 秒并分析"
+            "底噪/人声电平，不会发弹幕，也不会改变试运行设置。\n\n"
             "会打开一个黑色窗口显示结果。继续吗？",
             parent=self,
         ):
@@ -1210,6 +1231,10 @@ class SettingsApp(ttk.Frame):
                     "measure_audio.bat",
                     "--seconds",
                     str(seconds),
+                    "--room",
+                    str(room),
+                    "--gain-db",
+                    _fmt_number(gain_db),
                 ],
                 cwd=str(self.base_dir),
                 creationflags=getattr(
@@ -1220,7 +1245,10 @@ class SettingsApp(ttk.Frame):
             messagebox.showerror("启动失败", str(exc), parent=self)
             return
         self.status.configure(
-            text=f"测量窗口已打开；{seconds} 秒后显示底噪、人声和建议值。"
+            text=(
+                f"正在测量直播间 {room}；{seconds} 秒后显示"
+                "底噪、人声和建议值。"
+            )
         )
 
     def _toggle_key(self) -> None:

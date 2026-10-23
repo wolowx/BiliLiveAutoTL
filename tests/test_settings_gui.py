@@ -285,7 +285,10 @@ def test_settings_app_measure_audio_passes_seconds(tmp_path, monkeypatch):
     try:
         app = SettingsApp(root, base_dir=tmp_path)
         app.var_probe_seconds.set("45")
+        app.var_room.set("24481463")
+        app.var_gain_db.set("12")
         app.measure_audio()
+        assert "24481463" in app.status.cget("text")
         assert "45" in app.status.cget("text")
     finally:
         root.destroy()
@@ -297,6 +300,10 @@ def test_settings_app_measure_audio_passes_seconds(tmp_path, monkeypatch):
         "measure_audio.bat",
         "--seconds",
         "45",
+        "--room",
+        "24481463",
+        "--gain-db",
+        "12",
     ]
     assert calls[0][1]["cwd"] == str(tmp_path)
 
