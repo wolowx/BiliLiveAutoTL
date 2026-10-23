@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from src.audio_profile import load_profile, save_profile  # noqa: E402
 from src.config import DEFAULTS  # noqa: E402
 from src.room_history import (  # noqa: E402
     MAX_HISTORY,
@@ -46,6 +47,11 @@ from src.settings_store import (  # noqa: E402
 _TRUE = {"是", "true", "1", "yes", "on", "开"}
 _FALSE = {"否", "false", "0", "no", "off", "关"}
 _FONT = ("Microsoft YaHei UI", 10)
+_MODE_ADAPTIVE = "自适应（推荐）"
+_MODE_FIXED = "固定百分比"
+_MODE_LABELS = {"adaptive": _MODE_ADAPTIVE, "fixed": _MODE_FIXED}
+_LABEL_MODES = {label: mode for mode, label in _MODE_LABELS.items()}
+_FIXED_MODE_TEXT = {"固定", "fixed", "百分比", "percent"}
 
 
 def _parse_bool(value, default: bool = True) -> bool:
@@ -100,6 +106,7 @@ class SettingsApp(ttk.Frame):
         self.glossary_path = self.base_dir / "术语表.txt"
         self.glossary_room_id = 0
         self.glossary_drafts: dict[int, str] = {}
+        self.global_audio: dict[str, str] = {}
         self.history_path = history_path(self.base_dir)
         self.room_history: list[int] = []
         self.room_switch_job = None
@@ -141,6 +148,16 @@ class SettingsApp(ttk.Frame):
             )
         )
         self.var_energy_text = tk.StringVar(value="当前：5%")
+        self.var_gain_db = tk.StringVar(
+            value=_fmt_number(DEFAULTS["audio"]["gain_db"])
+        )
+        self.var_vad_mode = tk.StringVar(value=_MODE_ADAPTIVE)
+        self.var_margin_db = tk.StringVar(
+            value=_fmt_number(DEFAULTS["vad"]["noise_margin_db"])
+        )
+        self.var_floor_dbfs = tk.StringVar(
+            value=_fmt_number(DEFAULTS["vad"]["absolute_floor_dbfs"])
+        )
         self.var_model = tk.StringVar(value=DEFAULTS["translation"]["model"])
         self.var_context = tk.StringVar(
             value=str(DEFAULTS["translation"]["context_turns"])
@@ -187,6 +204,9 @@ class SettingsApp(ttk.Frame):
 
         self.var_dry.trace_add("write", lambda *_: self._update_banner())
         self.var_energy.trace_add("write", lambda *_: self._update_energy_label())
+        self.var_vad_mode.trace_add(
+            "write", lambda *_: self._update_vad_controls()
+        )
         self.var_room.trace_add("write", lambda *_: self._on_room_changed())
         self._update_banner()
         self._update_energy_label()
@@ -327,23 +347,120 @@ class SettingsApp(ttk.Frame):
 
         ttk.Label(
             tab,
-            text="检测方式：能量检测（固定，适合有游戏 BGM 的直播）",
+            text="检测方式：能量检测（自适应推荐，适合有游戏 BGM 的直播）",
             font=("Microsoft YaHei UI", 10, "bold"),
-        ).grid(row=0, column=0, sticky="w", pady=(0, 12))
+        ).grid(row=0, column=0, sticky="w", pady=(0, 8))
 
-        ttk.Label(tab, text="能量阈值百分比").grid(row=1, column=0, sticky="w")
-        scale_frame = ttk.Frame(tab)
-        scale_frame.grid(row=2, column=0, sticky="ew", pady=6)
+        audio_frame = ttk.LabelFrame(tab, text="音频输入", padding=8)
+        audio_frame.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        audio_frame.columnconfigure(2, weight=1)
+        ttk.Label(audio_frame, text="音量增益").grid(
+            row=0, column=0, sticky="w"
+        )
+        ttk.Spinbox(
+            audio_frame,
+            from_=-30,
+            to=30,
+            increment=1,
+            textvariable=self.var_gain_db,
+            width=8,
+        ).grid(row=0, column=1, padx=(8, 4))
+        ttk.Label(audio_frame, text="dB").grid(row=0, column=2, sticky="w")
+        ttk.Label(
+            audio_frame,
+            text=(
+                "原始流通常比播放器听到的声音小；可试 10（约 3 倍），"
+                "自带限幅防削波。0 = 不放大。"
+            ),
+            foreground="#666",
+            wraplength=600,
+            justify="left",
+        ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        ttk.Button(
+            audio_frame,
+            text="测量当前直播间音量（15 秒）",
+            command=self.measure_audio,
+        ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
+
+        mode_frame = ttk.Frame(tab)
+        mode_frame.grid(row=2, column=0, sticky="ew", pady=4)
+        ttk.Label(mode_frame, text="阈值模式").pack(side="left")
+        ttk.Combobox(
+            mode_frame,
+            textvariable=self.var_vad_mode,
+            values=[_MODE_ADAPTIVE, _MODE_FIXED],
+            state="readonly",
+            width=18,
+        ).pack(side="left", padx=(8, 0))
+        self.vad_mode_hint = ttk.Label(
+            mode_frame, text="", foreground="#666"
+        )
+        self.vad_mode_hint.pack(side="left", padx=8)
+
+        self.adaptive_frame = ttk.LabelFrame(
+            tab, text="自适应（跟随底噪）", padding=8
+        )
+        self.adaptive_frame.grid(row=3, column=0, sticky="ew", pady=4)
+        self.adaptive_frame.columnconfigure(2, weight=1)
+        ttk.Label(self.adaptive_frame, text="灵敏度（高于底噪）").grid(
+            row=0, column=0, sticky="w"
+        )
+        self.margin_spin = ttk.Spinbox(
+            self.adaptive_frame,
+            from_=0,
+            to=30,
+            increment=1,
+            textvariable=self.var_margin_db,
+            width=8,
+        )
+        self.margin_spin.grid(row=0, column=1, padx=(8, 4))
+        ttk.Label(self.adaptive_frame, text="dB").grid(
+            row=0, column=2, sticky="w"
+        )
+        ttk.Label(self.adaptive_frame, text="绝对静音门限").grid(
+            row=1, column=0, sticky="w", pady=(4, 0)
+        )
+        self.floor_spin = ttk.Spinbox(
+            self.adaptive_frame,
+            from_=-90,
+            to=-20,
+            increment=1,
+            textvariable=self.var_floor_dbfs,
+            width=8,
+        )
+        self.floor_spin.grid(row=1, column=1, padx=(8, 4), pady=(4, 0))
+        ttk.Label(self.adaptive_frame, text="dBFS").grid(
+            row=1, column=2, sticky="w", pady=(4, 0)
+        )
+        ttk.Label(
+            self.adaptive_frame,
+            text=(
+                "5 = 高于底噪 5 dB 触发；越大越不灵敏。"
+                "换直播间通常不用重调；BGM 和人声一样响时能量检测无解。"
+            ),
+            foreground="#666",
+            wraplength=600,
+            justify="left",
+        ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(4, 0))
+
+        self.fixed_frame = ttk.LabelFrame(
+            tab, text="固定百分比（旧模式）", padding=8
+        )
+        self.fixed_frame.grid(row=4, column=0, sticky="ew", pady=4)
+        self.fixed_frame.columnconfigure(0, weight=1)
+        scale_frame = ttk.Frame(self.fixed_frame)
+        scale_frame.grid(row=0, column=0, sticky="ew")
         scale_frame.columnconfigure(0, weight=1)
-        ttk.Scale(
+        self.energy_scale = ttk.Scale(
             scale_frame,
             from_=0,
             to=100,
             variable=self.var_energy,
             orient="horizontal",
             command=self._on_energy_scale,
-        ).grid(row=0, column=0, sticky="ew")
-        ttk.Spinbox(
+        )
+        self.energy_scale.grid(row=0, column=0, sticky="ew")
+        self.energy_spin = ttk.Spinbox(
             scale_frame,
             from_=0,
             to=100,
@@ -351,21 +468,22 @@ class SettingsApp(ttk.Frame):
             textvariable=self.var_energy,
             width=8,
             command=self._on_energy_spin,
-        ).grid(row=0, column=1, padx=(8, 0))
-
-        ttk.Label(tab, textvariable=self.var_energy_text).grid(
-            row=3, column=0, sticky="w"
+        )
+        self.energy_spin.grid(row=0, column=1, padx=(8, 0))
+        ttk.Label(self.fixed_frame, textvariable=self.var_energy_text).grid(
+            row=1, column=0, sticky="w", pady=(4, 0)
         )
         ttk.Label(
-            tab,
+            self.fixed_frame,
             text=(
-                "5 = 5%（整数）；越大越不灵敏。BGM/音效误触发多时往上调，"
-                "人声被 BGM 压低、识别不到时往下调。"
+                "5 = 5%（整数）；越大越不灵敏。"
+                "固定模式跨直播间可能需要重新调，建议优先用自适应。"
             ),
             foreground="#666",
-            wraplength=620,
+            wraplength=600,
             justify="left",
-        ).grid(row=4, column=0, sticky="w", pady=(6, 0))
+        ).grid(row=2, column=0, sticky="w", pady=(4, 0))
+        self._update_vad_controls()
 
     def _build_translation_tab(self) -> None:
         tab = self._new_tab("翻译")
@@ -503,6 +621,7 @@ class SettingsApp(ttk.Frame):
 
         run = ini.get("运行", {})
         danmaku = ini.get("弹幕", {})
+        audio = ini.get("音频", {})
         vad = ini.get("识别", {})
         translation = ini.get("翻译", {})
 
@@ -542,6 +661,36 @@ class SettingsApp(ttk.Frame):
             DEFAULTS["vad"]["energy_threshold"] * 100.0,
         )
         self.var_energy.set(str(_round_percent(energy_value)))
+        self.var_gain_db.set(
+            _fmt_number(
+                _safe_float(
+                    audio.get("音量增益"),
+                    DEFAULTS["audio"]["gain_db"],
+                )
+            )
+        )
+        self.var_vad_mode.set(
+            self._vad_mode_label(
+                vad.get("阈值模式", DEFAULTS["vad"]["mode"])
+            )
+        )
+        self.var_margin_db.set(
+            _fmt_number(
+                _safe_float(
+                    vad.get("自适应灵敏度"),
+                    DEFAULTS["vad"]["noise_margin_db"],
+                )
+            )
+        )
+        self.var_floor_dbfs.set(
+            _fmt_number(
+                _safe_float(
+                    vad.get("绝对静音门限"),
+                    DEFAULTS["vad"]["absolute_floor_dbfs"],
+                )
+            )
+        )
+        self._update_vad_controls()
         self.var_model.set(
             str(translation.get("模型", DEFAULTS["translation"]["model"]))
         )
@@ -588,6 +737,13 @@ class SettingsApp(ttk.Frame):
             room_id = int(self.var_room.get().strip())
         except ValueError:
             room_id = 0
+        self.global_audio = {
+            "gain_db": self.var_gain_db.get(),
+            "vad_mode": self._vad_mode_value(),
+            "noise_margin_db": self.var_margin_db.get(),
+            "absolute_floor_dbfs": self.var_floor_dbfs.get(),
+        }
+        self._apply_audio_profile(room_id)
         self._refresh_room_history(room_id)
         self.glossary_room_id = room_id
         self.glossary_path = self.base_dir / f"{room_id}术语表.txt"
@@ -620,6 +776,10 @@ class SettingsApp(ttk.Frame):
             "min_length": self.var_min_len.get().strip(),
             "strip_period": bool(self.var_strip.get()),
             "energy_percent": self._energy_text(),
+            "gain_db": self.var_gain_db.get().strip(),
+            "vad_mode": self._vad_mode_value(),
+            "noise_margin_db": self.var_margin_db.get().strip(),
+            "absolute_floor_dbfs": self.var_floor_dbfs.get().strip(),
             "model": self.var_model.get().strip(),
             "context_turns": self.var_context.get().strip(),
             "api_key": self.var_api_key.get(),
@@ -650,6 +810,33 @@ class SettingsApp(ttk.Frame):
             return
         rounded = max(0, min(100, rounded))
         self.var_energy.set(str(rounded))
+
+    def _vad_mode_value(self) -> str:
+        return _LABEL_MODES.get(self.var_vad_mode.get(), "adaptive")
+
+    @staticmethod
+    def _vad_mode_label(raw) -> str:
+        text = str(raw or "").strip().lower()
+        return _MODE_FIXED if text in _FIXED_MODE_TEXT else _MODE_ADAPTIVE
+
+    def _set_widget_enabled(self, widget, enabled: bool) -> None:
+        widget.state(["!disabled"] if enabled else ["disabled"])
+
+    def _update_vad_controls(self) -> None:
+        if not hasattr(self, "margin_spin"):
+            return
+        adaptive = self._vad_mode_value() == "adaptive"
+        self._set_widget_enabled(self.margin_spin, adaptive)
+        self._set_widget_enabled(self.floor_spin, adaptive)
+        self._set_widget_enabled(self.energy_scale, not adaptive)
+        self._set_widget_enabled(self.energy_spin, not adaptive)
+        self.vad_mode_hint.configure(
+            text=(
+                "自动跟随底噪，换直播间通常不用重调"
+                if adaptive
+                else "固定百分比，跨直播间可能需要重调"
+            )
+        )
 
     def _update_banner(self) -> None:
         if self.var_dry.get():
@@ -737,6 +924,8 @@ class SettingsApp(ttk.Frame):
             return
         self._stash_glossary()
         self._load_glossary_room(room)
+        if self._apply_audio_profile(room):
+            self.status.configure(text=f"已载入 {room} 的音频配置")
         self._update_glossary_hint()
 
     def _load_glossary_room(self, room: int) -> None:
@@ -759,6 +948,56 @@ class SettingsApp(ttk.Frame):
             self.glossary_drafts[self.glossary_room_id] = (
                 self.glossary_text.get("1.0", "end-1c")
             )
+
+    def _apply_audio_profile(self, room: int) -> bool:
+        profile = load_profile(self.base_dir, room)
+        if not profile:
+            # 没有该房间的配置时回到全局 INI，避免沿用上一个房间的参数。
+            if self.global_audio:
+                self.var_gain_db.set(self.global_audio.get("gain_db", "0"))
+                self.var_vad_mode.set(
+                    self._vad_mode_label(
+                        self.global_audio.get("vad_mode", "adaptive")
+                    )
+                )
+                self.var_margin_db.set(
+                    self.global_audio.get("noise_margin_db", "5")
+                )
+                self.var_floor_dbfs.set(
+                    self.global_audio.get("absolute_floor_dbfs", "-55")
+                )
+                self._update_vad_controls()
+            return False
+        if "gain_db" in profile:
+            self.var_gain_db.set(
+                _fmt_number(
+                    _safe_float(profile["gain_db"], DEFAULTS["audio"]["gain_db"])
+                )
+            )
+        if "vad_mode" in profile:
+            self.var_vad_mode.set(
+                self._vad_mode_label(profile["vad_mode"])
+            )
+        if "noise_margin_db" in profile:
+            self.var_margin_db.set(
+                _fmt_number(
+                    _safe_float(
+                        profile["noise_margin_db"],
+                        DEFAULTS["vad"]["noise_margin_db"],
+                    )
+                )
+            )
+        if "absolute_floor_dbfs" in profile:
+            self.var_floor_dbfs.set(
+                _fmt_number(
+                    _safe_float(
+                        profile["absolute_floor_dbfs"],
+                        DEFAULTS["vad"]["absolute_floor_dbfs"],
+                    )
+                )
+            )
+        self._update_vad_controls()
+        return True
 
     def _update_glossary_hint(self) -> None:
         try:
@@ -858,6 +1097,36 @@ class SettingsApp(ttk.Frame):
                 parent=self,
             )
 
+    def measure_audio(self) -> None:
+        bat = self.base_dir / "measure_audio.bat"
+        if not bat.exists():
+            messagebox.showerror(
+                "找不到脚本", f"缺少 {bat.name}", parent=self
+            )
+            return
+        if not messagebox.askyesno(
+            "测量当前直播间音量",
+            "会连接当前直播间录制 15 秒并分析底噪/人声电平，"
+            "不会发弹幕，也不会改变试运行设置。\n\n"
+            "会打开一个黑色窗口显示结果。继续吗？",
+            parent=self,
+        ):
+            return
+        try:
+            subprocess.Popen(
+                ["cmd.exe", "/c", "measure_audio.bat"],
+                cwd=str(self.base_dir),
+                creationflags=getattr(
+                    subprocess, "CREATE_NEW_CONSOLE", 0
+                ),
+            )
+        except OSError as exc:
+            messagebox.showerror("启动失败", str(exc), parent=self)
+            return
+        self.status.configure(
+            text="测量窗口已打开；15 秒后显示底噪、人声和建议值。"
+        )
+
     def _toggle_key(self) -> None:
         self.key_entry.configure(show="" if self.var_show_key.get() else "*")
 
@@ -916,6 +1185,10 @@ class SettingsApp(ttk.Frame):
             "min_length": self.var_min_len.get(),
             "strip_period": self.var_strip.get(),
             "energy_percent": self._energy_text(),
+            "gain_db": self.var_gain_db.get(),
+            "vad_mode": self._vad_mode_value(),
+            "noise_margin_db": self.var_margin_db.get(),
+            "absolute_floor_dbfs": self.var_floor_dbfs.get(),
             "model": self.var_model.get(),
             "context_turns": self.var_context.get(),
             "api_key": self.var_api_key.get(),
@@ -972,6 +1245,16 @@ class SettingsApp(ttk.Frame):
                 "是" if parsed["strip_period"] else "否"
             ),
             ("识别", "能量阈值百分比"): _fmt_number(parsed["energy_percent"]),
+            ("识别", "阈值模式"): (
+                "自适应" if parsed["vad_mode"] == "adaptive" else "固定"
+            ),
+            ("识别", "自适应灵敏度"): _fmt_number(
+                parsed["noise_margin_db"]
+            ),
+            ("识别", "绝对静音门限"): _fmt_number(
+                parsed["absolute_floor_dbfs"]
+            ),
+            ("音频", "音量增益"): _fmt_number(parsed["gain_db"]),
             ("翻译", "模型"): parsed["model"],
             ("翻译", "提示词"): prompt_value(
                 self.prompt_path, self.base_dir
@@ -988,7 +1271,7 @@ class SettingsApp(ttk.Frame):
             messagebox.showerror("保存失败", str(exc), parent=self)
             return
 
-        history_note = ""
+        notes = []
         try:
             self.room_history = add_room(
                 self.history_path,
@@ -997,15 +1280,29 @@ class SettingsApp(ttk.Frame):
             )
             self._update_room_choices()
         except OSError:
-            history_note = "；直播间历史写入失败"
+            notes.append("直播间历史写入失败")
+        try:
+            save_profile(
+                self.base_dir,
+                parsed["room_id"],
+                {
+                    "gain_db": parsed["gain_db"],
+                    "vad_mode": parsed["vad_mode"],
+                    "noise_margin_db": parsed["noise_margin_db"],
+                    "absolute_floor_dbfs": parsed["absolute_floor_dbfs"],
+                },
+            )
+        except OSError:
+            notes.append("音频配置写入失败")
+        note = "".join(f"；{item}" for item in notes)
 
         self.load()
         self.status.configure(
-            text=f"已保存，重启 start_bot.bat 生效{history_note}"
+            text=f"已保存，重启 start_bot.bat 生效{note}"
         )
         messagebox.showinfo(
             "已保存",
-            f"设置已保存。请重启 start_bot.bat 生效。{history_note}",
+            f"设置已保存。请重启 start_bot.bat 生效。{note}",
             parent=self,
         )
 

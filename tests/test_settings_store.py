@@ -210,6 +210,10 @@ def valid_raw(**overrides):
         "min_length": "2",
         "strip_period": True,
         "energy_percent": "5",
+        "gain_db": "10",
+        "vad_mode": "adaptive",
+        "noise_margin_db": "6",
+        "absolute_floor_dbfs": "-50",
         "model": "deepseek-flash",
         "context_turns": "3",
         "api_key": "sk-test",
@@ -228,6 +232,10 @@ def test_parse_settings_returns_typed_values():
     assert parsed["max_length"] == 40
     assert parsed["energy_percent"] == 5
     assert isinstance(parsed["energy_percent"], int)
+    assert parsed["gain_db"] == pytest.approx(10.0)
+    assert parsed["vad_mode"] == "adaptive"
+    assert parsed["noise_margin_db"] == pytest.approx(6.0)
+    assert parsed["absolute_floor_dbfs"] == pytest.approx(-50.0)
     assert parsed["context_turns"] == 3
     assert parsed["api_key"] == "sk-test"
 
@@ -248,9 +256,18 @@ def test_parse_settings_returns_typed_values():
         ("context_turns", "-1", "上下文轮数"),
         ("model", "", "模型"),
         ("max_length", "3.5", "最大字数"),
+        ("gain_db", "31", "音量增益"),
+        ("vad_mode", "x", "阈值模式"),
+        ("noise_margin_db", "-1", "自适应灵敏度"),
+        ("absolute_floor_dbfs", "-100", "绝对静音门限"),
     ],
 )
 def test_parse_settings_rejects_invalid_values(field, value, message):
     with pytest.raises(SettingsError) as exc:
         parse_settings(valid_raw(**{field: value}))
     assert message in str(exc.value)
+
+
+def test_parse_settings_accepts_chinese_vad_mode():
+    assert parse_settings(valid_raw(vad_mode="固定"))["vad_mode"] == "fixed"
+    assert parse_settings(valid_raw(vad_mode="自适应"))["vad_mode"] == "adaptive"

@@ -23,7 +23,12 @@
 
   "vad": {
     "frame_ms": 30,
+    "mode": "adaptive",
     "energy_threshold": 0.05,
+    "noise_margin_db": 5.0,
+    "absolute_floor_dbfs": -55.0,
+    "noise_window_seconds": 10.0,
+    "density_min": 0.25,
     "min_speech_seconds": 1.5,
     "max_speech_seconds": 9.0,
     "silence_seconds": 0.8,

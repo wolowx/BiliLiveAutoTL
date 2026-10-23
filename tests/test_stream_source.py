@@ -70,7 +70,7 @@ def test_ffmpeg_cmd_applies_gain_and_limiter():
     )
     audio_filter = cmd[cmd.index("-af") + 1]
     assert "volume=10dB" in audio_filter
-    assert "alimiter" in audio_filter
+    assert "alimiter=limit=0.95:latency=1:level=0" in audio_filter
     assert cmd.index("-af") < cmd.index("-ac")
 
 

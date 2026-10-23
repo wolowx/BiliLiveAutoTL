@@ -49,7 +49,12 @@ DEFAULTS: dict = {
     },
     "vad": {
         "frame_ms": 30,
+        "mode": "adaptive",
         "energy_threshold": 0.05,
+        "noise_margin_db": 5.0,
+        "absolute_floor_dbfs": -55.0,
+        "noise_window_seconds": 10.0,
+        "density_min": 0.25,
         "min_speech_seconds": 1.5,
         "max_speech_seconds": 9.0,
         "silence_seconds": 0.8,
@@ -121,6 +126,9 @@ USER_SETTING_MAP: dict[str, tuple[str, str, type]] = {
     "试运行": ("", "dry_run", bool),
     "直播间号": ("", "room_id", int),
     "能量阈值百分比": ("vad", "energy_threshold", float),
+    "阈值模式": ("vad", "mode", str),
+    "自适应灵敏度": ("vad", "noise_margin_db", float),
+    "绝对静音门限": ("vad", "absolute_floor_dbfs", float),
     "音量增益": ("audio", "gain_db", float),
     "提示词": ("translation", "system_prompt", str),
     "上下文轮数": ("translation", "context_turns", int),
@@ -138,6 +146,24 @@ PROMPT_EXAMPLE_NAME = "提示词.example.txt"
 
 _TRUE = {"是", "true", "1", "yes", "on", "开"}
 _FALSE = {"否", "false", "0", "no", "off", "关"}
+_VAD_MODES = {
+    "自适应": "adaptive",
+    "adaptive": "adaptive",
+    "auto": "adaptive",
+    "自动": "adaptive",
+    "固定": "fixed",
+    "fixed": "fixed",
+    "百分比": "fixed",
+    "percent": "fixed",
+}
+
+
+def _normalize_vad_mode(value: str) -> str:
+    text = str(value).strip().lower()
+    mode = _VAD_MODES.get(text)
+    if mode is None:
+        raise ConfigError("阈值模式", "需要填 自适应 或 固定")
+    return mode
 
 
 def _deep_merge(base, override):
@@ -223,6 +249,8 @@ def _apply_user_settings(cfg: dict, ini_path: Path) -> None:
                 if text.endswith(("%", "％")):
                     raw = text[:-1].strip()
             value = _parse_value(key, raw, typ)
+            if key == "阈值模式":
+                value = _normalize_vad_mode(value)
             if key in _PERCENT_SETTINGS:
                 value = int(math.floor(value + 0.5))
                 value = value / 100.0
@@ -351,6 +379,22 @@ def validate_config(cfg: dict) -> None:
     gain_db = _require_number(cfg, "audio", "gain_db", "音量增益")
     if not -30 <= gain_db <= 30:
         raise ConfigError("音量增益", "必须在 -30~30 dB 之间")
+
+    vad_mode = str((cfg.get("vad") or {}).get("mode", "adaptive")).strip().lower()
+    if vad_mode not in ("adaptive", "fixed"):
+        raise ConfigError("阈值模式", "必须填 自适应 或 固定")
+
+    noise_margin = _require_number(
+        cfg, "vad", "noise_margin_db", "自适应灵敏度"
+    )
+    if not 0 <= noise_margin <= 30:
+        raise ConfigError("自适应灵敏度", "必须在 0~30 dB 之间")
+
+    floor_dbfs = _require_number(
+        cfg, "vad", "absolute_floor_dbfs", "绝对静音门限"
+    )
+    if not -90 <= floor_dbfs <= -20:
+        raise ConfigError("绝对静音门限", "必须在 -90~-20 dBFS 之间")
 
     expected_uid = cfg.get("expected_uid", 0)
     if isinstance(expected_uid, bool) or not isinstance(expected_uid, int) or expected_uid < 0:

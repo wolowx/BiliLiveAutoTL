@@ -201,6 +201,29 @@ def test_energy_percent_rounds_half_up(tmp_path):
     assert cfg["vad"]["energy_threshold"] == pytest.approx(0.13)
 
 
+def test_user_ini_sets_vad_mode_and_margin(tmp_path):
+    ini = """
+[识别]
+阈值模式 = 固定
+自适应灵敏度 = 8
+绝对静音门限 = -50
+"""
+    cfg = load_config(prepare(tmp_path, ini))
+    assert cfg["vad"]["mode"] == "fixed"
+    assert cfg["vad"]["noise_margin_db"] == pytest.approx(8.0)
+    assert cfg["vad"]["absolute_floor_dbfs"] == pytest.approx(-50.0)
+
+
+def test_rejects_invalid_vad_mode(tmp_path):
+    ini = """
+[识别]
+阈值模式 = 随便
+"""
+    with pytest.raises(ConfigError) as exc:
+        load_config(prepare(tmp_path, ini))
+    assert exc.value.field == "阈值模式"
+
+
 def test_user_ini_sets_audio_gain(tmp_path):
     ini = """
 [音频]

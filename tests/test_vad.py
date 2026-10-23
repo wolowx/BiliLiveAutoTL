@@ -73,3 +73,48 @@ def test_flush_outputs_remaining_speech():
     out = vad.flush()
     assert len(out) == 1
     assert 1.95 * SR <= len(out[0]) <= 2.2 * SR
+
+
+ADAPTIVE = {
+    "vad": {
+        **CFG["vad"],
+        "mode": "adaptive",
+        "noise_margin_db": 5.0,
+        "absolute_floor_dbfs": -55.0,
+        "noise_window_seconds": 3.0,
+        "density_min": 0.25,
+    }
+}
+
+
+def test_adaptive_ignores_steady_background_noise():
+    vad = EnergyVad(ADAPTIVE)
+    assert vad.feed(tone(3.0, amp=0.01)) == []
+
+
+def test_adaptive_detects_speech_above_background():
+    vad = EnergyVad(ADAPTIVE)
+    out = vad.feed(
+        tone(2.0, amp=0.01) + tone(2.0, amp=0.1) + tone(0.5, amp=0.01)
+    )
+    assert len(out) == 1
+    assert 1.95 * SR <= len(out[0]) <= 2.4 * SR
+
+
+def test_adaptive_tracks_louder_background():
+    vad = EnergyVad(ADAPTIVE)
+    out = vad.feed(
+        tone(2.0, amp=0.05) + tone(2.0, amp=0.2) + tone(0.5, amp=0.05)
+    )
+    assert len(out) == 1
+    assert 1.95 * SR <= len(out[0]) <= 2.4 * SR
+
+
+def test_adaptive_density_check_discards_sparse_clicks():
+    vad = EnergyVad(ADAPTIVE)
+    signal = b""
+    for _ in range(4):
+        signal += tone(0.03, amp=0.2) + tone(0.47, amp=0.01)
+    signal += tone(0.5, amp=0.01)
+    assert vad.feed(signal) == []
+

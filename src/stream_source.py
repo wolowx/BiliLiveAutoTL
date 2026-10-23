@@ -51,7 +51,10 @@ def build_ffmpeg_cmd(ffmpeg: str, url: str, audio_cfg: dict) -> list[str]:
         # 不改变语音与 BGM 的相对电平，也不会增加延迟。
         cmd += [
             "-af",
-            f"volume={gain_db:g}dB,alimiter=limit=0.95:latency=1",
+            (
+                f"volume={gain_db:g}dB,"
+                "alimiter=limit=0.95:latency=1:level=0"
+            ),
         ]
     cmd += [
         "-ac",

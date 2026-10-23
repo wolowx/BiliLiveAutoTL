@@ -33,6 +33,10 @@ def test_settings_app_loads_example_files(tmp_path):
         assert app.var_room.get() == "21399689"
         assert app.var_dry.get() is True
         assert app.var_energy.get() == "5"
+        assert app.var_gain_db.get() == "0"
+        assert app.var_vad_mode.get() == gui_mod._MODE_ADAPTIVE
+        assert app.var_margin_db.get() == "5"
+        assert app.var_floor_dbfs.get() == "-55"
         assert app.var_context.get() == "3"
         assert "日语直播同传翻译" in app.prompt_text.get("1.0", "end-1c")
         assert app.var_api_key.get() == ""
@@ -92,6 +96,49 @@ def test_settings_app_switching_room_auto_loads_glossary(tmp_path):
         app._apply_room_change()
         assert app.glossary_room_id == 21399689
         assert app.glossary_text.get("1.0", "end-1c") == "旧房间 => 改过"
+    finally:
+        root.destroy()
+
+
+def test_settings_app_switching_room_loads_audio_profile(tmp_path):
+    prepare(tmp_path)
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "音频配置.json").write_text(
+        json.dumps(
+            {
+                "24481463": {
+                    "gain_db": 12,
+                    "vad_mode": "fixed",
+                    "noise_margin_db": 7,
+                    "absolute_floor_dbfs": -50,
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        assert app.var_gain_db.get() == "0"
+        app.var_room.set("24481463")
+        app._apply_room_change()
+        assert app.var_gain_db.get() == "12"
+        assert app.var_vad_mode.get() == gui_mod._MODE_FIXED
+        assert app.var_margin_db.get() == "7"
+        assert app.var_floor_dbfs.get() == "-50"
+        assert "音频配置" in app.status.cget("text")
+
+        app.var_room.set("21399689")
+        app._apply_room_change()
+        assert app.var_gain_db.get() == "0"
+        assert app.var_vad_mode.get() == gui_mod._MODE_ADAPTIVE
+        assert app.var_margin_db.get() == "5"
     finally:
         root.destroy()
 
@@ -275,6 +322,10 @@ def test_settings_app_save_writes_real_files(tmp_path, monkeypatch):
         app.var_room.set("24481463")
         app._apply_room_change()
         app.var_energy.set("41")
+        app.var_gain_db.set("10")
+        app.var_vad_mode.set(gui_mod._MODE_FIXED)
+        app.var_margin_db.set("6")
+        app.var_floor_dbfs.set("-50")
         app.var_context.set("5")
         app.prompt_text.delete("1.0", "end")
         app.prompt_text.insert("1.0", "新的提示词")
@@ -289,6 +340,10 @@ def test_settings_app_save_writes_real_files(tmp_path, monkeypatch):
     assert "试运行 = 否" in ini_text
     assert "直播间号 = 24481463" in ini_text
     assert "能量阈值百分比 = 41" in ini_text
+    assert "阈值模式 = 固定" in ini_text
+    assert "自适应灵敏度 = 6" in ini_text
+    assert "绝对静音门限 = -50" in ini_text
+    assert "音量增益 = 10" in ini_text
     assert "上下文轮数 = 5" in ini_text
     assert "提示词 = @提示词.txt" in ini_text
     assert (
@@ -305,3 +360,10 @@ def test_settings_app_save_writes_real_files(tmp_path, monkeypatch):
         (tmp_path / "data" / "直播间历史.json").read_text(encoding="utf-8")
     )
     assert history[0] == 24481463
+    profiles = json.loads(
+        (tmp_path / "data" / "音频配置.json").read_text(encoding="utf-8")
+    )
+    assert profiles["24481463"]["gain_db"] == 10
+    assert profiles["24481463"]["vad_mode"] == "fixed"
+    assert profiles["24481463"]["noise_margin_db"] == 6
+    assert profiles["24481463"]["absolute_floor_dbfs"] == -50

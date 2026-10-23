@@ -191,6 +191,8 @@ def write_api_key(path: Path, api_key: str) -> None:
 
 _TRUE = {"是", "true", "1", "yes", "on", "开"}
 _FALSE = {"否", "false", "0", "no", "off", "关"}
+_ADAPTIVE_MODES = {"自适应", "adaptive", "auto", "自动"}
+_FIXED_MODES = {"固定", "fixed", "百分比", "percent"}
 
 
 def _text(raw: dict, key: str) -> str:
@@ -208,8 +210,12 @@ def _int_value(raw: dict, key: str, label: str) -> int:
     return int(number)
 
 
-def _float_value(raw: dict, key: str, label: str) -> float:
+def _float_value(
+    raw: dict, key: str, label: str, default: float | None = None
+) -> float:
     text = _text(raw, key)
+    if not text and default is not None:
+        return float(default)
     try:
         number = float(text)
     except ValueError as exc:
@@ -217,6 +223,19 @@ def _float_value(raw: dict, key: str, label: str) -> float:
     if not math.isfinite(number):
         raise SettingsError(f"{label} 必须填数字")
     return number
+
+
+def _mode_value(
+    raw: dict, key: str, label: str, default: str = "adaptive"
+) -> str:
+    text = _text(raw, key).lower()
+    if not text:
+        return default
+    if text in _ADAPTIVE_MODES:
+        return "adaptive"
+    if text in _FIXED_MODES:
+        return "fixed"
+    raise SettingsError(f"{label} 必须填 自适应 或 固定")
 
 
 def _bool_value(raw: dict, key: str, default: bool) -> bool:
@@ -255,6 +274,23 @@ def parse_settings(raw: dict) -> dict:
     if not 0 < energy_percent <= 100:
         raise SettingsError("能量阈值百分比 必须是 0~100 的整数（不含 0）")
 
+    gain_db = _float_value(raw, "gain_db", "音量增益", 0.0)
+    if not -30 <= gain_db <= 30:
+        raise SettingsError("音量增益 必须在 -30~30 dB 之间")
+
+    vad_mode = _mode_value(raw, "vad_mode", "阈值模式")
+    noise_margin_db = _float_value(
+        raw, "noise_margin_db", "自适应灵敏度", 5.0
+    )
+    if not 0 <= noise_margin_db <= 30:
+        raise SettingsError("自适应灵敏度 必须在 0~30 dB 之间")
+
+    absolute_floor_dbfs = _float_value(
+        raw, "absolute_floor_dbfs", "绝对静音门限", -55.0
+    )
+    if not -90 <= absolute_floor_dbfs <= -20:
+        raise SettingsError("绝对静音门限 必须在 -90~-20 dBFS 之间")
+
     context_turns = _int_value(raw, "context_turns", "上下文轮数")
     if not 0 <= context_turns <= 20:
         raise SettingsError("上下文轮数 必须在 0~20 之间")
@@ -274,6 +310,10 @@ def parse_settings(raw: dict) -> dict:
         "min_length": min_length,
         "strip_period": _bool_value(raw, "strip_period", True),
         "energy_percent": energy_percent,
+        "gain_db": gain_db,
+        "vad_mode": vad_mode,
+        "noise_margin_db": noise_margin_db,
+        "absolute_floor_dbfs": absolute_floor_dbfs,
         "model": model,
         "context_turns": context_turns,
         "api_key": _text(raw, "api_key"),
