@@ -111,6 +111,7 @@ class SettingsApp(ttk.Frame):
         self.room_history: list[int] = []
         self.room_switch_job = None
         self.loading = False
+        self._scroll_targets: list[tuple[tk.Canvas, ttk.Frame]] = []
         self.prompt_is_literal = False
         self.original: dict = {}
         self.load_ok = False
@@ -189,6 +190,7 @@ class SettingsApp(ttk.Frame):
         self._build_vad_tab()
         self._build_translation_tab()
         self._build_glossary_tab()
+        self._bind_scroll_wheels()
 
         bottom = ttk.Frame(self)
         bottom.grid(row=2, column=0, sticky="ew", pady=(8, 0))
@@ -211,10 +213,67 @@ class SettingsApp(ttk.Frame):
         self._update_banner()
         self._update_energy_label()
 
-    def _new_tab(self, title: str) -> ttk.Frame:
-        tab = ttk.Frame(self.notebook, padding=12)
-        self.notebook.add(tab, text=title)
+    def _new_tab(self, title: str, scrollable: bool = False) -> ttk.Frame:
+        if not scrollable:
+            tab = ttk.Frame(self.notebook, padding=12)
+            self.notebook.add(tab, text=title)
+            return tab
+
+        outer = ttk.Frame(self.notebook)
+        self.notebook.add(outer, text=title)
+        outer.columnconfigure(0, weight=1)
+        outer.rowconfigure(0, weight=1)
+
+        canvas = tk.Canvas(
+            outer, borderwidth=0, highlightthickness=0, takefocus=False
+        )
+        try:
+            background = ttk.Style(self).lookup("TFrame", "background")
+            if background:
+                canvas.configure(background=background)
+        except tk.TclError:
+            pass
+        scrollbar = ttk.Scrollbar(
+            outer, orient="vertical", command=canvas.yview
+        )
+        canvas.configure(yscrollcommand=scrollbar.set)
+        canvas.grid(row=0, column=0, sticky="nsew")
+        scrollbar.grid(row=0, column=1, sticky="ns")
+
+        tab = ttk.Frame(canvas, padding=12)
+        window = canvas.create_window((0, 0), window=tab, anchor="nw")
+
+        def sync_scrollregion(_event=None) -> None:
+            bbox = canvas.bbox("all")
+            if bbox:
+                canvas.configure(scrollregion=bbox)
+
+        def resize_inner(event) -> None:
+            canvas.itemconfigure(window, width=event.width)
+            sync_scrollregion()
+
+        tab.bind("<Configure>", sync_scrollregion)
+        canvas.bind("<Configure>", resize_inner)
+        self._scroll_targets.append((canvas, tab))
         return tab
+
+    def _bind_scroll_wheels(self) -> None:
+        for canvas, tab in self._scroll_targets:
+            def on_wheel(event, canvas=canvas):
+                if canvas.yview() == (0.0, 1.0):
+                    return
+                step = int(-event.delta / 120) if event.delta else 0
+                if step == 0:
+                    step = -1 if event.delta > 0 else 1
+                canvas.yview_scroll(step, "units")
+
+            def bind_tree(widget, handler=on_wheel):
+                widget.bind("<MouseWheel>", handler, add="+")
+                for child in widget.winfo_children():
+                    bind_tree(child, handler)
+
+            bind_tree(tab)
+            canvas.bind("<MouseWheel>", on_wheel, add="+")
 
     def _build_run_tab(self) -> None:
         tab = self._new_tab("运行")
@@ -342,7 +401,7 @@ class SettingsApp(ttk.Frame):
         ).grid(row=3, column=0, columnspan=2, sticky="w", pady=6)
 
     def _build_vad_tab(self) -> None:
-        tab = self._new_tab("识别")
+        tab = self._new_tab("识别", scrollable=True)
         tab.columnconfigure(0, weight=1)
 
         ttk.Label(

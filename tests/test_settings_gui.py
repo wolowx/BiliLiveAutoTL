@@ -143,6 +143,24 @@ def test_settings_app_switching_room_loads_audio_profile(tmp_path):
         root.destroy()
 
 
+def test_settings_app_vad_tab_has_scrollbar(tmp_path):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        root.update_idletasks()
+        assert app._scroll_targets
+        canvas, tab = app._scroll_targets[0]
+        assert canvas.cget("yscrollcommand")
+        assert canvas.bbox("all") is not None
+    finally:
+        root.destroy()
+
+
 def test_settings_app_energy_controls_round_to_integer(tmp_path):
     prepare(tmp_path)
     try:
