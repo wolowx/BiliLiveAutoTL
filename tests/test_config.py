@@ -255,6 +255,22 @@ def test_prompt_file_is_loaded(tmp_path):
     assert cfg["translation"]["system_prompt"] == "文件里的提示词\n第二行"
 
 
+def test_prompt_placeholders_are_replaced(tmp_path):
+    prepare(tmp_path)
+    (tmp_path / "提示词.txt").write_text(
+        "Translate {source_lang} into {target_lang}.", encoding="utf-8"
+    )
+    (tmp_path / "用户设置.ini").write_text(
+        "[翻译]\n提示词 = @提示词.txt\n", encoding="utf-8"
+    )
+    cfg = load_config(tmp_path)
+    prompt = cfg["translation"]["system_prompt"]
+    assert "日语" in prompt
+    assert "简体中文" in prompt
+    assert "{source_lang}" not in prompt
+    assert "{target_lang}" not in prompt
+
+
 def test_prompt_file_is_auto_created_from_example(tmp_path):
     cfg = load_config(prepare(tmp_path))
     assert (tmp_path / "提示词.txt").exists()

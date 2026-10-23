@@ -143,6 +143,11 @@ _DEPRECATED_SETTINGS = {"能量阈值": "能量阈值百分比"}
 
 PROMPT_FILE_NAME = "提示词.txt"
 PROMPT_EXAMPLE_NAME = "提示词.example.txt"
+_PROMPT_PLACEHOLDERS = {
+    "{source_lang}": "日语",
+    "{target_lang}": "简体中文",
+    "{context}": "",
+}
 
 _TRUE = {"是", "true", "1", "yes", "on", "开"}
 _FALSE = {"否", "false", "0", "no", "off", "关"}
@@ -293,6 +298,13 @@ def _resolve_prompt_path(base_dir: Path, raw_path: str) -> Path:
     return path
 
 
+def _fill_prompt_placeholders(text: str) -> str:
+    """兼容从 LiveTranslate 复制来的 {source_lang}/{target_lang} 模板。"""
+    for key, value in _PROMPT_PLACEHOLDERS.items():
+        text = text.replace(key, value)
+    return text
+
+
 def _format_glossary(raw: str) -> str:
     lines: list[str] = []
     for line in raw.splitlines():
@@ -321,6 +333,7 @@ def _apply_prompt_and_glossary(cfg: dict, base_dir: Path) -> None:
     if text.startswith("@"):
         path = _resolve_prompt_path(base_dir, text[1:])
         text = _read_utf8(path, "提示词").strip()
+    text = _fill_prompt_placeholders(text)
 
     glossary_path = base_dir / f"{cfg.get('room_id')}术语表.txt"
     if glossary_path.exists():
