@@ -37,6 +37,7 @@ def test_settings_app_loads_example_files(tmp_path):
         assert app.var_vad_mode.get() == gui_mod._MODE_ADAPTIVE
         assert app.var_margin_db.get() == "5"
         assert app.var_floor_dbfs.get() == "-55"
+        assert app.var_probe_seconds.get() == "30"
         assert app.var_context.get() == "3"
         assert "日语直播同传翻译" in app.prompt_text.get("1.0", "end-1c")
         assert app.var_api_key.get() == ""
@@ -249,6 +250,54 @@ def test_settings_app_change_account_launches_script(tmp_path, monkeypatch):
 
     assert calls
     assert calls[0][0] == ["cmd.exe", "/c", "change_account.bat"]
+    assert calls[0][1]["cwd"] == str(tmp_path)
+
+
+def test_settings_app_measure_audio_passes_seconds(tmp_path, monkeypatch):
+    prepare(tmp_path)
+    (tmp_path / "measure_audio.bat").write_text(
+        "@echo off\n", encoding="utf-8"
+    )
+    calls = []
+
+    class FakeProc:
+        pass
+
+    def fake_popen(args, **kwargs):
+        calls.append((args, kwargs))
+        return FakeProc()
+
+    monkeypatch.setattr(gui_mod.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(
+        "tools.settings_gui.messagebox.askyesno",
+        lambda *args, **kwargs: True,
+    )
+    monkeypatch.setattr(
+        "tools.settings_gui.messagebox.showerror",
+        lambda *args, **kwargs: None,
+    )
+
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app.var_probe_seconds.set("45")
+        app.measure_audio()
+        assert "45" in app.status.cget("text")
+    finally:
+        root.destroy()
+
+    assert calls
+    assert calls[0][0] == [
+        "cmd.exe",
+        "/c",
+        "measure_audio.bat",
+        "--seconds",
+        "45",
+    ]
     assert calls[0][1]["cwd"] == str(tmp_path)
 
 

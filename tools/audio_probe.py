@@ -148,11 +148,16 @@ def main() -> int:
     except Exception:
         pass
     parser = argparse.ArgumentParser(description="测量直播间音频电平")
-    parser.add_argument("--seconds", type=int, default=15)
+    parser.add_argument(
+        "--seconds",
+        type=int,
+        default=30,
+        help="录制秒数（10~300，默认 30）",
+    )
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--save", type=Path, default=None)
     args = parser.parse_args()
-    seconds = max(5, min(60, args.seconds))
+    seconds = max(10, min(300, args.seconds))
 
     try:
         cfg = load_config(ROOT)

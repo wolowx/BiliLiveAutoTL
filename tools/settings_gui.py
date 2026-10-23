@@ -152,6 +152,7 @@ class SettingsApp(ttk.Frame):
         self.var_gain_db = tk.StringVar(
             value=_fmt_number(DEFAULTS["audio"]["gain_db"])
         )
+        self.var_probe_seconds = tk.StringVar(value="30")
         self.var_vad_mode = tk.StringVar(value=_MODE_ADAPTIVE)
         self.var_margin_db = tk.StringVar(
             value=_fmt_number(DEFAULTS["vad"]["noise_margin_db"])
@@ -435,11 +436,32 @@ class SettingsApp(ttk.Frame):
             wraplength=600,
             justify="left",
         ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        measure_frame = ttk.Frame(audio_frame)
+        measure_frame.grid(
+            row=2, column=0, columnspan=3, sticky="w", pady=(6, 0)
+        )
+        ttk.Label(measure_frame, text="测量时长").pack(side="left")
+        ttk.Spinbox(
+            measure_frame,
+            from_=10,
+            to=300,
+            increment=5,
+            textvariable=self.var_probe_seconds,
+            width=8,
+        ).pack(side="left", padx=(8, 4))
+        ttk.Label(measure_frame, text="秒").pack(side="left")
         ttk.Button(
-            audio_frame,
-            text="测量当前直播间音量（15 秒）",
+            measure_frame,
+            text="测量当前直播间音量",
             command=self.measure_audio,
-        ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        ).pack(side="left", padx=(12, 0))
+        ttk.Label(
+            audio_frame,
+            text="建议在主播说话时测 30~60 秒；时间越长，底噪/人声建议越稳。",
+            foreground="#666",
+            wraplength=600,
+            justify="left",
+        ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(4, 0))
 
         mode_frame = ttk.Frame(tab)
         mode_frame.grid(row=2, column=0, sticky="ew", pady=4)
@@ -1163,9 +1185,18 @@ class SettingsApp(ttk.Frame):
                 "找不到脚本", f"缺少 {bat.name}", parent=self
             )
             return
+        try:
+            seconds = int(float(self.var_probe_seconds.get().strip()))
+        except (TypeError, ValueError):
+            messagebox.showerror(
+                "测量时长", "测量时长必须填整数秒", parent=self
+            )
+            return
+        seconds = max(10, min(300, seconds))
+        self.var_probe_seconds.set(str(seconds))
         if not messagebox.askyesno(
             "测量当前直播间音量",
-            "会连接当前直播间录制 15 秒并分析底噪/人声电平，"
+            f"会连接当前直播间录制 {seconds} 秒并分析底噪/人声电平，"
             "不会发弹幕，也不会改变试运行设置。\n\n"
             "会打开一个黑色窗口显示结果。继续吗？",
             parent=self,
@@ -1173,7 +1204,13 @@ class SettingsApp(ttk.Frame):
             return
         try:
             subprocess.Popen(
-                ["cmd.exe", "/c", "measure_audio.bat"],
+                [
+                    "cmd.exe",
+                    "/c",
+                    "measure_audio.bat",
+                    "--seconds",
+                    str(seconds),
+                ],
                 cwd=str(self.base_dir),
                 creationflags=getattr(
                     subprocess, "CREATE_NEW_CONSOLE", 0
@@ -1183,7 +1220,7 @@ class SettingsApp(ttk.Frame):
             messagebox.showerror("启动失败", str(exc), parent=self)
             return
         self.status.configure(
-            text="测量窗口已打开；15 秒后显示底噪、人声和建议值。"
+            text=f"测量窗口已打开；{seconds} 秒后显示底噪、人声和建议值。"
         )
 
     def _toggle_key(self) -> None:
