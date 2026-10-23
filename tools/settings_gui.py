@@ -1455,7 +1455,7 @@ def main() -> None:
     _enable_dpi_awareness()
     root = tk.Tk()
     root.title("BiliLiveAutoTL 设置")
-    root.geometry("780x680")
+    root.geometry("930x930")
     root.minsize(700, 600)
     app = SettingsApp(root, base_dir=ROOT)
     root.protocol("WM_DELETE_WINDOW", app.on_close)
