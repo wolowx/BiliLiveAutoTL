@@ -4,6 +4,7 @@
   "poll_interval_seconds": 30,
   "max_wait_for_live_seconds": 7200,
   "offline_exit_seconds": 600,
+  "max_audio_reconnect_attempts": 8,
   "keep_waiting": false,
   "dry_run": true,
 

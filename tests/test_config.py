@@ -125,6 +125,19 @@ def write_config(tmp_path: Path, **overrides) -> None:
     )
 
 
+def test_max_audio_reconnect_attempts_defaults_to_8(tmp_path):
+    cfg = load_config(prepare(tmp_path))
+    assert cfg["max_audio_reconnect_attempts"] == 8
+
+
+def test_rejects_invalid_max_audio_reconnect_attempts(tmp_path):
+    prepare(tmp_path)
+    write_config(tmp_path, max_audio_reconnect_attempts=0)
+    with pytest.raises(ConfigError) as exc:
+        load_config(tmp_path)
+    assert exc.value.field == "max_audio_reconnect_attempts"
+
+
 def test_room_id_falls_back_to_room_url(tmp_path):
     prepare(tmp_path, "# 空用户设置\n")
     write_config(

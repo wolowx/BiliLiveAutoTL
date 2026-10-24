@@ -34,6 +34,7 @@ DEFAULTS: dict = {
     "poll_interval_seconds": 30,
     "max_wait_for_live_seconds": 7200,
     "offline_exit_seconds": 600,
+    "max_audio_reconnect_attempts": 8,
     "keep_waiting": False,
     "dry_run": True,
     "expected_uid": 0,
@@ -412,6 +413,16 @@ def validate_config(cfg: dict) -> None:
     expected_uid = cfg.get("expected_uid", 0)
     if isinstance(expected_uid, bool) or not isinstance(expected_uid, int) or expected_uid < 0:
         raise ConfigError("expected_uid", "必须是 0 或正整数")
+
+    max_reconnects = cfg.get("max_audio_reconnect_attempts", 8)
+    if (
+        isinstance(max_reconnects, bool)
+        or not isinstance(max_reconnects, int)
+        or not 1 <= max_reconnects <= 20
+    ):
+        raise ConfigError(
+            "max_audio_reconnect_attempts", "必须是 1~20 的整数"
+        )
 
     api_key = (cfg.get("translation") or {}).get("api_key") or ""
     if not api_key:

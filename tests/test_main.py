@@ -251,7 +251,7 @@ async def test_repeated_translation_failures_return_7():
     assert 60 in sleeps
 
 
-async def test_ffmpeg_reconnect_gives_up_after_5():
+async def test_ffmpeg_reconnect_gives_up_after_8():
     calls = {"n": 0}
     sleeps = []
 
@@ -271,8 +271,36 @@ async def test_ffmpeg_reconnect_gives_up_after_5():
     )
     code = await run(make_cfg(), deps)
     assert code == 5
-    assert calls["n"] == 6
-    assert [1.0, 2.0, 4.0, 8.0, 16.0] == sleeps[:5]
+    assert calls["n"] == 9
+    assert [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 128.0] == sleeps[:8]
+
+
+async def test_reconnect_budget_confirms_offline_and_stops_cleanly():
+    calls = {"n": 0}
+
+    def broken_audio():
+        async def gen():
+            raise RuntimeError("ffmpeg died")
+            yield b""
+
+        return gen()
+
+    monitor = FakeRoomMonitor(live=True, refresh_live=True)
+
+    def flip_offline():
+        calls["n"] += 1
+        if calls["n"] >= 10:
+            monitor.refresh_live = False
+
+    monitor.on_refresh = flip_offline
+    deps = make_deps(
+        audio_factory=broken_audio,
+        room_monitor=monitor,
+    )
+    code = await run(make_cfg(), deps)
+    assert code == 0
+    assert monitor.refresh_calls == 10
+    assert any(call[0][0] == "live_end" for call in deps.notifier.calls)
 
 
 async def ended_audio():
@@ -318,8 +346,8 @@ async def test_short_chunk_does_not_reset_reconnect_budget():
     )
     code = await run(make_cfg(), deps)
     assert code == 5
-    assert calls["n"] == 6
-    assert [1.0, 2.0, 4.0, 8.0, 16.0] == sleeps[:5]
+    assert calls["n"] == 9
+    assert [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 128.0] == sleeps[:8]
 
 
 async def test_audio_stall_triggers_reconnect():
@@ -342,7 +370,7 @@ async def test_audio_stall_triggers_reconnect():
     )
     code = await run(cfg, deps)
     assert code == 5
-    assert calls["n"] == 6
+    assert calls["n"] == 9
 
 
 async def test_offline_monitor_error_returns_5():

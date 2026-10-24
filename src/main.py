@@ -63,6 +63,10 @@ class PipelineFatalError(PipelineError):
     pass
 
 
+class PipelineStopped(PipelineError):
+    """已确认下播，正常停止管线。"""
+
+
 class TranslationFatalError(PipelineError):
     pass
 
@@ -106,6 +110,9 @@ class Pipeline:
         self.audio_stall_seconds = float(audio_cfg.get("stall_seconds", 5.0))
         self.sample_rate = int(audio_cfg.get("sample_rate", 16000))
         self.channels = int(audio_cfg.get("channels", 1))
+        self.max_reconnect_attempts = max(
+            1, int(config.get("max_audio_reconnect_attempts", 8))
+        )
 
     async def run(self) -> None:
         queue: asyncio.Queue = asyncio.Queue(maxsize=8)
@@ -147,20 +154,37 @@ class Pipeline:
             except Exception as exc:
                 live = await self._room_live()
                 if live is False:
-                    self._put_terminal(queue, _END)
+                    if attempts >= self.max_reconnect_attempts:
+                        self._stop_confirmed_offline(queue)
+                    else:
+                        self._put_terminal(queue, _END)
                     return
                 attempts += 1
-                log.warning(
-                    "音频中断（%d/5），重连: %s", min(attempts, 5), exc
-                )
-                if attempts > 5:
-                    self.deps.notifier.notify(
-                        "pipeline_error",
-                        "音频中断",
-                        "直播流连续 5 次重连失败，退出",
-                    )
-                    self._put_terminal(queue, PipelineFatalError(str(exc)))
+                if attempts > self.max_reconnect_attempts:
+                    # 重连预算用完，再查一次；确认下播就正常停止，否则按错误退出。
+                    live = await self._room_live()
+                    if live is False:
+                        self._stop_confirmed_offline(queue)
+                    else:
+                        log.warning(
+                            "音频连续 %d 次重连失败，停止机器人",
+                            self.max_reconnect_attempts,
+                        )
+                        self.deps.notifier.notify(
+                            "pipeline_error",
+                            "音频中断",
+                            f"连续 {self.max_reconnect_attempts} 次重连失败，退出",
+                        )
+                        self._put_terminal(
+                            queue, PipelineFatalError(str(exc))
+                        )
                     return
+                log.warning(
+                    "音频中断（%d/%d），重连: %s",
+                    attempts,
+                    self.max_reconnect_attempts,
+                    exc,
+                )
                 await self.deps.sleep(2.0 ** (attempts - 1))
 
     async def _iter_audio(self):
@@ -206,6 +230,18 @@ class Pipeline:
                 queue.get_nowait()
         with contextlib.suppress(asyncio.QueueFull):
             queue.put_nowait(item)
+
+    def _stop_confirmed_offline(self, queue: asyncio.Queue) -> None:
+        log.info(
+            "音频连续 %d 次重连失败，已确认下播，停止翻译",
+            self.max_reconnect_attempts,
+        )
+        self.deps.notifier.notify(
+            "live_end",
+            "已确认下播",
+            "音频重连失败，机器人停止翻译",
+        )
+        self._put_terminal(queue, PipelineStopped("已确认下播"))
 
     async def _handle(self, utterance) -> None:
         pcm = (utterance * 32767.0).clip(-32768, 32767).astype("<i2").tobytes()
@@ -343,6 +379,10 @@ async def run(config: dict, deps: Deps) -> int:
         # 管线结束
         exc = _task_exception(pipeline_task)
         if exc is not None:
+            if isinstance(exc, PipelineStopped):
+                log.info("已确认下播，停止翻译")
+                await _cancel_tasks(pending)
+                return 0
             if isinstance(exc, TranslationFatalError):
                 await _cancel_tasks(pending)
                 return 7
