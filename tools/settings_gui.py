@@ -6,9 +6,12 @@
 
 from __future__ import annotations
 
+import json
 import math
+import os
 import subprocess
 import sys
+import time
 import traceback
 from pathlib import Path
 
@@ -117,6 +120,10 @@ class SettingsApp(ttk.Frame):
         self.load_ok = False
         self.login_process = None
         self.bot_process = None
+        self.probe_process = None
+        self.probe_job = None
+        self.probe_started = 0.0
+        self.probe_seconds = 0
 
         try:
             self.option_add("*Font", _FONT)
@@ -457,11 +464,12 @@ class SettingsApp(ttk.Frame):
             width=8,
         ).pack(side="left", padx=(8, 4))
         ttk.Label(measure_frame, text="秒").pack(side="left")
-        ttk.Button(
+        self.measure_button = ttk.Button(
             measure_frame,
             text="测量当前直播间音量",
             command=self.measure_audio,
-        ).pack(side="left", padx=(12, 0))
+        )
+        self.measure_button.pack(side="left", padx=(12, 0))
         ttk.Label(
             audio_frame,
             text="默认 60 秒，可改 10~300 秒；时间越长，底噪/人声建议越稳。",
@@ -470,8 +478,56 @@ class SettingsApp(ttk.Frame):
             justify="left",
         ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(4, 0))
 
+        result_frame = ttk.LabelFrame(tab, text="测量结果", padding=8)
+        result_frame.grid(row=2, column=0, sticky="ew", pady=(0, 8))
+        result_frame.columnconfigure(0, weight=1)
+        result_top = ttk.Frame(result_frame)
+        result_top.grid(row=0, column=0, sticky="ew")
+        result_top.columnconfigure(0, weight=1)
+        self.probe_progress = ttk.Progressbar(
+            result_top, mode="determinate", maximum=100
+        )
+        self.probe_progress.grid(row=0, column=0, sticky="ew")
+        self.probe_cancel = ttk.Button(
+            result_top,
+            text="取消测量",
+            command=self.cancel_probe,
+            state="disabled",
+        )
+        self.probe_cancel.grid(row=0, column=1, padx=(8, 0))
+        self.probe_status = ttk.Label(
+            result_frame, text="尚未测量", foreground="#666"
+        )
+        self.probe_status.grid(row=1, column=0, sticky="w", pady=(4, 0))
+        probe_text_frame = ttk.Frame(result_frame)
+        probe_text_frame.grid(
+            row=2, column=0, sticky="nsew", pady=(4, 0)
+        )
+        probe_text_frame.columnconfigure(0, weight=1)
+        probe_text_frame.rowconfigure(0, weight=1)
+        self.probe_text = tk.Text(
+            probe_text_frame,
+            height=8,
+            wrap="word",
+            font=_FONT,
+            state="disabled",
+        )
+        self.probe_text.grid(row=0, column=0, sticky="nsew")
+        probe_text_scroll = ttk.Scrollbar(
+            probe_text_frame,
+            orient="vertical",
+            command=self.probe_text.yview,
+        )
+        probe_text_scroll.grid(row=0, column=1, sticky="ns")
+        self.probe_text.configure(yscrollcommand=probe_text_scroll.set)
+        self._set_probe_result(
+            "点击上方“测量当前直播间音量”开始。\n"
+            "测量完成后，建议的增益/模式/灵敏度/门限会自动填入下方设置，"
+            "点“保存”后生效。"
+        )
+
         mode_frame = ttk.Frame(tab)
-        mode_frame.grid(row=2, column=0, sticky="ew", pady=4)
+        mode_frame.grid(row=3, column=0, sticky="ew", pady=4)
         ttk.Label(mode_frame, text="阈值模式").pack(side="left")
         ttk.Combobox(
             mode_frame,
@@ -488,7 +544,7 @@ class SettingsApp(ttk.Frame):
         self.adaptive_frame = ttk.LabelFrame(
             tab, text="自适应（跟随底噪）", padding=8
         )
-        self.adaptive_frame.grid(row=3, column=0, sticky="ew", pady=4)
+        self.adaptive_frame.grid(row=4, column=0, sticky="ew", pady=4)
         self.adaptive_frame.columnconfigure(2, weight=1)
         ttk.Label(self.adaptive_frame, text="灵敏度（高于底噪）").grid(
             row=0, column=0, sticky="w"
@@ -534,7 +590,7 @@ class SettingsApp(ttk.Frame):
         self.fixed_frame = ttk.LabelFrame(
             tab, text="固定百分比（旧模式）", padding=8
         )
-        self.fixed_frame.grid(row=4, column=0, sticky="ew", pady=4)
+        self.fixed_frame.grid(row=5, column=0, sticky="ew", pady=4)
         self.fixed_frame.columnconfigure(0, weight=1)
         scale_frame = ttk.Frame(self.fixed_frame)
         scale_frame.grid(row=0, column=0, sticky="ew")
@@ -1185,11 +1241,219 @@ class SettingsApp(ttk.Frame):
                 parent=self,
             )
 
+    def _set_probe_result(self, text: str) -> None:
+        self.probe_text.configure(state="normal")
+        self.probe_text.delete("1.0", "end")
+        self.probe_text.insert("1.0", text)
+        self.probe_text.see("1.0")
+        self.probe_text.configure(state="disabled")
+
+    def _probe_running(self) -> bool:
+        proc = self.probe_process
+        return proc is not None and proc.poll() is None
+
+    @staticmethod
+    def _probe_python() -> Path:
+        exe = Path(sys.executable)
+        if exe.name.lower() == "pythonw.exe":
+            candidate = exe.with_name("python.exe")
+            if candidate.exists():
+                return candidate
+        return exe
+
+    @staticmethod
+    def _parse_probe_json(text: str) -> dict | None:
+        for line in reversed((text or "").splitlines()):
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                data = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            return data if isinstance(data, dict) else None
+        return None
+
+    def _finish_probe(
+        self, text: str, *, label: str, status: str, ok: bool
+    ) -> None:
+        self.probe_job = None
+        self.probe_process = None
+        self.probe_progress.configure(value=100 if ok else 0)
+        self.probe_status.configure(
+            text=label,
+            foreground="#1b5e20" if ok else "#b71c1c",
+        )
+        self._set_probe_result(text)
+        self.measure_button.state(["!disabled"])
+        self.probe_cancel.state(["disabled"])
+        self.status.configure(text=status)
+
+    def _stop_probe(self) -> None:
+        if self.probe_job is not None:
+            try:
+                self.after_cancel(self.probe_job)
+            except tk.TclError:
+                pass
+            self.probe_job = None
+        proc = self.probe_process
+        self.probe_process = None
+        if proc is None or proc.poll() is not None:
+            return
+        if os.name == "nt":
+            try:
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=5,
+                    check=False,
+                )
+            except Exception:
+                pass
+        if proc.poll() is None:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+
+    def cancel_probe(self) -> None:
+        if self.probe_process is None:
+            return
+        self._stop_probe()
+        self._finish_probe(
+            "已取消测量。",
+            label="已取消",
+            status="已取消测量",
+            ok=False,
+        )
+
+    def _apply_probe_result(self, data: dict) -> None:
+        try:
+            gain = float(data["recommended_gain_db"])
+            margin = float(data["recommended_margin_db"])
+            floor = float(data["recommended_floor_dbfs"])
+        except (KeyError, TypeError, ValueError):
+            self._finish_probe(
+                "测量结果缺少建议值。",
+                label="测量失败",
+                status="测量失败",
+                ok=False,
+            )
+            return
+
+        p = data.get("percentiles_dbfs") or {}
+        lines = [
+            f"房间：{data.get('room_id', '-')}    "
+            f"录制：{float(data.get('seconds', 0)):.1f} 秒",
+            f"底噪（20 分位）：{float(data.get('noise_floor_dbfs', 0)):.1f} dBFS",
+            f"人声（90 分位）：{float(data.get('speech_level_dbfs', 0)):.1f} dBFS",
+            f"峰值：{float(data.get('peak_dbfs', 0)):.1f} dBFS",
+        ]
+        selected = [
+            (key, p[key])
+            for key in ("10", "20", "50", "90", "99")
+            if key in p
+        ]
+        if selected:
+            lines.append(
+                "电平分布：" + "  ".join(f"p{k}={v:g}" for k, v in selected)
+            )
+        lines += [
+            "",
+            (
+                f"建议：音量增益 {_fmt_number(gain)} dB；阈值模式 自适应；"
+                f"灵敏度 {_fmt_number(margin)} dB；"
+                f"绝对静音门限 {_fmt_number(floor)} dBFS"
+            ),
+        ]
+        if data.get("gain_limited_by_peak"):
+            lines.append("注意：峰值余量不足，增益已受限，不要盲目再加。")
+
+        try:
+            current_room = int(self.var_room.get().strip())
+        except (TypeError, ValueError):
+            current_room = 0
+        room = data.get("room_id")
+        if room is not None and current_room != int(room):
+            lines += ["", "测量期间房间号已改变，未自动填入。"]
+            self._finish_probe(
+                "\n".join(lines),
+                label="测量完成",
+                status="测量完成；房间已改变，未自动填入",
+                ok=True,
+            )
+            return
+
+        self.var_gain_db.set(_fmt_number(gain))
+        self.var_vad_mode.set(_MODE_ADAPTIVE)
+        self.var_margin_db.set(_fmt_number(margin))
+        self.var_floor_dbfs.set(_fmt_number(floor))
+        self._update_vad_controls()
+        lines += ["", "已自动填入下方设置，点“保存”后生效。"]
+        self._finish_probe(
+            "\n".join(lines),
+            label="测量完成",
+            status="测量完成，建议值已填入设置",
+            ok=True,
+        )
+
+    def _poll_probe(self) -> None:
+        self.probe_job = None
+        proc = self.probe_process
+        if proc is None:
+            return
+        elapsed = time.monotonic() - self.probe_started
+        if proc.poll() is None:
+            pct = min(
+                99.0,
+                elapsed / max(self.probe_seconds, 1) * 100.0,
+            )
+            self.probe_progress.configure(value=pct)
+            self.probe_status.configure(
+                text=(
+                    f"正在测量：{min(int(elapsed), self.probe_seconds)}"
+                    f"/{self.probe_seconds} 秒"
+                ),
+                foreground="#666",
+            )
+            self.probe_job = self.after(250, self._poll_probe)
+            return
+        try:
+            out, err = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            self._stop_probe()
+            self._finish_probe(
+                "测量进程没有正常结束。",
+                label="测量失败",
+                status="测量失败",
+                ok=False,
+            )
+            return
+        self.probe_process = None
+        data = self._parse_probe_json(out)
+        if data is None or not data.get("ok"):
+            detail = ""
+            if isinstance(data, dict):
+                detail = str(data.get("error") or "")
+            if not detail:
+                detail = (err or out or "没有返回结果").strip()
+            detail = detail[-1200:]
+            self._finish_probe(
+                f"测量失败：\n{detail}",
+                label="测量失败",
+                status="测量失败",
+                ok=False,
+            )
+            return
+        self._apply_probe_result(data)
+
     def measure_audio(self) -> None:
-        bat = self.base_dir / "measure_audio.bat"
-        if not bat.exists():
-            messagebox.showerror(
-                "找不到脚本", f"缺少 {bat.name}", parent=self
+        if self._probe_running():
+            messagebox.showinfo(
+                "正在测量",
+                "测量还在进行，请等待完成或点“取消测量”。",
+                parent=self,
             )
             return
         try:
@@ -1222,41 +1486,61 @@ class SettingsApp(ttk.Frame):
                 "音量增益", "音量增益必须在 -30~30 dB 之间", parent=self
             )
             return
+        script = self.base_dir / "tools" / "audio_probe.py"
+        if not script.exists():
+            messagebox.showerror(
+                "找不到脚本", f"缺少 {script.name}", parent=self
+            )
+            return
         if not messagebox.askyesno(
             "测量当前直播间音量",
             f"会连接当前选中的直播间 {room} 录制 {seconds} 秒并分析"
             "底噪/人声电平，不会发弹幕，也不会改变试运行设置。\n\n"
-            "会打开一个黑色窗口显示结果。继续吗？",
+            "结果显示在窗口里，并自动填入建议值。继续吗？",
             parent=self,
         ):
             return
+        python = self._probe_python()
+        cmd = [
+            str(python),
+            str(script),
+            "--seconds",
+            str(seconds),
+            "--room",
+            str(room),
+            "--gain-db",
+            _fmt_number(gain_db),
+            "--json",
+        ]
         try:
-            subprocess.Popen(
-                [
-                    "cmd.exe",
-                    "/c",
-                    "measure_audio.bat",
-                    "--seconds",
-                    str(seconds),
-                    "--room",
-                    str(room),
-                    "--gain-db",
-                    _fmt_number(gain_db),
-                ],
+            self.probe_process = subprocess.Popen(
+                cmd,
                 cwd=str(self.base_dir),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
                 creationflags=getattr(
-                    subprocess, "CREATE_NEW_CONSOLE", 0
+                    subprocess, "CREATE_NO_WINDOW", 0
                 ),
             )
         except OSError as exc:
+            self.probe_process = None
             messagebox.showerror("启动失败", str(exc), parent=self)
             return
-        self.status.configure(
-            text=(
-                f"正在测量直播间 {room}；{seconds} 秒后显示"
-                "底噪、人声和建议值。"
-            )
+        self.probe_started = time.monotonic()
+        self.probe_seconds = seconds
+        self.probe_progress.configure(value=0)
+        self.probe_status.configure(
+            text=f"正在测量直播间 {room}：0/{seconds} 秒",
+            foreground="#666",
         )
+        self._set_probe_result("测量中…\n结果会自动填入下方设置。")
+        self.measure_button.state(["disabled"])
+        self.probe_cancel.state(["!disabled"])
+        self.status.configure(text=f"正在测量直播间 {room}，请稍候…")
+        self.probe_job = self.after(250, self._poll_probe)
 
     def _toggle_key(self) -> None:
         self.key_entry.configure(show="" if self.var_show_key.get() else "*")
@@ -1542,6 +1826,7 @@ class SettingsApp(ttk.Frame):
             ):
                 return
         self._cancel_room_switch()
+        self._stop_probe()
         self.winfo_toplevel().destroy()
 
 

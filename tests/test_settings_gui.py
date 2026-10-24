@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 import json
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -253,15 +254,18 @@ def test_settings_app_change_account_launches_script(tmp_path, monkeypatch):
     assert calls[0][1]["cwd"] == str(tmp_path)
 
 
-def test_settings_app_measure_audio_passes_seconds(tmp_path, monkeypatch):
+def test_settings_app_measure_audio_runs_in_gui(tmp_path, monkeypatch):
     prepare(tmp_path)
-    (tmp_path / "measure_audio.bat").write_text(
-        "@echo off\n", encoding="utf-8"
-    )
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "audio_probe.py").write_text("", encoding="utf-8")
     calls = []
 
     class FakeProc:
-        pass
+        pid = 1234
+
+        def poll(self):
+            return None
 
     def fake_popen(args, **kwargs):
         calls.append((args, kwargs))
@@ -289,23 +293,63 @@ def test_settings_app_measure_audio_passes_seconds(tmp_path, monkeypatch):
         app.var_gain_db.set("12")
         app.measure_audio()
         assert "24481463" in app.status.cget("text")
-        assert "45" in app.status.cget("text")
+        assert "45" in app.probe_status.cget("text")
+        assert "disabled" in app.measure_button.state()
+        assert "disabled" not in app.probe_cancel.state()
     finally:
         root.destroy()
 
     assert calls
     assert calls[0][0] == [
-        "cmd.exe",
-        "/c",
-        "measure_audio.bat",
+        sys.executable,
+        str(tools / "audio_probe.py"),
         "--seconds",
         "45",
         "--room",
         "24481463",
         "--gain-db",
         "12",
+        "--json",
     ]
     assert calls[0][1]["cwd"] == str(tmp_path)
+    assert calls[0][1]["creationflags"] == getattr(
+        gui_mod.subprocess, "CREATE_NO_WINDOW", 0
+    )
+
+
+def test_settings_app_applies_probe_result(tmp_path):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app.var_room.set("21399689")
+        app._apply_probe_result(
+            {
+                "ok": True,
+                "room_id": 21399689,
+                "seconds": 60.0,
+                "percentiles_dbfs": {"20": -30, "90": -12},
+                "noise_floor_dbfs": -30,
+                "speech_level_dbfs": -12,
+                "peak_dbfs": -1,
+                "recommended_gain_db": 4,
+                "recommended_margin_db": 8,
+                "recommended_floor_dbfs": -55,
+                "gain_limited_by_peak": False,
+            }
+        )
+        assert app.var_gain_db.get() == "4"
+        assert app.var_vad_mode.get() == gui_mod._MODE_ADAPTIVE
+        assert app.var_margin_db.get() == "8"
+        assert app.var_floor_dbfs.get() == "-55"
+        assert "已自动填入" in app.probe_text.get("1.0", "end-1c")
+        assert "测量完成" in app.probe_status.cget("text")
+    finally:
+        root.destroy()
 
 
 def test_settings_app_start_bot_launches_script(tmp_path, monkeypatch):
