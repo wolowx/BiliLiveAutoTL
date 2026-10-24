@@ -664,7 +664,7 @@ data/
 - `room_id`：开发/测试用 24481463，正式用 21399689；切换只改这一项（`用户设置.ini` 的“直播间号”）。
 - 配置修改后重启生效；不做热加载。
 
-### 7.4 设置窗口（`settings.bat`）
+### 7.4 设置窗口（`DanmakuBot.bat`）
 
 - 技术：Python 自带 Tkinter，不新增依赖；`pythonw.exe` 启动，不弹黑框。
 - 读写真实文件：`用户设置.ini`、`提示词.txt`、`{房间号}术语表.txt`、`config.json` 的 `translation.api_key`；**不读写 `.example` 模板**。

@@ -157,7 +157,7 @@ def print_report(result: dict) -> None:
         f"灵敏度 {current['noise_margin_db']:g} dB，"
         f"门限 {current['absolute_floor_dbfs']:g} dBFS"
     )
-    print("把上面的值填进 settings.bat 的“识别”页即可。")
+    print("把上面的值填进 DanmakuBot.bat 打开的设置窗口“识别”页即可。")
     print()
 
 

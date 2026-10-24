@@ -341,7 +341,7 @@ def test_settings_app_start_bot_launches_script(tmp_path, monkeypatch):
         root.destroy()
 
     assert calls
-    assert calls[0][0] == ["cmd.exe", "/c", "DanmakuBot.bat"]
+    assert calls[0][0] == ["cmd.exe", "/c", "DanmakuBot.bat", "--run"]
     assert calls[0][1]["cwd"] == str(tmp_path)
 
 
@@ -392,7 +392,7 @@ def test_settings_app_start_bot_saves_unsaved_changes(tmp_path, monkeypatch):
     ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
     assert "直播间号 = 24481463" in ini_text
     assert calls
-    assert calls[0][0] == ["cmd.exe", "/c", "DanmakuBot.bat"]
+    assert calls[0][0] == ["cmd.exe", "/c", "DanmakuBot.bat", "--run"]
 
 
 def test_settings_app_loads_literal_prompt(tmp_path):

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """BiliLiveAutoTL 设置窗口。
 
-双击 settings.bat 启动；只读写真实配置文件，不碰 .example 模板。
+双击 DanmakuBot.bat 启动；只读写真实配置文件，不碰 .example 模板。
 """
 
 from __future__ import annotations
@@ -1511,7 +1511,7 @@ class SettingsApp(ttk.Frame):
                 return
         try:
             self.bot_process = subprocess.Popen(
-                ["cmd.exe", "/c", "DanmakuBot.bat"],
+                ["cmd.exe", "/c", "DanmakuBot.bat", "--run"],
                 cwd=str(self.base_dir),
                 creationflags=getattr(
                     subprocess, "CREATE_NEW_CONSOLE", 0
@@ -1548,7 +1548,7 @@ class SettingsApp(ttk.Frame):
 def main() -> None:
     _enable_dpi_awareness()
     root = tk.Tk()
-    root.title("BiliLiveAutoTL 设置")
+    root.title("DanmakuBot 设置")
     root.geometry("930x930")
     root.minsize(700, 600)
     app = SettingsApp(root, base_dir=ROOT)
