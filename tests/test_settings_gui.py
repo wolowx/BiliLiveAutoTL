@@ -308,6 +308,93 @@ def test_settings_app_measure_audio_passes_seconds(tmp_path, monkeypatch):
     assert calls[0][1]["cwd"] == str(tmp_path)
 
 
+def test_settings_app_start_bot_launches_script(tmp_path, monkeypatch):
+    prepare(tmp_path)
+    (tmp_path / "DanmakuBot.bat").write_text(
+        "@echo off\n", encoding="utf-8"
+    )
+    calls = []
+
+    class FakeProc:
+        pass
+
+    def fake_popen(args, **kwargs):
+        calls.append((args, kwargs))
+        return FakeProc()
+
+    monkeypatch.setattr(gui_mod.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(
+        "tools.settings_gui.messagebox.showerror",
+        lambda *args, **kwargs: None,
+    )
+
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app.start_bot()
+        assert "已启动" in app.status.cget("text")
+    finally:
+        root.destroy()
+
+    assert calls
+    assert calls[0][0] == ["cmd.exe", "/c", "DanmakuBot.bat"]
+    assert calls[0][1]["cwd"] == str(tmp_path)
+
+
+def test_settings_app_start_bot_saves_unsaved_changes(tmp_path, monkeypatch):
+    prepare(tmp_path)
+    (tmp_path / "DanmakuBot.bat").write_text(
+        "@echo off\n", encoding="utf-8"
+    )
+    calls = []
+
+    class FakeProc:
+        pass
+
+    def fake_popen(args, **kwargs):
+        calls.append((args, kwargs))
+        return FakeProc()
+
+    monkeypatch.setattr(gui_mod.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(
+        "tools.settings_gui.messagebox.askyesnocancel",
+        lambda *args, **kwargs: True,
+    )
+    monkeypatch.setattr(
+        "tools.settings_gui.messagebox.askyesno",
+        lambda *args, **kwargs: True,
+    )
+    monkeypatch.setattr(
+        "tools.settings_gui.messagebox.showinfo",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        "tools.settings_gui.messagebox.showerror",
+        lambda *args, **kwargs: None,
+    )
+
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app.var_room.set("24481463")
+        app.start_bot()
+    finally:
+        root.destroy()
+
+    ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
+    assert "直播间号 = 24481463" in ini_text
+    assert calls
+    assert calls[0][0] == ["cmd.exe", "/c", "DanmakuBot.bat"]
+
+
 def test_settings_app_loads_literal_prompt(tmp_path):
     prepare(tmp_path)
     (tmp_path / "用户设置.ini").write_text(

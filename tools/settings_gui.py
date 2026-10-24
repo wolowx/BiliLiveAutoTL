@@ -116,6 +116,7 @@ class SettingsApp(ttk.Frame):
         self.original: dict = {}
         self.load_ok = False
         self.login_process = None
+        self.bot_process = None
 
         try:
             self.option_add("*Font", _FONT)
@@ -198,11 +199,14 @@ class SettingsApp(ttk.Frame):
         bottom.columnconfigure(0, weight=1)
         self.status = ttk.Label(bottom, text="")
         self.status.grid(row=0, column=0, sticky="w")
+        ttk.Button(
+            bottom, text="启动机器人", command=self.start_bot
+        ).grid(row=0, column=1, padx=(8, 4))
         ttk.Button(bottom, text="保存", command=self.save).grid(
-            row=0, column=1, padx=(8, 4)
+            row=0, column=2, padx=(8, 4)
         )
         ttk.Button(bottom, text="取消", command=self.on_close).grid(
-            row=0, column=2
+            row=0, column=3
         )
 
         self.var_dry.trace_add("write", lambda *_: self._update_banner())
@@ -327,7 +331,7 @@ class SettingsApp(ttk.Frame):
             account,
             text=(
                 "更换账号会删除当前凭据并打开扫码窗口；"
-                "请先关闭正在运行的 start_bot.bat。"
+                "请先关闭正在运行的 DanmakuBot.bat。"
             ),
             foreground="#666",
             wraplength=620,
@@ -336,7 +340,10 @@ class SettingsApp(ttk.Frame):
 
         ttk.Label(
             tab,
-            text="真实发送前建议先用试运行确认译文。保存后重启 start_bot.bat 生效。",
+            text=(
+                "真实发送前建议先用试运行确认译文。"
+                "保存后点击底部“启动机器人”即可运行。"
+            ),
             foreground="#666",
             wraplength=620,
             justify="left",
@@ -1125,7 +1132,7 @@ class SettingsApp(ttk.Frame):
         if not messagebox.askyesno(
             "更换发送账号",
             "会删除当前登录凭据，并打开扫码窗口。\n"
-            "请先关闭正在运行的 start_bot.bat；如果刚改过 API Key，请先保存。\n\n"
+            "请先关闭正在运行的 DanmakuBot.bat；如果刚改过 API Key，请先保存。\n\n"
             "如果扫码取消，需要重新登录才能使用。确定继续吗？",
             parent=self,
         ):
@@ -1166,7 +1173,7 @@ class SettingsApp(ttk.Frame):
             self.status.configure(text="发送账号已更新")
             messagebox.showinfo(
                 "账号已更新",
-                "发送账号已更换。请重启 start_bot.bat 生效。",
+                "发送账号已更换。请重新启动机器人（DanmakuBot.bat）生效。",
                 parent=self,
             )
         else:
@@ -1284,7 +1291,7 @@ class SettingsApp(ttk.Frame):
         self.prompt_text.insert("1.0", default_text)
 
     # ---------------------------------------------------------------- 保存
-    def save(self) -> None:
+    def save(self, quiet: bool = False) -> None:
         if not self.load_ok:
             messagebox.showerror(
                 "无法保存", "设置没有成功读取，请先修复错误再保存。", parent=self
@@ -1422,12 +1429,99 @@ class SettingsApp(ttk.Frame):
 
         self.load()
         self.status.configure(
-            text=f"已保存，重启 start_bot.bat 生效{note}"
+            text=f"已保存，可点击“启动机器人”{note}"
         )
-        messagebox.showinfo(
-            "已保存",
-            f"设置已保存。请重启 start_bot.bat 生效。{note}",
-            parent=self,
+        if not quiet:
+            messagebox.showinfo(
+                "已保存",
+                f"设置已保存，可点击“启动机器人”。{note}",
+                parent=self,
+            )
+
+    def _bot_running(self) -> bool:
+        """用机器人自己的单实例锁判断是否已有实例在跑。"""
+        process = self.bot_process
+        if process is not None and process.poll() is None:
+            return True
+        try:
+            from src.lock import SingleInstanceLock
+        except Exception:
+            return False
+        lock = SingleInstanceLock(self.base_dir / "data" / "bot.lock")
+        if not lock.acquire():
+            return True
+        lock.release()
+        return False
+
+    def start_bot(self) -> None:
+        if not self.load_ok:
+            messagebox.showerror(
+                "无法启动", "设置没有成功读取，请先修复错误。", parent=self
+            )
+            return
+        if (
+            self.login_process is not None
+            and self.login_process.poll() is None
+        ):
+            messagebox.showinfo(
+                "请稍候",
+                "扫码窗口还在运行，请完成扫码后再启动机器人。",
+                parent=self,
+            )
+            return
+
+        bat = self.base_dir / "DanmakuBot.bat"
+        if not bat.exists():
+            messagebox.showerror(
+                "找不到启动脚本", f"缺少 {bat.name}", parent=self
+            )
+            return
+        if self._bot_running():
+            messagebox.showinfo(
+                "机器人已在运行",
+                "检测到机器人已经在运行；请先关闭它的黑色窗口，再启动新实例。",
+                parent=self,
+            )
+            return
+
+        saved_now = False
+        if self._collect() != self.original:
+            answer = messagebox.askyesnocancel(
+                "启动前保存",
+                "有未保存的修改。\n\n"
+                "是：保存后启动\n"
+                "否：不保存，使用上次保存的设置启动\n"
+                "取消：不启动",
+                parent=self,
+            )
+            if answer is None:
+                return
+            if answer:
+                self.save(quiet=True)
+                if self._collect() != self.original:
+                    return
+                saved_now = True
+
+        if not self.var_dry.get() and not saved_now:
+            if not messagebox.askyesno(
+                "真实发送",
+                "当前是真实发送模式，启动机器人后会真的发弹幕。确定启动吗？",
+                parent=self,
+            ):
+                return
+        try:
+            self.bot_process = subprocess.Popen(
+                ["cmd.exe", "/c", "DanmakuBot.bat"],
+                cwd=str(self.base_dir),
+                creationflags=getattr(
+                    subprocess, "CREATE_NEW_CONSOLE", 0
+                ),
+            )
+        except OSError as exc:
+            messagebox.showerror("启动失败", str(exc), parent=self)
+            return
+        self.status.configure(
+            text="机器人已启动（新窗口）；关闭设置窗口不会停止它。"
         )
 
     def on_close(self) -> None:

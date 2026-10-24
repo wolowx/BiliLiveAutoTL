@@ -829,7 +829,7 @@ git commit -m "feat: add watchdog and sleep guard"
 
 **Files:**
 - Create: `src/main.py`
-- Create: `start_bot.bat`, `init_config.bat`
+- Create: `DanmakuBot.bat`, `init_config.bat`
 - Create: `tools/init_config.py`
 - Create: `tests/test_main.py`
 
@@ -871,14 +871,14 @@ async def test_ffmpeg_reconnect_gives_up_after_5(): ...
 - `dry_run` 从 config 读取；启动弹窗提示。
 - 开发阶段所有联调用测试房间 24481463；正式验收再切回 21399689。
 - Ctrl+C：停止 ffmpeg、关闭 ASR、flush 日志、释放锁。
-- `start_bot.bat`：调用 `.venv\Scripts\python.exe src\main.py`，错误 `pause`。
+- `DanmakuBot.bat`：调用 `.venv\Scripts\python.exe src\main.py`，错误 `pause`。
 - `init_config.bat` 调用 `tools/init_config.py`：复制 `config.example.json` → `config.json`，复制 `用户设置.example.ini` → `用户设置.ini`（不覆盖已有文件）。用 Python 做复制，避免中文文件名写进 .bat 的编码问题。
 
 - [ ] **Step 4: 运行通过并提交**
 
 ```bat
 .venv\Scripts\python.exe -m pytest tests\test_main.py -v
-git add src/main.py start_bot.bat init_config.bat tests/test_main.py
+git add src/main.py DanmakuBot.bat init_config.bat tests/test_main.py
 git commit -m "feat: add main orchestration"
 ```
 
@@ -895,7 +895,7 @@ git commit -m "feat: add main orchestration"
 必须包含：
 - 这是什么；与现有 LiveTranslate/BiliDanmakuBridge 的关系（并行、不同时开）
 - 首次配置：`init_config.bat` → 填 API key → 运行 `login.bat` 扫码小号
-- 日常启动：双击 `start_bot.bat`
+- 日常启动：双击 `DanmakuBot.bat`
 - 常用修改：`用户设置.ini` 的发送间隔、前缀/后缀、字数上限、试运行
 - 试运行 vs 真实发送
 - 常见问题：登录失效、发送失败、断流、BGM 误触发
