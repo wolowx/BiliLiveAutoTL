@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import asyncio
+import logging
 import random
 
 from src.danmaku_sender import (
@@ -126,6 +127,27 @@ async def test_queue_full_drops_oldest():
     assert len(rec.sent) == 2
     assert "第二条" in rec.sent[0]
     assert "第三条" in rec.sent[1]
+
+
+async def test_real_send_logs_translation_text(caplog):
+    clock = FakeClock()
+    rec = Recorder(clock)
+    sender = DanmakuSender(
+        make_cfg(),
+        rec,
+        FakeNotifier(),
+        clock=clock,
+        sleep=clock.sleep,
+        rng=random.Random(0),
+    )
+    with caplog.at_level(logging.INFO, logger="src.danmaku_sender"):
+        await sender.enqueue("测试译文")
+        await run_sender(sender)
+    assert any(
+        "发送译文" in record.getMessage()
+        and "测试译文" in record.getMessage()
+        for record in caplog.records
+    )
 
 
 async def test_dry_run_does_not_call_send_func():

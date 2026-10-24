@@ -171,6 +171,7 @@ class DanmakuSender:
             self.sent_count += 1
             return
 
+        log.info("发送译文: %s", msg.text)
         try:
             await self._attempt_send(msg.text)
         except SendAuthError as exc:
