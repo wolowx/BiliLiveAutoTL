@@ -170,8 +170,8 @@ def main() -> int:
     parser.add_argument(
         "--seconds",
         type=int,
-        default=30,
-        help="录制秒数（10~300，默认 30）",
+        default=60,
+        help="录制秒数（10~300，默认 60）",
     )
     parser.add_argument("--room", type=int, help="覆盖设置文件里的直播间号")
     parser.add_argument("--gain-db", type=float, help="覆盖设置文件里的音量增益")

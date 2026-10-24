@@ -153,7 +153,7 @@ class SettingsApp(ttk.Frame):
         self.var_gain_db = tk.StringVar(
             value=_fmt_number(DEFAULTS["audio"]["gain_db"])
         )
-        self.var_probe_seconds = tk.StringVar(value="30")
+        self.var_probe_seconds = tk.StringVar(value="60")
         self.var_vad_mode = tk.StringVar(value=_MODE_ADAPTIVE)
         self.var_margin_db = tk.StringVar(
             value=_fmt_number(DEFAULTS["vad"]["noise_margin_db"])
@@ -464,7 +464,7 @@ class SettingsApp(ttk.Frame):
         ).pack(side="left", padx=(12, 0))
         ttk.Label(
             audio_frame,
-            text="建议在主播说话时测 30~60 秒；时间越长，底噪/人声建议越稳。",
+            text="默认 60 秒，可改 10~300 秒；时间越长，底噪/人声建议越稳。",
             foreground="#666",
             wraplength=600,
             justify="left",

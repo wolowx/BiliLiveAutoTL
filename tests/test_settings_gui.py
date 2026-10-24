@@ -37,7 +37,7 @@ def test_settings_app_loads_example_files(tmp_path):
         assert app.var_vad_mode.get() == gui_mod._MODE_ADAPTIVE
         assert app.var_margin_db.get() == "5"
         assert app.var_floor_dbfs.get() == "-55"
-        assert app.var_probe_seconds.get() == "30"
+        assert app.var_probe_seconds.get() == "60"
         assert app.var_context.get() == "3"
         assert "日语直播同传翻译" in app.prompt_text.get("1.0", "end-1c")
         assert app.var_api_key.get() == ""
