@@ -496,8 +496,7 @@ def load_config(base_dir: Path) -> dict:
         _apply_user_settings(cfg, ini_path)
         if cfg.get("room_id") != pre_room or cfg.get("dry_run") != pre_dry:
             log.warning(
-                "用户设置.ini 覆盖了 config.json：直播间号 %s -> %s，试运行 %s -> %s；"
-                "以后请直接改 用户设置.ini",
+                "用户设置.ini 覆盖了 config.json：直播间号 %s -> %s，试运行 %s -> %s",
                 pre_room,
                 cfg.get("room_id"),
                 pre_dry,

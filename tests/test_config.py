@@ -187,6 +187,7 @@ def test_user_ini_override_logs_warning(tmp_path, caplog):
         cfg = load_config(prepare(tmp_path, ini))
     assert cfg["room_id"] == 24481463
     assert "覆盖" in caplog.text
+    assert "以后请直接改" not in caplog.text
 
 
 def test_user_ini_overrides_prompt_context_and_energy_percent(tmp_path):
