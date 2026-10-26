@@ -170,6 +170,17 @@ def read_account(path: Path) -> tuple[int, str]:
     return uid, str(data.get("expected_uname") or "")
 
 
+def _write_json(path: Path, data: dict) -> None:
+    path = Path(path)
+    try:
+        path.write_text(
+            json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        raise SettingsError(f"无法写入 {path.name}: {exc}") from exc
+
+
 def write_api_key(path: Path, api_key: str) -> None:
     path = Path(path)
     data = _read_json(path)
@@ -180,13 +191,33 @@ def write_api_key(path: Path, api_key: str) -> None:
     if not isinstance(translation, dict):
         raise SettingsError(f"{path.name} 的 translation 必须是对象")
     translation["api_key"] = str(api_key)
-    try:
-        path.write_text(
-            json.dumps(data, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
-    except OSError as exc:
-        raise SettingsError(f"无法写入 {path.name}: {exc}") from exc
+    _write_json(path, data)
+
+
+def read_timeouts(path: Path) -> tuple[int, int]:
+    """读取等待开播的轮询间隔和最长等待（秒）。"""
+    data = _read_json(path)
+
+    def number(key: str, default: int) -> int:
+        value = data.get(key, default)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return default
+        value = int(value)
+        return value if value > 0 else default
+
+    return number("poll_interval_seconds", 30), number(
+        "max_wait_for_live_seconds", 7200
+    )
+
+
+def write_timeouts(
+    path: Path, poll_seconds: int, max_wait_seconds: int
+) -> None:
+    path = Path(path)
+    data = _read_json(path)
+    data["poll_interval_seconds"] = int(poll_seconds)
+    data["max_wait_for_live_seconds"] = int(max_wait_seconds)
+    _write_json(path, data)
 
 
 _TRUE = {"是", "true", "1", "yes", "on", "开"}
@@ -199,8 +230,12 @@ def _text(raw: dict, key: str) -> str:
     return str(raw.get(key, "")).strip()
 
 
-def _int_value(raw: dict, key: str, label: str) -> int:
+def _int_value(
+    raw: dict, key: str, label: str, default: int | None = None
+) -> int:
     text = _text(raw, key)
+    if not text and default is not None:
+        return int(default)
     try:
         number = float(text)
     except ValueError as exc:
@@ -256,6 +291,18 @@ def parse_settings(raw: dict) -> dict:
     if room_id <= 0:
         raise SettingsError("直播间号 必须填正整数")
 
+    wait_minutes = _int_value(
+        raw, "wait_minutes", "最长等待开播", 120
+    )
+    if not 1 <= wait_minutes <= 1440:
+        raise SettingsError("最长等待开播 必须在 1~1440 分钟之间")
+
+    poll_seconds = _int_value(
+        raw, "poll_seconds", "状态轮询间隔", 30
+    )
+    if not 5 <= poll_seconds <= 600:
+        raise SettingsError("状态轮询间隔 必须在 5~600 秒之间")
+
     interval_min = _float_value(raw, "interval_min", "发送间隔最小")
     interval_max = _float_value(raw, "interval_max", "发送间隔最大")
     if interval_min <= 0:
@@ -301,6 +348,8 @@ def parse_settings(raw: dict) -> dict:
 
     return {
         "room_id": room_id,
+        "wait_minutes": wait_minutes,
+        "poll_seconds": poll_seconds,
         "dry_run": _bool_value(raw, "dry_run", True),
         "interval_min": interval_min,
         "interval_max": interval_max,

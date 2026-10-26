@@ -130,6 +130,22 @@ def test_max_audio_reconnect_attempts_defaults_to_8(tmp_path):
     assert cfg["max_audio_reconnect_attempts"] == 8
 
 
+def test_rejects_invalid_poll_interval(tmp_path):
+    prepare(tmp_path)
+    write_config(tmp_path, poll_interval_seconds=4)
+    with pytest.raises(ConfigError) as exc:
+        load_config(tmp_path)
+    assert exc.value.field == "poll_interval_seconds"
+
+
+def test_rejects_invalid_max_wait_for_live(tmp_path):
+    prepare(tmp_path)
+    write_config(tmp_path, max_wait_for_live_seconds=0)
+    with pytest.raises(ConfigError) as exc:
+        load_config(tmp_path)
+    assert exc.value.field == "max_wait_for_live_seconds"
+
+
 def test_rejects_invalid_max_audio_reconnect_attempts(tmp_path):
     prepare(tmp_path)
     write_config(tmp_path, max_audio_reconnect_attempts=0)

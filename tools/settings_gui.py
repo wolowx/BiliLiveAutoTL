@@ -42,9 +42,11 @@ from src.settings_store import (  # noqa: E402
     read_api_key,
     read_ini,
     read_text,
+    read_timeouts,
     update_ini,
     write_api_key,
     write_text,
+    write_timeouts,
 )
 
 _TRUE = {"是", "true", "1", "yes", "on", "开"}
@@ -140,6 +142,12 @@ class SettingsApp(ttk.Frame):
         danmaku = DEFAULTS["danmaku"]
         self.var_room = tk.StringVar(value=str(DEFAULTS["room_id"]))
         self.var_dry = tk.BooleanVar(value=bool(DEFAULTS["dry_run"]))
+        self.var_wait_minutes = tk.StringVar(
+            value=str(DEFAULTS["max_wait_for_live_seconds"] // 60)
+        )
+        self.var_poll_seconds = tk.StringVar(
+            value=str(DEFAULTS["poll_interval_seconds"])
+        )
         self.var_interval_min = tk.StringVar(
             value=_fmt_number(danmaku["send_interval_min_seconds"])
         )
@@ -316,8 +324,52 @@ class SettingsApp(ttk.Frame):
             variable=self.var_dry,
         ).grid(row=1, column=0, columnspan=2, sticky="w", pady=6)
 
+        wait_frame = ttk.LabelFrame(tab, text="等待开播", padding=8)
+        wait_frame.grid(
+            row=2, column=0, columnspan=2, sticky="ew", pady=(12, 0)
+        )
+        wait_frame.columnconfigure(3, weight=1)
+        ttk.Label(wait_frame, text="最长等待").grid(
+            row=0, column=0, sticky="w"
+        )
+        ttk.Spinbox(
+            wait_frame,
+            from_=1,
+            to=1440,
+            increment=10,
+            textvariable=self.var_wait_minutes,
+            width=8,
+        ).grid(row=0, column=1, padx=(8, 4))
+        ttk.Label(wait_frame, text="分钟").grid(
+            row=0, column=2, sticky="w"
+        )
+        ttk.Label(wait_frame, text="状态轮询间隔").grid(
+            row=1, column=0, sticky="w", pady=(4, 0)
+        )
+        ttk.Spinbox(
+            wait_frame,
+            from_=5,
+            to=600,
+            increment=5,
+            textvariable=self.var_poll_seconds,
+            width=8,
+        ).grid(row=1, column=1, padx=(8, 4), pady=(4, 0))
+        ttk.Label(wait_frame, text="秒").grid(
+            row=1, column=2, sticky="w", pady=(4, 0)
+        )
+        ttk.Label(
+            wait_frame,
+            text=(
+                "最长等待从点击“启动机器人”时开始算；"
+                "默认 120 分钟。轮询间隔默认 30 秒。"
+            ),
+            foreground="#666",
+            wraplength=600,
+            justify="left",
+        ).grid(row=2, column=0, columnspan=4, sticky="w", pady=(4, 0))
+
         account = ttk.LabelFrame(tab, text="发送账号", padding=8)
-        account.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        account.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(12, 0))
         account.columnconfigure(0, weight=1)
         ttk.Label(account, textvariable=self.account_text).grid(
             row=0, column=0, sticky="w"
@@ -354,7 +406,7 @@ class SettingsApp(ttk.Frame):
             foreground="#666",
             wraplength=620,
             justify="left",
-        ).grid(row=3, column=0, columnspan=2, sticky="w", pady=(12, 0))
+        ).grid(row=4, column=0, columnspan=2, sticky="w", pady=(12, 0))
 
     def _build_danmaku_tab(self) -> None:
         tab = self._new_tab("弹幕")
@@ -855,6 +907,16 @@ class SettingsApp(ttk.Frame):
             messagebox.showerror("读取 API Key 失败", str(exc), parent=self)
             self.var_api_key.set("")
 
+        try:
+            poll_seconds, max_wait_seconds = read_timeouts(self.config_path)
+        except SettingsError as exc:
+            messagebox.showerror("读取等待设置失败", str(exc), parent=self)
+            poll_seconds, max_wait_seconds = 30, 7200
+        self.var_poll_seconds.set(str(poll_seconds))
+        self.var_wait_minutes.set(
+            str(max(1, int(round(max_wait_seconds / 60.0))))
+        )
+
         self._refresh_account()
 
         raw_prompt = translation.get("提示词", "@提示词.txt")
@@ -912,6 +974,8 @@ class SettingsApp(ttk.Frame):
         return {
             "room_id": self.var_room.get().strip(),
             "dry_run": bool(self.var_dry.get()),
+            "wait_minutes": self.var_wait_minutes.get().strip(),
+            "poll_seconds": self.var_poll_seconds.get().strip(),
             "interval_min": self.var_interval_min.get().strip(),
             "interval_max": self.var_interval_max.get().strip(),
             "prefix": self.var_prefix.get(),
@@ -1592,6 +1656,8 @@ class SettingsApp(ttk.Frame):
         raw = {
             "room_id": self.var_room.get(),
             "dry_run": self.var_dry.get(),
+            "wait_minutes": self.var_wait_minutes.get(),
+            "poll_seconds": self.var_poll_seconds.get(),
             "interval_min": self.var_interval_min.get(),
             "interval_max": self.var_interval_max.get(),
             "prefix": self.var_prefix.get(),
@@ -1681,6 +1747,11 @@ class SettingsApp(ttk.Frame):
             write_text(self.prompt_path, prompt_content)
             for glossary_path, glossary_content in glossary_writes:
                 write_text(glossary_path, glossary_content)
+            write_timeouts(
+                self.config_path,
+                parsed["poll_seconds"],
+                parsed["wait_minutes"] * 60,
+            )
             write_api_key(self.config_path, parsed["api_key"])
         except SettingsError as exc:
             messagebox.showerror("保存失败", str(exc), parent=self)

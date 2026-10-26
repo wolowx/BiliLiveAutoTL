@@ -14,9 +14,11 @@ from src.settings_store import (
     read_api_key,
     read_ini,
     read_text,
+    read_timeouts,
     update_ini,
     write_api_key,
     write_text,
+    write_timeouts,
 )
 
 
@@ -152,6 +154,24 @@ def test_read_api_key_invalid_json_raises(tmp_path):
         read_api_key(path)
 
 
+def test_read_timeouts_defaults(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text("{}", encoding="utf-8")
+    assert read_timeouts(path) == (30, 7200)
+
+
+def test_write_timeouts_preserves_other_fields(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text(
+        json.dumps({"room_id": 1, "poll_interval_seconds": 30}),
+        encoding="utf-8",
+    )
+    write_timeouts(path, 45, 5400)
+    assert read_timeouts(path) == (45, 5400)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["room_id"] == 1
+
+
 def test_read_account(tmp_path):
     path = tmp_path / "config.json"
     path.write_text(
@@ -202,6 +222,8 @@ def valid_raw(**overrides):
     raw = {
         "room_id": "21399689",
         "dry_run": True,
+        "wait_minutes": "90",
+        "poll_seconds": "45",
         "interval_min": "2.0",
         "interval_max": "3.0",
         "prefix": "【",
@@ -225,6 +247,8 @@ def valid_raw(**overrides):
 def test_parse_settings_returns_typed_values():
     parsed = parse_settings(valid_raw())
     assert parsed["room_id"] == 21399689
+    assert parsed["wait_minutes"] == 90
+    assert parsed["poll_seconds"] == 45
     assert parsed["dry_run"] is True
     assert parsed["interval_min"] == pytest.approx(2.0)
     assert parsed["interval_max"] == pytest.approx(3.0)
@@ -245,6 +269,10 @@ def test_parse_settings_returns_typed_values():
     [
         ("room_id", "abc", "直播间号"),
         ("room_id", "0", "直播间号"),
+        ("wait_minutes", "0", "最长等待开播"),
+        ("wait_minutes", "1441", "最长等待开播"),
+        ("poll_seconds", "4", "状态轮询间隔"),
+        ("poll_seconds", "601", "状态轮询间隔"),
         ("interval_min", "0", "发送间隔最小"),
         ("interval_min", "4", "发送间隔最小"),
         ("max_length", "41", "最大字数"),

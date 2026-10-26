@@ -33,6 +33,8 @@ def test_settings_app_loads_example_files(tmp_path):
         app = SettingsApp(root, base_dir=tmp_path)
         assert app.var_room.get() == "21399689"
         assert app.var_dry.get() is True
+        assert app.var_wait_minutes.get() == "120"
+        assert app.var_poll_seconds.get() == "30"
         assert app.var_energy.get() == "5"
         assert app.var_gain_db.get() == "0"
         assert app.var_vad_mode.get() == gui_mod._MODE_ADAPTIVE
@@ -524,6 +526,8 @@ def test_settings_app_save_writes_real_files(tmp_path, monkeypatch):
     try:
         app = SettingsApp(root, base_dir=tmp_path)
         app.var_dry.set(False)
+        app.var_wait_minutes.set("90")
+        app.var_poll_seconds.set("45")
         app.var_room.set("24481463")
         app._apply_room_change()
         app.var_energy.set("41")
@@ -561,6 +565,8 @@ def test_settings_app_save_writes_real_files(tmp_path, monkeypatch):
         (tmp_path / "config.json").read_text(encoding="utf-8")
     )
     assert data["translation"]["api_key"] == "sk-new"
+    assert data["poll_interval_seconds"] == 45
+    assert data["max_wait_for_live_seconds"] == 5400
     history = json.loads(
         (tmp_path / "data" / "直播间历史.json").read_text(encoding="utf-8")
     )

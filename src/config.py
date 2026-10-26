@@ -424,6 +424,24 @@ def validate_config(cfg: dict) -> None:
             "max_audio_reconnect_attempts", "必须是 1~20 的整数"
         )
 
+    poll_interval = cfg.get("poll_interval_seconds", 30)
+    if (
+        isinstance(poll_interval, bool)
+        or not isinstance(poll_interval, int)
+        or not 5 <= poll_interval <= 600
+    ):
+        raise ConfigError("poll_interval_seconds", "必须是 5~600 的整数秒")
+
+    max_wait = cfg.get("max_wait_for_live_seconds", 7200)
+    if (
+        isinstance(max_wait, bool)
+        or not isinstance(max_wait, int)
+        or not 60 <= max_wait <= 86400
+    ):
+        raise ConfigError(
+            "max_wait_for_live_seconds", "必须是 60~86400 的整数秒"
+        )
+
     api_key = (cfg.get("translation") or {}).get("api_key") or ""
     if not api_key:
         raise ConfigError(
