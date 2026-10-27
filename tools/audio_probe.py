@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from src.audio_stats import recommend_from_levels  # noqa: E402
 from src.config import load_config  # noqa: E402
 from src.login import ensure_login  # noqa: E402
 from src.stream_source import (  # noqa: E402
@@ -91,14 +92,9 @@ def analyze(pcm: bytes, cfg: dict, seconds: int) -> dict:
     speech = percentiles["90"]
     peak = 20 * math.log10(max(float(np.max(np.abs(audio))), 1e-9))
     current_gain = float(cfg["audio"].get("gain_db", 0.0))
-    # 目标：人声 90 分位约 -18 dBFS，同时给峰值留 1 dB 余量。
-    desired_delta = -18.0 - speech
-    headroom_delta = -1.0 - peak
-    delta = min(desired_delta, headroom_delta)
-    gain = int(round(current_gain + delta))
-    gain = max(-30, min(30, gain))
-    margin = int(round((speech - noise) / 2.0))
-    margin = max(4, min(10, margin))
+    recommendations = recommend_from_levels(
+        percentiles, peak, current_gain
+    )
     return {
         "ok": True,
         "room_id": cfg["room_id"],
@@ -108,10 +104,7 @@ def analyze(pcm: bytes, cfg: dict, seconds: int) -> dict:
         "noise_floor_dbfs": noise,
         "speech_level_dbfs": speech,
         "peak_dbfs": round(float(peak), 1),
-        "recommended_gain_db": gain,
-        "recommended_margin_db": margin,
-        "recommended_floor_dbfs": -55,
-        "gain_limited_by_peak": headroom_delta < desired_delta,
+        **recommendations,
         "current": {
             "gain_db": float(cfg["audio"].get("gain_db", 0.0)),
             "vad_mode": str(cfg["vad"].get("mode", "adaptive")),

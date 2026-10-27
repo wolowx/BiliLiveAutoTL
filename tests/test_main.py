@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
 import asyncio
+import json
 import time
 
 import numpy as np
 
-from src.main import AsrService, Deps, run
+from src.main import AsrService, Deps, Pipeline, run
 from src.room_monitor import RoomMonitorError
 from src.translator import TranslationAuthError, TranslationError
 
@@ -142,6 +143,7 @@ def make_deps(
     translator=None,
     room_monitor=None,
     sleeps=None,
+    audio_status_path=None,
 ):
     sleeps = sleeps if sleeps is not None else []
 
@@ -158,6 +160,7 @@ def make_deps(
         room_monitor=room_monitor or FakeRoomMonitor(),
         audio_source=audio_factory,
         sleep=fake_sleep,
+        audio_status_path=audio_status_path,
     )
 
 
@@ -167,6 +170,26 @@ def once_then_wait(pcm):
         await asyncio.Event().wait()
 
     return gen
+
+
+async def test_pipeline_writes_audio_status(tmp_path):
+    cfg = make_cfg()
+    cfg["room_id"] = 21399689
+    path = tmp_path / "audio_status.json"
+    deps = make_deps(
+        audio_factory=lambda: None,
+        audio_status_path=path,
+    )
+    pipeline = Pipeline(cfg, deps)
+    pipeline.vad.feed(tone(1.0) + silence(1.0))
+    pipeline._last_status_write = 0.0
+    pipeline._write_status_if_due()
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["ok"] is True
+    assert data["room_id"] == 21399689
+    assert data["percentiles_dbfs"]["90"] > data["percentiles_dbfs"]["20"]
+    assert "recommended_gain_db" in data
+    assert data["current"]["gain_db"] == 0.0
 
 
 async def test_dry_run_processes_one_utterance_and_exits():

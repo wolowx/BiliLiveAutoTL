@@ -113,6 +113,7 @@ class SettingsApp(ttk.Frame):
         self.glossary_drafts: dict[int, str] = {}
         self.global_audio: dict[str, str] = {}
         self.history_path = history_path(self.base_dir)
+        self.audio_status_path = self.base_dir / "data" / "audio_status.json"
         self.room_history: list[int] = []
         self.room_switch_job = None
         self.loading = False
@@ -1512,7 +1513,60 @@ class SettingsApp(ttk.Frame):
             return
         self._apply_probe_result(data)
 
+    def _measure_live_audio(self) -> None:
+        """机器人已经在跑：直接读它最近 60 秒的音频统计，不再开第二条流。"""
+        try:
+            data = json.loads(
+                self.audio_status_path.read_text(encoding="utf-8-sig")
+            )
+        except (OSError, ValueError):
+            messagebox.showinfo(
+                "还没有音频数据",
+                "机器人正在运行，但还没有收到音频。"
+                "请等开播、拉流正常后再试。",
+                parent=self,
+            )
+            return
+        if not isinstance(data, dict) or not data.get("ok"):
+            messagebox.showerror(
+                "测量失败", "机器人音频状态无效。", parent=self
+            )
+            return
+        try:
+            age = time.time() - float(data.get("timestamp", 0))
+        except (TypeError, ValueError):
+            age = 999.0
+        if age > 10:
+            messagebox.showinfo(
+                "音频未更新",
+                f"机器人最近一次音频统计在 {age:.0f} 秒前，"
+                "可能还没开播、断流，或翻译管线没在收音频。",
+                parent=self,
+            )
+            return
+        try:
+            stats_seconds = float(data.get("seconds", 0))
+        except (TypeError, ValueError):
+            stats_seconds = 0.0
+        if stats_seconds < 10:
+            messagebox.showinfo(
+                "音频统计还不够",
+                f"机器人刚启动，最近只有 {stats_seconds:.1f} 秒音频；"
+                "请等 10 秒后再测。",
+                parent=self,
+            )
+            return
+        self.probe_progress.configure(value=100)
+        self.probe_status.configure(
+            text="已读取机器人最近 60 秒统计",
+            foreground="#1b5e20",
+        )
+        self._apply_probe_result(data)
+
     def measure_audio(self) -> None:
+        if self._bot_running():
+            self._measure_live_audio()
+            return
         if self._probe_running():
             messagebox.showinfo(
                 "正在测量",

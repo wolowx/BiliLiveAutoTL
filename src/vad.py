@@ -64,6 +64,15 @@ class EnergyVad:
         self._noise_hist: collections.deque[float] = collections.deque(
             maxlen=window_frames
         )
+        stats_frames = max(
+            1, int(round(60_000 / self.frame_ms))
+        )
+        self._recent_dbfs: collections.deque[float] = collections.deque(
+            maxlen=stats_frames
+        )
+        self._recent_peaks: collections.deque[float] = collections.deque(
+            maxlen=stats_frames
+        )
         self._noise_warmup_frames = max(
             1, int(round(1000 / self.frame_ms))
         )
@@ -88,6 +97,28 @@ class EnergyVad:
     @staticmethod
     def _to_db(rms: float) -> float:
         return 20.0 * float(np.log10(max(rms, 1e-9)))
+
+    def stats(self) -> dict | None:
+        """最近 60 秒的实时电平统计，供 GUI 测量使用。"""
+        if not self._recent_dbfs:
+            return None
+        values = np.fromiter(self._recent_dbfs, dtype=np.float64)
+        percentiles = {
+            str(percentile): round(
+                float(np.percentile(values, percentile)), 1
+            )
+            for percentile in (5, 10, 20, 50, 80, 90, 95, 99)
+        }
+        peak = max(self._recent_peaks) if self._recent_peaks else 0.0
+        return {
+            "seconds": round(
+                len(values) * self.frame_ms / 1000.0, 2
+            ),
+            "percentiles_dbfs": percentiles,
+            "noise_floor_dbfs": percentiles["20"],
+            "speech_level_dbfs": percentiles["90"],
+            "peak_dbfs": round(self._to_db(peak), 1),
+        }
 
     def _update_noise_floor(self, frame_db: float, in_speech: bool) -> None:
         """滚动底噪；说话期间冻结，避免人声把底噪抬高。"""
@@ -156,6 +187,10 @@ class EnergyVad:
         rms = self._energy(audio)
         frame_db = self._to_db(rms)
         self.last_frame_dbfs = frame_db
+        self._recent_dbfs.append(frame_db)
+        self._recent_peaks.append(
+            float(np.max(np.abs(audio))) if audio.size else 0.0
+        )
         if self.mode == "adaptive":
             voiced = self._adaptive_voiced(frame_db)
             self._update_noise_floor(

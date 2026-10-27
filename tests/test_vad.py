@@ -27,6 +27,22 @@ def silence(seconds):
     return np.zeros(int(SR * seconds), dtype="<i2").tobytes()
 
 
+def test_stats_reports_recent_levels():
+    vad = EnergyVad(CFG)
+    vad.feed(tone(1.0, amp=0.1) + silence(1.0))
+    stats = vad.stats()
+    assert stats is not None
+    assert stats["seconds"] >= 1.9
+    assert set(stats["percentiles_dbfs"]) == {
+        "5", "10", "20", "50", "80", "90", "95", "99"
+    }
+    assert stats["speech_level_dbfs"] > stats["noise_floor_dbfs"]
+
+
+def test_stats_empty_returns_none():
+    assert EnergyVad(CFG).stats() is None
+
+
 def test_silence_emits_nothing():
     vad = EnergyVad(CFG)
     assert vad.feed(silence(1.0)) == []

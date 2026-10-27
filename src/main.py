@@ -21,6 +21,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from src.asr_client import AsrClient, AsrError, start_asr_worker  # noqa: E402
+from src.audio_stats import recommend_from_levels  # noqa: E402
 from src.config import ConfigError, load_config  # noqa: E402
 from src.credential_store import LoginError  # noqa: E402
 from src.danmaku_sender import (  # noqa: E402
@@ -85,6 +86,7 @@ class Deps:
     audio_source: Callable[[], AsyncIterator[bytes]]
     sleep: Callable[[float], Awaitable[None]]
     fatal_event: asyncio.Event | None = None
+    audio_status_path: Path | None = None
 
 
 class Pipeline:
@@ -113,6 +115,8 @@ class Pipeline:
         self.max_reconnect_attempts = max(
             1, int(config.get("max_audio_reconnect_attempts", 8))
         )
+        self.status_path = deps.audio_status_path
+        self._last_status_write = 0.0
 
     async def run(self) -> None:
         queue: asyncio.Queue = asyncio.Queue(maxsize=8)
@@ -128,6 +132,7 @@ class Pipeline:
                     raise item
                 for utterance in self.vad.feed(item):
                     await self._handle(utterance)
+                self._write_status_if_due()
         finally:
             producer.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -230,6 +235,53 @@ class Pipeline:
                 queue.get_nowait()
         with contextlib.suppress(asyncio.QueueFull):
             queue.put_nowait(item)
+
+    def _write_status_if_due(self) -> None:
+        if self.status_path is None:
+            return
+        now = time.monotonic()
+        if now - self._last_status_write < 1.0:
+            return
+        stats = self.vad.stats()
+        if stats is None:
+            return
+        self._last_status_write = now
+        audio_cfg = self.config.get("audio") or {}
+        vad_cfg = self.config.get("vad") or {}
+        gain_db = float(audio_cfg.get("gain_db", 0.0))
+        recommendations = recommend_from_levels(
+            stats["percentiles_dbfs"],
+            stats["peak_dbfs"],
+            gain_db,
+        )
+        payload = {
+            "ok": True,
+            "room_id": self.config.get("room_id"),
+            "timestamp": time.time(),
+            **stats,
+            **recommendations,
+            "current": {
+                "gain_db": gain_db,
+                "vad_mode": str(vad_cfg.get("mode", "adaptive")),
+                "noise_margin_db": float(
+                    vad_cfg.get("noise_margin_db", 5.0)
+                ),
+                "absolute_floor_dbfs": float(
+                    vad_cfg.get("absolute_floor_dbfs", -55.0)
+                ),
+            },
+        }
+        path = Path(self.status_path)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            tmp.replace(path)
+        except OSError as exc:
+            log.debug("写入音频状态失败: %s", exc)
 
     def _stop_confirmed_offline(self, queue: asyncio.Queue) -> None:
         log.info(
@@ -698,6 +750,7 @@ async def async_main() -> int:
             audio_source=audio_source,
             sleep=asyncio.sleep,
             fatal_event=watchdog.fatal,
+            audio_status_path=DATA_DIR / "audio_status.json",
         )
 
         watchdog.register("asr", asr_service.alive, asr_service.restart)

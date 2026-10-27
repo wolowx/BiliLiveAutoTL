@@ -2,6 +2,7 @@
 import json
 import shutil
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -350,6 +351,96 @@ def test_settings_app_applies_probe_result(tmp_path):
         assert app.var_floor_dbfs.get() == "-55"
         assert "已自动填入" in app.probe_text.get("1.0", "end-1c")
         assert "测量完成" in app.probe_status.cget("text")
+    finally:
+        root.destroy()
+
+
+def test_settings_app_reads_live_audio_status(tmp_path):
+    prepare(tmp_path)
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "audio_status.json").write_text(
+        json.dumps(
+            {
+                "ok": True,
+                "room_id": 21399689,
+                "timestamp": time.time(),
+                "seconds": 60.0,
+                "percentiles_dbfs": {"20": -30, "90": -12},
+                "noise_floor_dbfs": -30,
+                "speech_level_dbfs": -12,
+                "peak_dbfs": -1,
+                "recommended_gain_db": 4,
+                "recommended_margin_db": 8,
+                "recommended_floor_dbfs": -55,
+                "gain_limited_by_peak": False,
+                "current": {
+                    "gain_db": 10,
+                    "vad_mode": "adaptive",
+                    "noise_margin_db": 5,
+                    "absolute_floor_dbfs": -55,
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app._measure_live_audio()
+        assert app.var_gain_db.get() == "4"
+        assert app.var_margin_db.get() == "8"
+        assert "测量完成" in app.probe_status.cget("text")
+    finally:
+        root.destroy()
+
+
+def test_settings_app_live_audio_requires_enough_samples(
+    tmp_path, monkeypatch
+):
+    prepare(tmp_path)
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "audio_status.json").write_text(
+        json.dumps(
+            {
+                "ok": True,
+                "room_id": 21399689,
+                "timestamp": time.time(),
+                "seconds": 1.0,
+                "percentiles_dbfs": {"20": -50, "90": -40},
+                "noise_floor_dbfs": -50,
+                "speech_level_dbfs": -40,
+                "peak_dbfs": -20,
+                "recommended_gain_db": 20,
+                "recommended_margin_db": 5,
+                "recommended_floor_dbfs": -55,
+                "gain_limited_by_peak": False,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    calls = []
+    monkeypatch.setattr(
+        "tools.settings_gui.messagebox.showinfo",
+        lambda *args, **kwargs: calls.append(args),
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app._measure_live_audio()
+        assert calls
+        assert app.var_gain_db.get() == "0"
     finally:
         root.destroy()
 
