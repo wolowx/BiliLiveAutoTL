@@ -158,7 +158,16 @@ async def get_audio_url(room, credential) -> str:
     v2 = getattr(room, "get_room_play_info_v2", None)
     if callable(v2):
         try:
-            info = await v2()
+            # 只取音频，但 B 站这个接口没有纯音频流；请求最低画质，
+            # 视频仍会被 ffmpeg 丢弃，音频码率不变，带宽可降约 80%。
+            from bilibili_api.live import ScreenResolution
+
+            info = await v2(live_qn=ScreenResolution.FLUENCY)
+        except TypeError:
+            try:
+                info = await v2()
+            except Exception:
+                info = None
         except Exception:
             info = None
         if isinstance(info, dict):

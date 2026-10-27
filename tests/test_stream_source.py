@@ -2,6 +2,7 @@
 import asyncio
 
 import pytest
+from bilibili_api.live import ScreenResolution
 
 from src.stream_source import (
     StreamError,
@@ -25,8 +26,10 @@ class FakeRoomV2(FakeRoom):
         super().__init__(v1_info or {})
         self.v2_info = v2_info
         self.v2_error = v2_error
+        self.v2_qn = None
 
-    async def get_room_play_info_v2(self):
+    async def get_room_play_info_v2(self, live_qn=None):
+        self.v2_qn = live_qn
         if self.v2_error is not None:
             raise self.v2_error
         return self.v2_info
@@ -174,6 +177,7 @@ async def test_get_audio_url_prefers_v2_interface():
         await get_audio_url(room, None)
         == "https://host.example/live/new.flv?token=2"
     )
+    assert room.v2_qn == ScreenResolution.FLUENCY
 
 
 async def test_get_audio_url_falls_back_to_v1_when_v2_fails():
