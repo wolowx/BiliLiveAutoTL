@@ -5,7 +5,13 @@ import time
 
 import numpy as np
 
-from src.main import AsrService, Deps, Pipeline, run
+from src.main import (
+    AsrService,
+    Deps,
+    Pipeline,
+    _ensure_asr_ready,
+    run,
+)
 from src.room_monitor import RoomMonitorError
 from src.translator import TranslationAuthError, TranslationError
 
@@ -461,6 +467,43 @@ async def test_stream_end_exits_when_sender_stops_during_grace():
     )
     code = await asyncio.wait_for(run(make_cfg(), deps), timeout=2)
     assert code == 6
+
+
+class _FakeAsr:
+    def __init__(self, alive=True):
+        self._alive = alive
+        self.started = 0
+        self.restarted = 0
+
+    def alive(self):
+        return self._alive
+
+    def start(self):
+        self.started += 1
+
+    async def restart(self):
+        self.restarted += 1
+
+
+async def test_ensure_asr_ready_reuses_healthy_preloaded_model():
+    asr = _FakeAsr(alive=True)
+    await _ensure_asr_ready(asr, preloaded=True)
+    assert asr.started == 0
+    assert asr.restarted == 0
+
+
+async def test_ensure_asr_ready_restarts_dead_preloaded_model():
+    asr = _FakeAsr(alive=False)
+    await _ensure_asr_ready(asr, preloaded=True)
+    assert asr.started == 0
+    assert asr.restarted == 1
+
+
+async def test_ensure_asr_ready_starts_when_not_preloaded():
+    asr = _FakeAsr(alive=False)
+    await _ensure_asr_ready(asr, preloaded=False)
+    assert asr.started == 1
+    assert asr.restarted == 0
 
 
 async def test_asr_stop_kills_process_tree(monkeypatch):

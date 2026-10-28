@@ -37,6 +37,7 @@ DEFAULTS: dict = {
     "max_audio_reconnect_attempts": 8,
     "keep_waiting": False,
     "dry_run": True,
+    "preload_asr": False,
     "expected_uid": 0,
     "expected_uname": "",
     "ffmpeg_path": "",
@@ -125,6 +126,7 @@ USER_SETTING_MAP: dict[str, tuple[str, str, type]] = {
     "最小字数": ("danmaku", "min_length", int),
     "删除末尾句号": ("danmaku", "strip_period", bool),
     "试运行": ("", "dry_run", bool),
+    "提前预加载模型": ("", "preload_asr", bool),
     "直播间号": ("", "room_id", int),
     "能量阈值百分比": ("vad", "energy_threshold", float),
     "阈值模式": ("vad", "mode", str),
@@ -413,6 +415,9 @@ def validate_config(cfg: dict) -> None:
     expected_uid = cfg.get("expected_uid", 0)
     if isinstance(expected_uid, bool) or not isinstance(expected_uid, int) or expected_uid < 0:
         raise ConfigError("expected_uid", "必须是 0 或正整数")
+
+    if not isinstance(cfg.get("preload_asr", False), bool):
+        raise ConfigError("preload_asr", "必须是布尔值（true/false）")
 
     max_reconnects = cfg.get("max_audio_reconnect_attempts", 8)
     if (

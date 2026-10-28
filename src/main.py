@@ -523,6 +523,15 @@ def _task_exception(task) -> BaseException | None:
         return None
 
 
+async def _ensure_asr_ready(asr_service, preloaded: bool) -> None:
+    """启动开播后的 ASR：预加载过就复用，死了就重启，否则现在启动。"""
+    if preloaded:
+        if not asr_service.alive():
+            await asr_service.restart()
+    else:
+        asr_service.start()
+
+
 class AsrService:
     """让看门狗可以替换掉死掉/卡死的 ASR 子进程。"""
 
@@ -682,6 +691,10 @@ async def async_main() -> int:
         room_monitor = RoomMonitor(cfg, get_room_info, notifier)
 
         asr_service = AsrService(cfg)
+        preloaded_asr = bool(cfg.get("preload_asr", False))
+        if preloaded_asr:
+            # 用户选择提前预加载：等待开播期间就占显存，开播即可翻译。
+            asr_service.start()
         translator = Translator(cfg)
 
         async def send_danmaku(text: str) -> None:
@@ -754,8 +767,8 @@ async def async_main() -> int:
 
         async def start_services() -> None:
             nonlocal transcript, watchdog_task
-            # 确认开播后才加载 ASR 模型、创建译文文件、启动看门狗。
-            asr_service.start()
+            # 确认开播后：没预加载就现在加载；预加载过但子进程死了就重启。
+            await _ensure_asr_ready(asr_service, preloaded_asr)
             transcript = TranscriptLogger(
                 DATA_DIR,
                 datetime.now().strftime("%Y%m%d_%H%M%S"),

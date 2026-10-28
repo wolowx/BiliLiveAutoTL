@@ -34,6 +34,7 @@ def test_settings_app_loads_example_files(tmp_path):
         app = SettingsApp(root, base_dir=tmp_path)
         assert app.var_room.get() == "21399689"
         assert app.var_dry.get() is True
+        assert app.var_preload_asr.get() is False
         assert app.var_wait_minutes.get() == "120"
         assert app.var_poll_seconds.get() == "30"
         assert app.var_energy.get() == "5"
@@ -162,6 +163,23 @@ def test_settings_app_vad_tab_has_scrollbar(tmp_path):
         canvas, tab = app._scroll_targets[0]
         assert canvas.cget("yscrollcommand")
         assert canvas.bbox("all") is not None
+    finally:
+        root.destroy()
+
+
+def test_settings_app_loads_preload_setting(tmp_path):
+    prepare(tmp_path)
+    (tmp_path / "用户设置.ini").write_text(
+        "[运行]\n提前预加载模型 = 是\n", encoding="utf-8"
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        assert app.var_preload_asr.get() is True
     finally:
         root.destroy()
 
@@ -617,6 +635,7 @@ def test_settings_app_save_writes_real_files(tmp_path, monkeypatch):
     try:
         app = SettingsApp(root, base_dir=tmp_path)
         app.var_dry.set(False)
+        app.var_preload_asr.set(True)
         app.var_wait_minutes.set("90")
         app.var_poll_seconds.set("45")
         app.var_room.set("24481463")
@@ -638,6 +657,7 @@ def test_settings_app_save_writes_real_files(tmp_path, monkeypatch):
 
     ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
     assert "试运行 = 否" in ini_text
+    assert "提前预加载模型 = 是" in ini_text
     assert "直播间号 = 24481463" in ini_text
     assert "能量阈值百分比 = 41" in ini_text
     assert "阈值模式 = 固定" in ini_text

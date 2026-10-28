@@ -222,6 +222,7 @@ def valid_raw(**overrides):
     raw = {
         "room_id": "21399689",
         "dry_run": True,
+        "preload_asr": True,
         "wait_minutes": "90",
         "poll_seconds": "45",
         "interval_min": "2.0",
@@ -250,6 +251,7 @@ def test_parse_settings_returns_typed_values():
     assert parsed["wait_minutes"] == 90
     assert parsed["poll_seconds"] == 45
     assert parsed["dry_run"] is True
+    assert parsed["preload_asr"] is True
     assert parsed["interval_min"] == pytest.approx(2.0)
     assert parsed["interval_max"] == pytest.approx(3.0)
     assert parsed["prefix"] == "【"
@@ -294,6 +296,12 @@ def test_parse_settings_rejects_invalid_values(field, value, message):
     with pytest.raises(SettingsError) as exc:
         parse_settings(valid_raw(**{field: value}))
     assert message in str(exc.value)
+
+
+def test_parse_settings_preload_defaults_to_false():
+    raw = valid_raw()
+    raw.pop("preload_asr")
+    assert parse_settings(raw)["preload_asr"] is False
 
 
 def test_parse_settings_accepts_chinese_vad_mode():
