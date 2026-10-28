@@ -144,6 +144,7 @@ def make_deps(
     room_monitor=None,
     sleeps=None,
     audio_status_path=None,
+    start_services=None,
 ):
     sleeps = sleeps if sleeps is not None else []
 
@@ -161,6 +162,7 @@ def make_deps(
         audio_source=audio_factory,
         sleep=fake_sleep,
         audio_status_path=audio_status_path,
+        start_services=start_services,
     )
 
 
@@ -217,6 +219,44 @@ async def test_not_live_exits_after_max_wait():
     code = await run(make_cfg(), deps)
     assert code == 0
     assert sender.stopped is True
+
+
+async def test_services_not_started_while_waiting_for_live():
+    calls = []
+
+    async def start_services():
+        calls.append("start")
+
+    deps = make_deps(
+        audio_factory=once_then_wait(b""),
+        room_monitor=FakeRoomMonitor(live=False),
+        start_services=start_services,
+    )
+    code = await run(make_cfg(), deps)
+    assert code == 0
+    assert calls == []
+
+
+async def test_services_start_after_live():
+    calls = []
+
+    async def start_services():
+        calls.append("start")
+
+    pcm = tone(2.0) + silence(0.4)
+    sender = FakeSender()
+    deps = make_deps(
+        audio_factory=once_then_wait(pcm),
+        sender=sender,
+        room_monitor=FakeRoomMonitor(
+            live=True, offline_event=sender.done
+        ),
+        start_services=start_services,
+    )
+    code = await run(make_cfg(dry_run=True), deps)
+    assert code == 0
+    assert calls == ["start"]
+    assert sender.enqueued == ["测试"]
 
 
 async def test_offline_after_grace_exits():

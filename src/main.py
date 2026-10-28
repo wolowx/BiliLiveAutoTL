@@ -87,6 +87,7 @@ class Deps:
     sleep: Callable[[float], Awaitable[None]]
     fatal_event: asyncio.Event | None = None
     audio_status_path: Path | None = None
+    start_services: Callable[[], Awaitable[None]] | None = None
 
 
 class Pipeline:
@@ -371,11 +372,8 @@ async def run(config: dict, deps: Deps) -> int:
     else:
         notifier.notify("startup", "机器人已启动", "等待开播")
 
-    sender_task = asyncio.create_task(deps.sender.run())
+    sender_task = None
     fatal_task = None
-    if getattr(deps, "fatal_event", None) is not None:
-        fatal_task = asyncio.create_task(deps.fatal_event.wait())
-
     offline_task = None
     pipeline_task = None
     try:
@@ -383,6 +381,14 @@ async def run(config: dict, deps: Deps) -> int:
         if not live:
             log.info("等待开播超时，退出")
             return 0
+
+        # 等待期间不加载 ASR/不启动发送队列和看门狗；
+        # 确认开播后才启动，避免空等时占显存和内存。
+        if deps.start_services is not None:
+            await deps.start_services()
+        sender_task = asyncio.create_task(deps.sender.run())
+        if deps.fatal_event is not None:
+            fatal_task = asyncio.create_task(deps.fatal_event.wait())
 
         notifier.notify("live_start", "主播开播了", "开始翻译")
         offline_task = asyncio.create_task(deps.room_monitor.wait_until_offline())
@@ -486,12 +492,13 @@ async def run(config: dict, deps: Deps) -> int:
                 task.cancel()
         with contextlib.suppress(Exception):
             await deps.sender.stop()
-        try:
-            await asyncio.wait_for(sender_task, timeout=2)
-        except (asyncio.TimeoutError, asyncio.CancelledError):
-            sender_task.cancel()
-        except Exception:
-            pass
+        if sender_task is not None:
+            try:
+                await asyncio.wait_for(sender_task, timeout=2)
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                sender_task.cancel()
+            except Exception:
+                pass
         for task in (offline_task, pipeline_task, fatal_task):
             if task is not None:
                 with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -675,7 +682,6 @@ async def async_main() -> int:
         room_monitor = RoomMonitor(cfg, get_room_info, notifier)
 
         asr_service = AsrService(cfg)
-        asr_service.start()
         translator = Translator(cfg)
 
         async def send_danmaku(text: str) -> None:
@@ -701,13 +707,6 @@ async def async_main() -> int:
                 raise SendTransientError(f"发送返回 code={code}")
 
         sender = DanmakuSender(cfg, send_danmaku, notifier)
-        transcript = TranscriptLogger(
-            DATA_DIR,
-            datetime.now().strftime("%Y%m%d_%H%M%S"),
-            retention_days=int(
-                (cfg.get("logging") or {}).get("transcript_retention_days", 30)
-            ),
-        )
 
         audio_cfg = cfg.get("audio") or {}
         chunk_bytes = int(
@@ -742,7 +741,7 @@ async def async_main() -> int:
         watchdog = Watchdog(notifier)
         deps = Deps(
             notifier=notifier,
-            transcript=transcript,
+            transcript=None,
             asr=asr_service,
             translator=translator,
             sender=sender,
@@ -753,8 +752,26 @@ async def async_main() -> int:
             audio_status_path=DATA_DIR / "audio_status.json",
         )
 
-        watchdog.register("asr", asr_service.alive, asr_service.restart)
-        watchdog_task = asyncio.create_task(watchdog.run())
+        async def start_services() -> None:
+            nonlocal transcript, watchdog_task
+            # 确认开播后才加载 ASR 模型、创建译文文件、启动看门狗。
+            asr_service.start()
+            transcript = TranscriptLogger(
+                DATA_DIR,
+                datetime.now().strftime("%Y%m%d_%H%M%S"),
+                retention_days=int(
+                    (cfg.get("logging") or {}).get(
+                        "transcript_retention_days", 30
+                    )
+                ),
+            )
+            deps.transcript = transcript
+            watchdog.register(
+                "asr", asr_service.alive, asr_service.restart
+            )
+            watchdog_task = asyncio.create_task(watchdog.run())
+
+        deps.start_services = start_services
         sleep_guard.start()
 
         return await run(cfg, deps)
