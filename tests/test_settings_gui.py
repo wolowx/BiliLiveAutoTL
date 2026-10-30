@@ -201,6 +201,28 @@ def test_settings_app_explains_send_interval_and_segmentation(tmp_path):
         root.destroy()
 
 
+def test_settings_app_segmentation_controls_are_on_danmaku_tab(tmp_path):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        root.update_idletasks()
+        danmaku_tab = app.nametowidget(app.notebook.tabs()[1])
+        vad_tab = app._scroll_targets[0][1]
+        danmaku_texts = " ".join(_widget_texts(danmaku_tab))
+        vad_texts = " ".join(_widget_texts(vad_tab))
+        assert "最长一句" in danmaku_texts
+        assert "句末停顿" in danmaku_texts
+        assert "最长一句" not in vad_texts
+        assert "句末停顿" not in vad_texts
+    finally:
+        root.destroy()
+
+
 def test_settings_app_loads_preload_setting(tmp_path):
     prepare(tmp_path)
     (tmp_path / "用户设置.ini").write_text(
