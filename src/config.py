@@ -132,6 +132,8 @@ USER_SETTING_MAP: dict[str, tuple[str, str, type]] = {
     "阈值模式": ("vad", "mode", str),
     "自适应灵敏度": ("vad", "noise_margin_db", float),
     "绝对静音门限": ("vad", "absolute_floor_dbfs", float),
+    "最长一句": ("vad", "max_speech_seconds", float),
+    "句末停顿": ("vad", "silence_seconds", float),
     "音量增益": ("audio", "gain_db", float),
     "提示词": ("translation", "system_prompt", str),
     "上下文轮数": ("translation", "context_turns", int),
@@ -411,6 +413,18 @@ def validate_config(cfg: dict) -> None:
     )
     if not -90 <= floor_dbfs <= -20:
         raise ConfigError("绝对静音门限", "必须在 -90~-20 dBFS 之间")
+
+    max_speech_seconds = _require_number(
+        cfg, "vad", "max_speech_seconds", "最长一句"
+    )
+    if not 2 <= max_speech_seconds <= 30:
+        raise ConfigError("最长一句", "必须在 2~30 秒之间")
+
+    silence_seconds = _require_number(
+        cfg, "vad", "silence_seconds", "句末停顿"
+    )
+    if not 0.1 <= silence_seconds <= 3:
+        raise ConfigError("句末停顿", "必须在 0.1~3 秒之间")
 
     expected_uid = cfg.get("expected_uid", 0)
     if isinstance(expected_uid, bool) or not isinstance(expected_uid, int) or expected_uid < 0:

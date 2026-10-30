@@ -338,6 +338,18 @@ def parse_settings(raw: dict) -> dict:
     if not -90 <= absolute_floor_dbfs <= -20:
         raise SettingsError("绝对静音门限 必须在 -90~-20 dBFS 之间")
 
+    max_speech_seconds = _float_value(
+        raw, "max_speech_seconds", "最长一句", 9.0
+    )
+    if not 2 <= max_speech_seconds <= 30:
+        raise SettingsError("最长一句 必须在 2~30 秒之间")
+
+    silence_seconds = _float_value(
+        raw, "silence_seconds", "句末停顿", 0.8
+    )
+    if not 0.1 <= silence_seconds <= 3:
+        raise SettingsError("句末停顿 必须在 0.1~3 秒之间")
+
     context_turns = _int_value(raw, "context_turns", "上下文轮数")
     if not 0 <= context_turns <= 20:
         raise SettingsError("上下文轮数 必须在 0~20 之间")
@@ -364,6 +376,8 @@ def parse_settings(raw: dict) -> dict:
         "vad_mode": vad_mode,
         "noise_margin_db": noise_margin_db,
         "absolute_floor_dbfs": absolute_floor_dbfs,
+        "max_speech_seconds": max_speech_seconds,
+        "silence_seconds": silence_seconds,
         "model": model,
         "context_turns": context_turns,
         "api_key": _text(raw, "api_key"),

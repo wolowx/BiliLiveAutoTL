@@ -254,6 +254,36 @@ def test_user_ini_sets_vad_mode_and_margin(tmp_path):
     assert cfg["vad"]["absolute_floor_dbfs"] == pytest.approx(-50.0)
 
 
+def test_user_ini_sets_sentence_segmentation(tmp_path):
+    ini = """
+[识别]
+最长一句 = 6
+句末停顿 = 0.5
+"""
+    cfg = load_config(prepare(tmp_path, ini))
+    assert cfg["vad"]["max_speech_seconds"] == pytest.approx(6.0)
+    assert cfg["vad"]["silence_seconds"] == pytest.approx(0.5)
+
+
+@pytest.mark.parametrize(
+    "key,value,field",
+    [
+        ("最长一句", "1.9", "最长一句"),
+        ("最长一句", "31", "最长一句"),
+        ("句末停顿", "0.05", "句末停顿"),
+        ("句末停顿", "3.1", "句末停顿"),
+    ],
+)
+def test_rejects_invalid_sentence_segmentation(tmp_path, key, value, field):
+    ini = f"""
+[识别]
+{key} = {value}
+"""
+    with pytest.raises(ConfigError) as exc:
+        load_config(prepare(tmp_path, ini))
+    assert exc.value.field == field
+
+
 def test_rejects_invalid_vad_mode(tmp_path):
     ini = """
 [识别]

@@ -23,6 +23,19 @@ def prepare(tmp_path):
     shutil.copy(ROOT / "提示词.example.txt", tmp_path / "提示词.example.txt")
 
 
+def _widget_texts(widget):
+    texts = []
+    try:
+        text = widget.cget("text")
+    except (tkinter.TclError, AttributeError):
+        text = ""
+    if text:
+        texts.append(str(text))
+    for child in widget.winfo_children():
+        texts.extend(_widget_texts(child))
+    return texts
+
+
 def test_settings_app_loads_example_files(tmp_path):
     prepare(tmp_path)
     try:
@@ -42,6 +55,8 @@ def test_settings_app_loads_example_files(tmp_path):
         assert app.var_vad_mode.get() == gui_mod._MODE_ADAPTIVE
         assert app.var_margin_db.get() == "5"
         assert app.var_floor_dbfs.get() == "-55"
+        assert app.var_max_speech.get() == "9"
+        assert app.var_silence.get() == "0.8"
         assert app.var_probe_seconds.get() == "60"
         assert app.var_context.get() == "3"
         assert "日语直播同传翻译" in app.prompt_text.get("1.0", "end-1c")
@@ -163,6 +178,25 @@ def test_settings_app_vad_tab_has_scrollbar(tmp_path):
         canvas, tab = app._scroll_targets[0]
         assert canvas.cget("yscrollcommand")
         assert canvas.bbox("all") is not None
+    finally:
+        root.destroy()
+
+
+def test_settings_app_explains_send_interval_and_segmentation(tmp_path):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        root.update_idletasks()
+        texts = " ".join(_widget_texts(app))
+        assert "不是译文产生频率" in texts
+        assert "最长一句" in texts
+        assert "句末停顿" in texts
+        assert "越小译文越快" in texts
     finally:
         root.destroy()
 
@@ -645,6 +679,8 @@ def test_settings_app_save_writes_real_files(tmp_path, monkeypatch):
         app.var_vad_mode.set(gui_mod._MODE_FIXED)
         app.var_margin_db.set("6")
         app.var_floor_dbfs.set("-50")
+        app.var_max_speech.set("6")
+        app.var_silence.set("0.5")
         app.var_context.set("5")
         app.prompt_text.delete("1.0", "end")
         app.prompt_text.insert("1.0", "新的提示词")
@@ -663,6 +699,8 @@ def test_settings_app_save_writes_real_files(tmp_path, monkeypatch):
     assert "阈值模式 = 固定" in ini_text
     assert "自适应灵敏度 = 6" in ini_text
     assert "绝对静音门限 = -50" in ini_text
+    assert "最长一句 = 6" in ini_text
+    assert "句末停顿 = 0.5" in ini_text
     assert "音量增益 = 10" in ini_text
     assert "上下文轮数 = 5" in ini_text
     assert "提示词 = @提示词.txt" in ini_text

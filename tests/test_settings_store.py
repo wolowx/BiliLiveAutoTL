@@ -237,6 +237,8 @@ def valid_raw(**overrides):
         "vad_mode": "adaptive",
         "noise_margin_db": "6",
         "absolute_floor_dbfs": "-50",
+        "max_speech_seconds": "6",
+        "silence_seconds": "0.5",
         "model": "deepseek-flash",
         "context_turns": "3",
         "api_key": "sk-test",
@@ -262,6 +264,8 @@ def test_parse_settings_returns_typed_values():
     assert parsed["vad_mode"] == "adaptive"
     assert parsed["noise_margin_db"] == pytest.approx(6.0)
     assert parsed["absolute_floor_dbfs"] == pytest.approx(-50.0)
+    assert parsed["max_speech_seconds"] == pytest.approx(6.0)
+    assert parsed["silence_seconds"] == pytest.approx(0.5)
     assert parsed["context_turns"] == 3
     assert parsed["api_key"] == "sk-test"
 
@@ -290,6 +294,10 @@ def test_parse_settings_returns_typed_values():
         ("vad_mode", "x", "阈值模式"),
         ("noise_margin_db", "-1", "自适应灵敏度"),
         ("absolute_floor_dbfs", "-100", "绝对静音门限"),
+        ("max_speech_seconds", "1.9", "最长一句"),
+        ("max_speech_seconds", "31", "最长一句"),
+        ("silence_seconds", "0.05", "句末停顿"),
+        ("silence_seconds", "3.1", "句末停顿"),
     ],
 )
 def test_parse_settings_rejects_invalid_values(field, value, message):
@@ -302,6 +310,15 @@ def test_parse_settings_preload_defaults_to_false():
     raw = valid_raw()
     raw.pop("preload_asr")
     assert parse_settings(raw)["preload_asr"] is False
+
+
+def test_parse_settings_segmentation_defaults():
+    raw = valid_raw()
+    raw.pop("max_speech_seconds")
+    raw.pop("silence_seconds")
+    parsed = parse_settings(raw)
+    assert parsed["max_speech_seconds"] == pytest.approx(9.0)
+    assert parsed["silence_seconds"] == pytest.approx(0.8)
 
 
 def test_parse_settings_accepts_chinese_vad_mode():

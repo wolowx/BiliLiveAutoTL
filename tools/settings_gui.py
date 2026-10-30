@@ -180,6 +180,12 @@ class SettingsApp(ttk.Frame):
         self.var_floor_dbfs = tk.StringVar(
             value=_fmt_number(DEFAULTS["vad"]["absolute_floor_dbfs"])
         )
+        self.var_max_speech = tk.StringVar(
+            value=_fmt_number(DEFAULTS["vad"]["max_speech_seconds"])
+        )
+        self.var_silence = tk.StringVar(
+            value=_fmt_number(DEFAULTS["vad"]["silence_seconds"])
+        )
         self.var_model = tk.StringVar(value=DEFAULTS["translation"]["model"])
         self.var_context = tk.StringVar(
             value=str(DEFAULTS["translation"]["context_turns"])
@@ -437,12 +443,22 @@ class SettingsApp(ttk.Frame):
         ttk.Label(interval, text="（随机）", foreground="#666").pack(
             side="left", padx=6
         )
+        ttk.Label(
+            tab,
+            text=(
+                "这是相邻两条弹幕的最小间隔，不是译文产生频率；"
+                "译文快慢主要看“识别”页的“最长一句/句末停顿”。"
+            ),
+            foreground="#666",
+            wraplength=600,
+            justify="left",
+        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, 4))
 
         ttk.Label(tab, text="弹幕前后符号").grid(
-            row=1, column=0, sticky="w", pady=6
+            row=2, column=0, sticky="w", pady=6
         )
         symbols = ttk.Frame(tab)
-        symbols.grid(row=1, column=1, sticky="w", pady=6)
+        symbols.grid(row=2, column=1, sticky="w", pady=6)
         ttk.Entry(symbols, textvariable=self.var_prefix, width=6).pack(
             side="left"
         )
@@ -455,10 +471,10 @@ class SettingsApp(ttk.Frame):
         )
 
         ttk.Label(tab, text="字数限制").grid(
-            row=2, column=0, sticky="w", pady=6
+            row=3, column=0, sticky="w", pady=6
         )
         lengths = ttk.Frame(tab)
-        lengths.grid(row=2, column=1, sticky="w", pady=6)
+        lengths.grid(row=3, column=1, sticky="w", pady=6)
         ttk.Label(lengths, text="最少").pack(side="left")
         ttk.Spinbox(
             lengths, from_=1, to=40, textvariable=self.var_min_len, width=5
@@ -475,7 +491,7 @@ class SettingsApp(ttk.Frame):
             tab,
             text="删除译文末尾的句号",
             variable=self.var_strip,
-        ).grid(row=3, column=0, columnspan=2, sticky="w", pady=6)
+        ).grid(row=4, column=0, columnspan=2, sticky="w", pady=6)
 
     def _build_vad_tab(self) -> None:
         tab = self._new_tab("识别", scrollable=True)
@@ -540,8 +556,60 @@ class SettingsApp(ttk.Frame):
             justify="left",
         ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(4, 0))
 
+        cut_frame = ttk.LabelFrame(
+            tab, text="断句速度（影响译文快慢）", padding=8
+        )
+        cut_frame.grid(row=2, column=0, sticky="ew", pady=(0, 8))
+        cut_frame.columnconfigure(2, weight=1)
+        ttk.Label(cut_frame, text="最长一句").grid(
+            row=0, column=0, sticky="w"
+        )
+        ttk.Spinbox(
+            cut_frame,
+            from_=2,
+            to=30,
+            increment=1,
+            textvariable=self.var_max_speech,
+            width=8,
+        ).grid(row=0, column=1, padx=(8, 4))
+        ttk.Label(cut_frame, text="秒").grid(row=0, column=2, sticky="w")
+        ttk.Label(cut_frame, text="句末停顿").grid(
+            row=1, column=0, sticky="w", pady=(4, 0)
+        )
+        ttk.Spinbox(
+            cut_frame,
+            from_=0.1,
+            to=3.0,
+            increment=0.1,
+            textvariable=self.var_silence,
+            width=8,
+        ).grid(row=1, column=1, padx=(8, 4), pady=(4, 0))
+        ttk.Label(cut_frame, text="秒").grid(
+            row=1, column=2, sticky="w", pady=(4, 0)
+        )
+        ttk.Label(
+            cut_frame,
+            text=(
+                "连续说话时最多攒这么久就切句；越小译文越快，但断句越多"
+                "（默认 9 秒，想更快可试 5~6 秒）。"
+            ),
+            foreground="#666",
+            wraplength=600,
+            justify="left",
+        ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        ttk.Label(
+            cut_frame,
+            text=(
+                "说完后停顿多久算一句结束；越小越快，但太短容易把一句话切开"
+                "（默认 0.8 秒，可试 0.5~0.6 秒）。"
+            ),
+            foreground="#666",
+            wraplength=600,
+            justify="left",
+        ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(4, 0))
+
         result_frame = ttk.LabelFrame(tab, text="测量结果", padding=8)
-        result_frame.grid(row=2, column=0, sticky="ew", pady=(0, 8))
+        result_frame.grid(row=3, column=0, sticky="ew", pady=(0, 8))
         result_frame.columnconfigure(0, weight=1)
         result_top = ttk.Frame(result_frame)
         result_top.grid(row=0, column=0, sticky="ew")
@@ -589,7 +657,7 @@ class SettingsApp(ttk.Frame):
         )
 
         mode_frame = ttk.Frame(tab)
-        mode_frame.grid(row=3, column=0, sticky="ew", pady=4)
+        mode_frame.grid(row=4, column=0, sticky="ew", pady=4)
         ttk.Label(mode_frame, text="阈值模式").pack(side="left")
         ttk.Combobox(
             mode_frame,
@@ -606,7 +674,7 @@ class SettingsApp(ttk.Frame):
         self.adaptive_frame = ttk.LabelFrame(
             tab, text="自适应（跟随底噪）", padding=8
         )
-        self.adaptive_frame.grid(row=4, column=0, sticky="ew", pady=4)
+        self.adaptive_frame.grid(row=5, column=0, sticky="ew", pady=4)
         self.adaptive_frame.columnconfigure(2, weight=1)
         ttk.Label(self.adaptive_frame, text="灵敏度（高于底噪）").grid(
             row=0, column=0, sticky="w"
@@ -652,7 +720,7 @@ class SettingsApp(ttk.Frame):
         self.fixed_frame = ttk.LabelFrame(
             tab, text="固定百分比（旧模式）", padding=8
         )
-        self.fixed_frame.grid(row=5, column=0, sticky="ew", pady=4)
+        self.fixed_frame.grid(row=6, column=0, sticky="ew", pady=4)
         self.fixed_frame.columnconfigure(0, weight=1)
         scale_frame = ttk.Frame(self.fixed_frame)
         scale_frame.grid(row=0, column=0, sticky="ew")
@@ -901,6 +969,22 @@ class SettingsApp(ttk.Frame):
                 )
             )
         )
+        self.var_max_speech.set(
+            _fmt_number(
+                _safe_float(
+                    vad.get("最长一句"),
+                    DEFAULTS["vad"]["max_speech_seconds"],
+                )
+            )
+        )
+        self.var_silence.set(
+            _fmt_number(
+                _safe_float(
+                    vad.get("句末停顿"),
+                    DEFAULTS["vad"]["silence_seconds"],
+                )
+            )
+        )
         self._update_vad_controls()
         self.var_model.set(
             str(translation.get("模型", DEFAULTS["translation"]["model"]))
@@ -1004,6 +1088,8 @@ class SettingsApp(ttk.Frame):
             "vad_mode": self._vad_mode_value(),
             "noise_margin_db": self.var_margin_db.get().strip(),
             "absolute_floor_dbfs": self.var_floor_dbfs.get().strip(),
+            "max_speech_seconds": self.var_max_speech.get().strip(),
+            "silence_seconds": self.var_silence.get().strip(),
             "model": self.var_model.get().strip(),
             "context_turns": self.var_context.get().strip(),
             "api_key": self.var_api_key.get(),
@@ -1740,6 +1826,8 @@ class SettingsApp(ttk.Frame):
             "vad_mode": self._vad_mode_value(),
             "noise_margin_db": self.var_margin_db.get(),
             "absolute_floor_dbfs": self.var_floor_dbfs.get(),
+            "max_speech_seconds": self.var_max_speech.get(),
+            "silence_seconds": self.var_silence.get(),
             "model": self.var_model.get(),
             "context_turns": self.var_context.get(),
             "api_key": self.var_api_key.get(),
@@ -1807,6 +1895,12 @@ class SettingsApp(ttk.Frame):
             ),
             ("识别", "绝对静音门限"): _fmt_number(
                 parsed["absolute_floor_dbfs"]
+            ),
+            ("识别", "最长一句"): _fmt_number(
+                parsed["max_speech_seconds"]
+            ),
+            ("识别", "句末停顿"): _fmt_number(
+                parsed["silence_seconds"]
             ),
             ("音频", "音量增益"): _fmt_number(parsed["gain_db"]),
             ("翻译", "模型"): parsed["model"],
