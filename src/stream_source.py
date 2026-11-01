@@ -4,7 +4,10 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import AsyncIterator
+
+log = logging.getLogger("autotl.stream")
 
 
 class StreamError(Exception):
@@ -112,7 +115,23 @@ def _find_dash_url(info: dict) -> str | None:
     return None
 
 
-def _find_stream_url(info: dict) -> str | None:
+def _codec_url(codec: dict) -> str | None:
+    base = codec.get("base_url") or codec.get("baseUrl")
+    if not isinstance(base, str) or not base:
+        return None
+    if base.startswith("http"):
+        return base
+    url_info = codec.get("url_info") or []
+    if url_info and isinstance(url_info[0], dict):
+        host = url_info[0].get("host") or ""
+        extra = url_info[0].get("extra") or ""
+        return f"{host}{base}{extra}"
+    return base
+
+
+def _find_stream(info: dict) -> dict | None:
+    """选清晰度最低的流；同清晰度优先 FLV/AVC，减少 ffmpeg 兼容问题。"""
+    candidates: list[dict] = []
     for item in _walk(info):
         playurl = item.get("playurl")
         if not isinstance(playurl, dict):
@@ -123,57 +142,163 @@ def _find_stream_url(info: dict) -> str | None:
         for stream in streams:
             if not isinstance(stream, dict):
                 continue
+            protocol = str(stream.get("protocol_name") or "")
             for fmt in stream.get("format") or []:
                 if not isinstance(fmt, dict):
                     continue
+                format_name = str(fmt.get("format_name") or "")
                 for codec in fmt.get("codec") or []:
                     if not isinstance(codec, dict):
                         continue
-                    base = codec.get("base_url") or codec.get("baseUrl")
-                    if not isinstance(base, str) or not base:
+                    url = _codec_url(codec)
+                    if not url:
                         continue
-                    if base.startswith("http"):
-                        return base
-                    url_info = codec.get("url_info") or []
-                    if url_info and isinstance(url_info[0], dict):
-                        host = url_info[0].get("host") or ""
-                        extra = url_info[0].get("extra") or ""
-                        return f"{host}{base}{extra}"
-                    return base
+                    qn = codec.get("current_qn")
+                    if isinstance(qn, bool) or not isinstance(qn, int):
+                        qn = None
+                    accept = [
+                        value
+                        for value in (codec.get("accept_qn") or [])
+                        if isinstance(value, int) and not isinstance(value, bool)
+                    ]
+                    media = codec.get("media_info") or {}
+                    candidates.append(
+                        {
+                            "url": url,
+                            "qn": qn,
+                            "accept_qn": accept,
+                            "width": media.get("width"),
+                            "height": media.get("height"),
+                            "protocol": protocol,
+                            "format": format_name,
+                            "codec": str(codec.get("codec_name") or ""),
+                        }
+                    )
+
+    if candidates:
+        def sort_key(item: dict):
+            qn = item["qn"] if item["qn"] is not None else 10**9
+            is_flv = item["protocol"] == "http_stream" and item["format"] == "flv"
+            is_avc = item["codec"] == "avc"
+            return (qn, 0 if is_flv else 1, 0 if is_avc else 1)
+
+        return min(candidates, key=sort_key)
 
     for item in _walk(info):
         for key in ("url", "play_url"):
             value = item.get(key)
             if isinstance(value, str) and value.startswith("http"):
-                return value
+                return {
+                    "url": value,
+                    "qn": None,
+                    "accept_qn": [],
+                    "width": None,
+                    "height": None,
+                    "protocol": "",
+                    "format": "",
+                    "codec": "",
+                }
     return None
 
 
-async def get_audio_url(room, credential) -> str:
+def _find_stream_url(info: dict) -> str | None:
+    stream = _find_stream(info)
+    return stream["url"] if stream else None
+
+
+def _can_use_lower_quality(stream: dict) -> bool:
+    qn = stream.get("qn")
+    if not isinstance(qn, int):
+        return False
+    return any(value < qn for value in stream.get("accept_qn") or [])
+
+
+def _log_quality(stream: dict) -> None:
+    qn = stream.get("qn")
+    if qn is None:
+        log.info("拉流清晰度：接口未标注，按返回地址拉流")
+        return
+    width = stream.get("width")
+    height = stream.get("height")
+    size = f"{width}x{height}" if width and height else "未知分辨率"
+    log.info("拉流清晰度：qn=%s（%s，%s）", qn, size, stream.get("codec") or "?")
+
+
+async def get_audio_url(
+    room,
+    credential,
+    *,
+    sleep=asyncio.sleep,
+    quality_retries: int = 2,
+    quality_retry_delay: float = 10.0,
+) -> str:
     """从 LiveRoom 的播放信息里取音频地址。
 
     优先新版 v2 接口：老接口 ``get_room_play_info`` 在部分房间只返回
     ``play_url=None``（2026-10-20 正式房间实测），v2 才会给出 playurl_info。
+
+    主播刚开播时 B 站可能还没生成低清晰度，v2 会先返回原画；这里会短暂
+    重试几次，等低清晰度就绪后再开始拉流，避免整场都按原画下载视频。
     """
     v2 = getattr(room, "get_room_play_info_v2", None)
     if callable(v2):
-        try:
-            # 只取音频，但 B 站这个接口没有纯音频流；请求最低画质，
-            # 视频仍会被 ffmpeg 丢弃，音频码率不变，带宽可降约 80%。
-            from bilibili_api.live import ScreenResolution
+        # 只取音频，但 B 站这个接口没有纯音频流；请求最低画质，
+        # 视频仍会被 ffmpeg 丢弃，音频码率不变。
+        from bilibili_api.live import ScreenResolution
 
-            info = await v2(live_qn=ScreenResolution.FLUENCY)
-        except TypeError:
+        stream = None
+        for attempt in range(max(0, int(quality_retries)) + 1):
             try:
-                info = await v2()
-            except Exception:
-                info = None
-        except Exception:
-            info = None
-        if isinstance(info, dict):
-            url = _find_dash_url(info) or _find_stream_url(info)
-            if url:
-                return url
+                try:
+                    info = await v2(live_qn=ScreenResolution.FLUENCY)
+                except TypeError:
+                    # 兼容旧版 bilibili-api 不支持 live_qn 参数。
+                    info = await v2()
+            except Exception as exc:
+                log.warning("v2 拉流接口失败：%s", exc)
+                break
+
+            if isinstance(info, dict):
+                dash_url = _find_dash_url(info)
+                if dash_url:
+                    log.info("拉流方式：DASH 音频")
+                    return dash_url
+                candidate = _find_stream(info)
+                if candidate is not None:
+                    stream = candidate
+                    if not _can_use_lower_quality(candidate):
+                        break
+                    if attempt >= max(0, int(quality_retries)):
+                        break
+                    log.info(
+                        "B站低清晰度还没就绪（当前 qn=%s），%.0f 秒后重试（%d/%d）",
+                        candidate.get("qn"),
+                        quality_retry_delay,
+                        attempt + 1,
+                        max(0, int(quality_retries)),
+                    )
+                    await sleep(quality_retry_delay)
+                    continue
+
+            if attempt >= max(0, int(quality_retries)):
+                break
+            log.info(
+                "直播流还没就绪，%.0f 秒后重试（%d/%d）",
+                quality_retry_delay,
+                attempt + 1,
+                max(0, int(quality_retries)),
+            )
+            await sleep(quality_retry_delay)
+
+        if stream is not None:
+            _log_quality(stream)
+            if _can_use_lower_quality(stream):
+                log.warning(
+                    "多次重试仍只有 qn=%s；先用当前流，带宽会偏高，"
+                    "断线重连时会再试低清晰度",
+                    stream.get("qn"),
+                )
+            return stream["url"]
 
     try:
         info = await room.get_room_play_info()
@@ -185,4 +310,5 @@ async def get_audio_url(room, credential) -> str:
     url = _find_dash_url(info) or _find_stream_url(info)
     if not url:
         raise StreamError("没有找到可用的直播流地址（可能未开播或需要登录）")
+    log.warning("使用旧接口播放地址，无法指定清晰度，带宽可能偏高")
     return url

@@ -22,17 +22,54 @@ class FakeRoom:
 
 
 class FakeRoomV2(FakeRoom):
-    def __init__(self, v2_info=None, v1_info=None, v2_error=None):
+    def __init__(
+        self,
+        v2_info=None,
+        v1_info=None,
+        v2_error=None,
+        v2_infos=None,
+    ):
         super().__init__(v1_info or {})
         self.v2_info = v2_info
         self.v2_error = v2_error
+        self.v2_infos = list(v2_infos or [])
         self.v2_qn = None
+        self.v2_calls = 0
 
     async def get_room_play_info_v2(self, live_qn=None):
         self.v2_qn = live_qn
+        self.v2_calls += 1
         if self.v2_error is not None:
             raise self.v2_error
+        if self.v2_infos:
+            return self.v2_infos.pop(0)
         return self.v2_info
+
+
+def v2_stream(url, qn, accept=None):
+    return {
+        "playurl_info": {
+            "playurl": {
+                "stream": [
+                    {
+                        "protocol_name": "http_stream",
+                        "format": [
+                            {
+                                "format_name": "flv",
+                                "codec": [
+                                    {
+                                        "base_url": url,
+                                        "current_qn": qn,
+                                        "accept_qn": accept or [qn],
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ]
+            }
+        }
+    }
 
 
 def test_ffmpeg_cmd_is_audio_only_and_low_latency():
@@ -178,6 +215,124 @@ async def test_get_audio_url_prefers_v2_interface():
         == "https://host.example/live/new.flv?token=2"
     )
     assert room.v2_qn == ScreenResolution.FLUENCY
+
+
+async def test_get_audio_url_selects_lowest_quality_codec():
+    info = {
+        "playurl_info": {
+            "playurl": {
+                "stream": [
+                    {
+                        "protocol_name": "http_stream",
+                        "format": [
+                            {
+                                "format_name": "flv",
+                                "codec": [
+                                    {
+                                        "base_url": "https://host/high.flv",
+                                        "current_qn": 10000,
+                                        "accept_qn": [10000, 400, 250],
+                                    },
+                                    {
+                                        "base_url": "https://host/low.flv",
+                                        "current_qn": 250,
+                                        "accept_qn": [10000, 400, 250],
+                                    },
+                                ],
+                            }
+                        ],
+                    }
+                ]
+            }
+        }
+    }
+    room = FakeRoomV2(v2_info=info)
+    assert await get_audio_url(room, None) == "https://host/low.flv"
+
+
+async def test_get_audio_url_retries_until_low_quality_ready():
+    high = v2_stream(
+        "https://host/high.flv", 10000, accept=[10000, 400, 250]
+    )
+    low = v2_stream("https://host/low.flv", 250, accept=[10000, 400, 250])
+    room = FakeRoomV2(v2_infos=[high, low])
+    sleeps = []
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+
+    url = await get_audio_url(
+        room,
+        None,
+        sleep=fake_sleep,
+        quality_retries=2,
+        quality_retry_delay=0.01,
+    )
+    assert url == "https://host/low.flv"
+    assert room.v2_calls == 2
+    assert sleeps == [0.01]
+
+
+async def test_get_audio_url_retries_when_v2_has_no_stream_yet():
+    low = v2_stream("https://host/low.flv", 250, accept=[10000, 400, 250])
+    room = FakeRoomV2(v2_infos=[{}, low])
+    sleeps = []
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+
+    url = await get_audio_url(
+        room,
+        None,
+        sleep=fake_sleep,
+        quality_retries=2,
+        quality_retry_delay=0.01,
+    )
+    assert url == "https://host/low.flv"
+    assert room.v2_calls == 2
+    assert sleeps == [0.01]
+
+
+async def test_get_audio_url_uses_original_after_quality_retries():
+    high = v2_stream(
+        "https://host/high.flv", 10000, accept=[10000, 400, 250]
+    )
+    room = FakeRoomV2(v2_infos=[high, high, high])
+    sleeps = []
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+
+    url = await get_audio_url(
+        room,
+        None,
+        sleep=fake_sleep,
+        quality_retries=2,
+        quality_retry_delay=0.01,
+    )
+    assert url == "https://host/high.flv"
+    assert room.v2_calls == 3
+    assert sleeps == [0.01, 0.01]
+
+
+async def test_get_audio_url_does_not_retry_when_quality_is_lowest():
+    low = v2_stream("https://host/low.flv", 250, accept=[10000, 400, 250])
+    room = FakeRoomV2(v2_info=low)
+    sleeps = []
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+
+    url = await get_audio_url(
+        room,
+        None,
+        sleep=fake_sleep,
+        quality_retries=2,
+        quality_retry_delay=0.01,
+    )
+    assert url == "https://host/low.flv"
+    assert room.v2_calls == 1
+    assert sleeps == []
 
 
 async def test_get_audio_url_falls_back_to_v1_when_v2_fails():
