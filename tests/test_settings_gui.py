@@ -197,6 +197,7 @@ def test_settings_app_explains_send_interval_and_segmentation(tmp_path):
         assert "最长一句" in texts
         assert "句末停顿" in texts
         assert "越小译文越快" in texts
+        assert "不重新录制" in texts
     finally:
         root.destroy()
 
@@ -469,7 +470,91 @@ def test_settings_app_reads_live_audio_status(tmp_path):
         app._measure_live_audio()
         assert app.var_gain_db.get() == "4"
         assert app.var_margin_db.get() == "8"
-        assert "测量完成" in app.probe_status.cget("text")
+        assert "已读取实时统计" in app.status.cget("text")
+    finally:
+        root.destroy()
+
+
+def test_settings_app_live_audio_rejects_other_room(tmp_path, monkeypatch):
+    prepare(tmp_path)
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "audio_status.json").write_text(
+        json.dumps(
+            {
+                "ok": True,
+                "room_id": 22748536,
+                "timestamp": time.time(),
+                "seconds": 60.0,
+                "percentiles_dbfs": {"20": -30, "90": -12},
+                "noise_floor_dbfs": -30,
+                "speech_level_dbfs": -12,
+                "peak_dbfs": -1,
+                "recommended_gain_db": 4,
+                "recommended_margin_db": 8,
+                "recommended_floor_dbfs": -55,
+                "gain_limited_by_peak": False,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    calls = []
+    monkeypatch.setattr(
+        "tools.settings_gui.messagebox.showinfo",
+        lambda *args, **kwargs: calls.append(args),
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app.var_room.set("21399689")
+        app._measure_live_audio()
+        assert calls
+        assert "另一个房间" in str(calls[0])
+        assert app.var_gain_db.get() == "0"
+    finally:
+        root.destroy()
+
+
+def test_settings_app_live_audio_label_uses_actual_seconds(tmp_path):
+    prepare(tmp_path)
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "audio_status.json").write_text(
+        json.dumps(
+            {
+                "ok": True,
+                "room_id": 21399689,
+                "timestamp": time.time(),
+                "seconds": 30.0,
+                "percentiles_dbfs": {"20": -30, "90": -12},
+                "noise_floor_dbfs": -30,
+                "speech_level_dbfs": -12,
+                "peak_dbfs": -1,
+                "recommended_gain_db": 4,
+                "recommended_margin_db": 8,
+                "recommended_floor_dbfs": -55,
+                "gain_limited_by_peak": False,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app._measure_live_audio()
+        text = app.probe_text.get("1.0", "end-1c")
+        assert "实时统计：30.0 秒" in text
+        assert "录制：30.0 秒" not in text
     finally:
         root.destroy()
 

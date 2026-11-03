@@ -1,7 +1,10 @@
 # -*- coding: utf-8 -*-
+import io
 import logging
+import threading
+import time
 
-from src.logging_setup import setup_logging
+from src.logging_setup import NonBlockingConsoleHandler, setup_logging
 
 
 def make_cfg():
@@ -49,3 +52,60 @@ def test_redact_filter_masks_api_key_and_cookie(tmp_path, caplog):
     assert "bili_jct=def456" not in caplog.text
     assert "sk-standalone123" not in caplog.text
     assert "***" in caplog.text
+
+
+class _BlockingStream:
+    def __init__(self):
+        self.release = threading.Event()
+        self.writes = []
+
+    def write(self, text):
+        self.release.wait(timeout=5)
+        self.writes.append(text)
+
+    def flush(self):
+        pass
+
+
+def _console_logger(handler):
+    logger = logging.getLogger("test.nonblocking_console")
+    logger.handlers = [handler]
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    return logger
+
+
+def test_nonblocking_console_handler_writes():
+    stream = io.StringIO()
+    handler = NonBlockingConsoleHandler(stream=stream, queue_size=10)
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    logger = _console_logger(handler)
+    try:
+        logger.info("hello console")
+        deadline = time.monotonic() + 1.0
+        while "hello console" not in stream.getvalue():
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(0.01)
+        assert "hello console" in stream.getvalue()
+    finally:
+        handler.close()
+        logger.handlers = []
+
+
+def test_nonblocking_console_handler_does_not_block_when_console_paused():
+    stream = _BlockingStream()
+    handler = NonBlockingConsoleHandler(stream=stream, queue_size=5)
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    logger = _console_logger(handler)
+    try:
+        started = time.monotonic()
+        for index in range(1000):
+            logger.info("line %d", index)
+        elapsed = time.monotonic() - started
+        assert elapsed < 1.0
+        assert handler.dropped > 0
+    finally:
+        stream.release.set()
+        handler.close()
+        logger.handlers = []

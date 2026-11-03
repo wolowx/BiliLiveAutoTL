@@ -604,7 +604,11 @@ class SettingsApp(ttk.Frame):
         self.measure_button.pack(side="left", padx=(12, 0))
         ttk.Label(
             audio_frame,
-            text="默认 60 秒，可改 10~300 秒；时间越长，底噪/人声建议越稳。",
+            text=(
+                "机器人未运行时默认录 60 秒，可改 10~300 秒；时间越长越稳。\n"
+                "机器人正在运行时直接读取最近 60 秒实时统计，立即出结果，"
+                "不重新录制，也不会中断翻译。"
+            ),
             foreground="#666",
             wraplength=600,
             justify="left",
@@ -1496,7 +1500,7 @@ class SettingsApp(ttk.Frame):
             ok=False,
         )
 
-    def _apply_probe_result(self, data: dict) -> None:
+    def _apply_probe_result(self, data: dict, *, live: bool = False) -> None:
         try:
             gain = float(data["recommended_gain_db"])
             margin = float(data["recommended_margin_db"])
@@ -1513,7 +1517,8 @@ class SettingsApp(ttk.Frame):
         p = data.get("percentiles_dbfs") or {}
         lines = [
             f"房间：{data.get('room_id', '-')}    "
-            f"录制：{float(data.get('seconds', 0)):.1f} 秒",
+            f"{'实时统计' if live else '录制'}："
+            f"{float(data.get('seconds', 0)):.1f} 秒",
             f"底噪（20 分位）：{float(data.get('noise_floor_dbfs', 0)):.1f} dBFS",
             f"人声（90 分位）：{float(data.get('speech_level_dbfs', 0)):.1f} dBFS",
             f"峰值：{float(data.get('peak_dbfs', 0)):.1f} dBFS",
@@ -1562,7 +1567,11 @@ class SettingsApp(ttk.Frame):
         self._finish_probe(
             "\n".join(lines),
             label="测量完成",
-            status="测量完成，建议值已填入设置",
+            status=(
+                "已读取实时统计，建议值已填入设置"
+                if live
+                else "测量完成，建议值已填入设置"
+            ),
             ok=True,
         )
 
@@ -1636,6 +1645,23 @@ class SettingsApp(ttk.Frame):
             )
             return
         try:
+            status_room = int(data.get("room_id") or 0)
+        except (TypeError, ValueError):
+            status_room = 0
+        try:
+            current_room = int(self.var_room.get().strip())
+        except (TypeError, ValueError):
+            current_room = 0
+        if status_room and current_room and status_room != current_room:
+            messagebox.showinfo(
+                "房间不一致",
+                f"机器人正在统计另一个房间（{status_room}），"
+                f"当前设置是 {current_room}。\n"
+                "请先切换房间或重启机器人后再测。",
+                parent=self,
+            )
+            return
+        try:
             age = time.time() - float(data.get("timestamp", 0))
         except (TypeError, ValueError):
             age = 999.0
@@ -1660,11 +1686,7 @@ class SettingsApp(ttk.Frame):
             )
             return
         self.probe_progress.configure(value=100)
-        self.probe_status.configure(
-            text="已读取机器人最近 60 秒统计",
-            foreground="#1b5e20",
-        )
-        self._apply_probe_result(data)
+        self._apply_probe_result(data, live=True)
 
     def measure_audio(self) -> None:
         if self._bot_running():
