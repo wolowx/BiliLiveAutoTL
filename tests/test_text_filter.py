@@ -61,9 +61,6 @@ def test_does_not_skip_japanese_source(text):
         "这句是中文",
         "这是中文",
         "这句也是中文",
-        "有中文版吗",
-        "这是中文的发音",
-        "中文",
         "這句話是中文，跳過",
     ],
 )
@@ -77,6 +74,7 @@ def test_detects_meta_translation(text):
         "然后这里就跳过去吧，感觉像是Boss战",
         "晚上好，感谢SC",
         "跳过这里",
+        "这是中文的发音",
         "测试",
         "",
     ],

@@ -17,9 +17,15 @@ _CHINESE_HINTS = set(
     "应應该該吗嗎呢"
 )
 
+_SKIP_WORDS = ("跳过", "略过", "跳過", "略過", "忽略", "无需", "無須", "不用", "不需要", "不必")
 _WHOLE_SKIP_RE = re.compile(
     r"(跳过|略过|跳過|略過|无需翻译|無須翻譯|不需要翻译|不用翻译|"
     r"跳过这句|跳过此句|跳過這句|跳過此句)"
+)
+_META_EXACT_RE = re.compile(
+    r"(这是|这句|这句也|这句话|原文|原文内容|输入|输入内容|内容|用户|用户输入|"
+    r"這是|這句|這句也|這句話|原文|原文內容|輸入|輸入內容|內容|用戶|用戶輸入)"
+    r".{0,6}(是|為|为)?中文"
 )
 
 
@@ -55,10 +61,13 @@ def is_meta_translation(text: str) -> bool:
     if not compact:
         return False
 
-    # 最直接：译文里只要出现“中文”，一律不发。
-    # 代价是主播真的说“中文版/中文发音”时也会被跳过。
-    if "中文" in compact:
-        return True
     if _WHOLE_SKIP_RE.fullmatch(compact):
         return True
+
+    lower = compact.lower()
+    if "中文" in compact or "汉语" in compact or "chinese" in lower:
+        if any(word in compact for word in _SKIP_WORDS):
+            return True
+        if _META_EXACT_RE.fullmatch(compact):
+            return True
     return False

@@ -251,17 +251,6 @@ async def test_meta_translation_is_not_sent():
     assert deps.sender.enqueued == []
 
 
-async def test_any_translation_with_chinese_word_is_not_sent():
-    deps = make_deps(
-        audio_factory=lambda: None,
-        translator=FakeTranslator(result="有中文版吗？"),
-    )
-    pipeline = Pipeline(make_cfg(), deps)
-    await pipeline._handle(np.zeros(1600, dtype=np.float32))
-    assert deps.translator.calls == 1
-    assert deps.sender.enqueued == []
-
-
 async def test_plain_chinese_note_is_not_sent():
     deps = make_deps(
         audio_factory=lambda: None,
