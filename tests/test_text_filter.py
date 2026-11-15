@@ -1,7 +1,11 @@
 # -*- coding: utf-8 -*-
 import pytest
 
-from src.text_filter import is_meta_translation, looks_like_chinese_source
+from src.text_filter import (
+    has_meaningful_text,
+    is_meta_translation,
+    looks_like_chinese_source,
+)
 
 
 @pytest.mark.parametrize(
@@ -44,6 +48,11 @@ def test_does_not_skip_japanese_source(text):
         "中文，跳过",
         "跳过",
         "无需翻译",
+        "（无需翻译）",
+        "(无需翻译)",
+        "【无需翻译】",
+        "「无需翻译」",
+        "（跳过）",
         "這句話是中文，跳過",
     ],
 )
@@ -65,3 +74,18 @@ def test_detects_meta_translation(text):
 )
 def test_keeps_real_translation(text):
     assert is_meta_translation(text) is False
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("。", False),
+        ("…！？", False),
+        ("（ ）", False),
+        ("そうですね", True),
+        ("中文", True),
+        ("123", True),
+    ],
+)
+def test_has_meaningful_text(text, expected):
+    assert has_meaningful_text(text) is expected

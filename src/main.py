@@ -36,6 +36,7 @@ from src.notifier import Notifier  # noqa: E402
 from src.room_monitor import RoomMonitor  # noqa: E402
 from src.sleep_guard import SleepGuard  # noqa: E402
 from src.text_filter import (  # noqa: E402
+    has_meaningful_text,
     is_meta_translation,
     looks_like_chinese_source,
 )
@@ -308,7 +309,7 @@ class Pipeline:
             log.warning("ASR 失败: %s", exc)
             return
         text = (text or "").strip()
-        if not text:
+        if not text or not has_meaningful_text(text):
             return
         if looks_like_chinese_source(text):
             log.info("跳过中文原文：%s", text[:60])

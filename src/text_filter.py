@@ -7,6 +7,8 @@ import re
 
 _KANA_RE = re.compile(r"[぀-ヿ]")
 _HAN_RE = re.compile(r"[一-鿿]")
+_MEANINGFUL_RE = re.compile(r"[0-9A-Za-z぀-ヿ㐀-䶿一-鿿]")
+_EDGE_CHARS = " \t\r\n。．.!！?？,，、;；:：()（）[]【】「」『』<>《》\"'“”‘’"
 
 # 这些简体/繁体字通常不会出现在日语文本里，作为中文的强提示。
 _CHINESE_HINTS = set(
@@ -19,6 +21,11 @@ _WHOLE_SKIP_RE = re.compile(
     r"(跳过|略过|跳過|略過|无需翻译|無須翻譯|不需要翻译|不用翻译|"
     r"跳过这句|跳过此句|跳過這句|跳過此句)"
 )
+
+
+def has_meaningful_text(text: str) -> bool:
+    """排除 ASR 只吐出“。”“…！？”这类标点的空句。"""
+    return bool(_MEANINGFUL_RE.search(text or ""))
 
 
 def looks_like_chinese_source(text: str) -> bool:
@@ -43,7 +50,7 @@ def looks_like_chinese_source(text: str) -> bool:
 
 def is_meta_translation(text: str) -> bool:
     """识别模型输出的“这是中文，跳过”之类说明，而不是真正译文。"""
-    compact = re.sub(r"\s+", "", text or "").strip("。.!！?？")
+    compact = re.sub(r"\s+", "", text or "").strip(_EDGE_CHARS)
     if not compact:
         return False
 
