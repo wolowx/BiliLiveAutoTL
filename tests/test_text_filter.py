@@ -16,6 +16,8 @@ from src.text_filter import (
         "这是一句中文",
         "這是一句中文",
         "这股改造而来的邪性，兴许只要把握得到。",
+        "これ偶去了什么晋级幻术师巨落，至今下落不明。",
+        "你若再笑一便舌 を 少しずつそぎ落とす。",
     ],
 )
 def test_detects_chinese_source(text):
@@ -32,6 +34,9 @@ def test_detects_chinese_source(text):
         "東京都渋谷区",
         "2024年、東京でライブ",
         "これは中文です",
+        "これは東京大学のテストです",
+        "終了しました",
+        "東京都渋谷区神宮前",
     ],
 )
 def test_does_not_skip_japanese_source(text):
@@ -53,6 +58,9 @@ def test_does_not_skip_japanese_source(text):
         "【无需翻译】",
         "「无需翻译」",
         "（跳过）",
+        "这句是中文",
+        "这是中文",
+        "这句也是中文",
         "這句話是中文，跳過",
     ],
 )
@@ -66,7 +74,6 @@ def test_detects_meta_translation(text):
         "然后这里就跳过去吧，感觉像是Boss战",
         "晚上好，感谢SC",
         "跳过这里",
-        "这是中文",
         "这是中文的发音",
         "测试",
         "",

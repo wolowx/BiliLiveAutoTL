@@ -216,6 +216,18 @@ async def test_chinese_utterance_is_skipped_before_translation():
     assert deps.sender.enqueued == []
 
 
+async def test_mixed_chinese_utterance_is_skipped():
+    deps = make_deps(
+        audio_factory=lambda: None,
+        asr=FakeASR("これ偶去了什么晋级幻术师巨落，至今下落不明。"),
+        translator=FakeTranslator(result="不应该调用"),
+    )
+    pipeline = Pipeline(make_cfg(), deps)
+    await pipeline._handle(np.zeros(1600, dtype=np.float32))
+    assert deps.translator.calls == 0
+    assert deps.sender.enqueued == []
+
+
 async def test_punctuation_only_utterance_is_skipped():
     deps = make_deps(
         audio_factory=lambda: None,
@@ -232,6 +244,17 @@ async def test_meta_translation_is_not_sent():
     deps = make_deps(
         audio_factory=lambda: None,
         translator=FakeTranslator(result="这是中文，跳过"),
+    )
+    pipeline = Pipeline(make_cfg(), deps)
+    await pipeline._handle(np.zeros(1600, dtype=np.float32))
+    assert deps.translator.calls == 1
+    assert deps.sender.enqueued == []
+
+
+async def test_plain_chinese_note_is_not_sent():
+    deps = make_deps(
+        audio_factory=lambda: None,
+        translator=FakeTranslator(result="这句是中文"),
     )
     pipeline = Pipeline(make_cfg(), deps)
     await pipeline._handle(np.zeros(1600, dtype=np.float32))
