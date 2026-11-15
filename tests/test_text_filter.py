@@ -1,0 +1,67 @@
+# -*- coding: utf-8 -*-
+import pytest
+
+from src.text_filter import is_meta_translation, looks_like_chinese_source
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "在昔年道上的朋友，如今死的死伤的伤，毫不狼狈。昆仑。",
+        "件可窥天异象，甚是奇看来这也好了珍宝清。",
+        "这是一句中文",
+        "這是一句中文",
+        "这股改造而来的邪性，兴许只要把握得到。",
+    ],
+)
+def test_detects_chinese_source(text):
+    assert looks_like_chinese_source(text) is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "これはテストです",
+        "テスト",
+        "了解",
+        "東京都渋谷区",
+        "2024年、東京でライブ",
+        "これは中文です",
+    ],
+)
+def test_does_not_skip_japanese_source(text):
+    assert looks_like_chinese_source(text) is False
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "这是中文，跳过",
+        "这句是中文 跳过",
+        "这句也是中文 跳过",
+        "原文是中文，无需翻译",
+        "中文，跳过",
+        "跳过",
+        "无需翻译",
+        "這句話是中文，跳過",
+    ],
+)
+def test_detects_meta_translation(text):
+    assert is_meta_translation(text) is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "然后这里就跳过去吧，感觉像是Boss战",
+        "晚上好，感谢SC",
+        "跳过这里",
+        "这是中文",
+        "这是中文的发音",
+        "测试",
+        "",
+    ],
+)
+def test_keeps_real_translation(text):
+    assert is_meta_translation(text) is False
