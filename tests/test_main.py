@@ -68,11 +68,8 @@ class FakeTranscript:
 
 
 class FakeASR:
-    def __init__(self, text="テスト"):
-        self.text = text
-
     async def transcribe(self, pcm):
-        return self.text
+        return "テスト"
 
 
 class FakeTranslator:
@@ -154,7 +151,6 @@ def make_deps(
     sleeps=None,
     audio_status_path=None,
     start_services=None,
-    asr=None,
 ):
     sleeps = sleeps if sleeps is not None else []
 
@@ -165,7 +161,7 @@ def make_deps(
     return Deps(
         notifier=FakeNotifier(),
         transcript=FakeTranscript(),
-        asr=asr or FakeASR(),
+        asr=FakeASR(),
         translator=translator or FakeTranslator(),
         sender=sender or FakeSender(),
         room_monitor=room_monitor or FakeRoomMonitor(),
@@ -202,75 +198,6 @@ async def test_pipeline_writes_audio_status(tmp_path):
     assert data["percentiles_dbfs"]["90"] > data["percentiles_dbfs"]["20"]
     assert "recommended_gain_db" in data
     assert data["current"]["gain_db"] == 0.0
-
-
-async def test_chinese_utterance_is_skipped_before_translation():
-    deps = make_deps(
-        audio_factory=lambda: None,
-        asr=FakeASR("在昔年道上的朋友，如今死的死伤的伤，毫不狼狈。"),
-        translator=FakeTranslator(result="不应该调用"),
-    )
-    pipeline = Pipeline(make_cfg(), deps)
-    await pipeline._handle(np.zeros(1600, dtype=np.float32))
-    assert deps.translator.calls == 0
-    assert deps.sender.enqueued == []
-
-
-async def test_mixed_chinese_utterance_is_skipped():
-    deps = make_deps(
-        audio_factory=lambda: None,
-        asr=FakeASR("これ偶去了什么晋级幻术师巨落，至今下落不明。"),
-        translator=FakeTranslator(result="不应该调用"),
-    )
-    pipeline = Pipeline(make_cfg(), deps)
-    await pipeline._handle(np.zeros(1600, dtype=np.float32))
-    assert deps.translator.calls == 0
-    assert deps.sender.enqueued == []
-
-
-async def test_punctuation_only_utterance_is_skipped():
-    deps = make_deps(
-        audio_factory=lambda: None,
-        asr=FakeASR("。"),
-        translator=FakeTranslator(result="（无需翻译）"),
-    )
-    pipeline = Pipeline(make_cfg(), deps)
-    await pipeline._handle(np.zeros(1600, dtype=np.float32))
-    assert deps.translator.calls == 0
-    assert deps.sender.enqueued == []
-
-
-async def test_meta_translation_is_not_sent():
-    deps = make_deps(
-        audio_factory=lambda: None,
-        translator=FakeTranslator(result="这是中文，跳过"),
-    )
-    pipeline = Pipeline(make_cfg(), deps)
-    await pipeline._handle(np.zeros(1600, dtype=np.float32))
-    assert deps.translator.calls == 1
-    assert deps.sender.enqueued == []
-
-
-async def test_plain_chinese_note_is_not_sent():
-    deps = make_deps(
-        audio_factory=lambda: None,
-        translator=FakeTranslator(result="这句是中文"),
-    )
-    pipeline = Pipeline(make_cfg(), deps)
-    await pipeline._handle(np.zeros(1600, dtype=np.float32))
-    assert deps.translator.calls == 1
-    assert deps.sender.enqueued == []
-
-
-async def test_bracketed_meta_translation_is_not_sent():
-    deps = make_deps(
-        audio_factory=lambda: None,
-        translator=FakeTranslator(result="（无需翻译）"),
-    )
-    pipeline = Pipeline(make_cfg(), deps)
-    await pipeline._handle(np.zeros(1600, dtype=np.float32))
-    assert deps.translator.calls == 1
-    assert deps.sender.enqueued == []
 
 
 async def test_dry_run_processes_one_utterance_and_exits():

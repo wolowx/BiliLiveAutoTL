@@ -35,11 +35,6 @@ from src.login import ensure_login  # noqa: E402
 from src.notifier import Notifier  # noqa: E402
 from src.room_monitor import RoomMonitor  # noqa: E402
 from src.sleep_guard import SleepGuard  # noqa: E402
-from src.text_filter import (  # noqa: E402
-    has_meaningful_text,
-    is_meta_translation,
-    looks_like_chinese_source,
-)
 from src.stream_source import (  # noqa: E402
     build_ffmpeg_cmd,
     get_audio_url,
@@ -309,17 +304,11 @@ class Pipeline:
             log.warning("ASR 失败: %s", exc)
             return
         text = (text or "").strip()
-        if not text or not has_meaningful_text(text):
-            return
-        if looks_like_chinese_source(text):
-            log.info("跳过中文原文：%s", text[:60])
+        if not text:
             return
 
         translated = await self._translate(text)
         if not translated:
-            return
-        if is_meta_translation(translated):
-            log.info("跳过模型说明：%s", translated[:60])
             return
 
         await self.deps.sender.enqueue(translated)
