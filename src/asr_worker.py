@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from src.asr_client import clean_sensevoice_text  # noqa: E402
+from src.asr_client import prepare_sensevoice_text  # noqa: E402
 
 
 async def _handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, model):
@@ -42,10 +42,11 @@ async def _handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, mo
             text = ""
             if result:
                 text = str(result[0].get("text") or "")
+            text, language = prepare_sensevoice_text(text)
             response = {
                 "ok": True,
-                "text": clean_sensevoice_text(text),
-                "language": "ja",
+                "text": text,
+                "language": language or "ja",
             }
     except Exception as exc:
         response = {"ok": False, "error": str(exc)}

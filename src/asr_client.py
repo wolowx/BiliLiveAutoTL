@@ -23,12 +23,31 @@ class AsrError(Exception):
 
 _TAG_RE = re.compile(r"<\|[^|]*\|>")
 _OTHER_TAG_RE = re.compile(r"</?s>|<unk>|<pad>", re.IGNORECASE)
+_LANGUAGE_TAG_RE = re.compile(r"<\|(zh|en|yue|ja|ko|nospeech)\|>")
 
 
 def clean_sensevoice_text(raw: str) -> str:
     text = _TAG_RE.sub("", raw or "")
     text = _OTHER_TAG_RE.sub("", text)
     return text.strip()
+
+
+def detect_sensevoice_language(raw: str) -> str:
+    match = _LANGUAGE_TAG_RE.search(raw or "")
+    return match.group(1) if match else ""
+
+
+def prepare_sensevoice_text(raw: str) -> tuple[str, str]:
+    """解析 SenseVoice 的 <|zh|>/<|ja|> 标签；中文/粤语直接返回空文本。
+
+    SenseVoice 即使指定 language="ja"，也会在结果开头输出实际识别到的
+    语言标签。这里利用它从 ASR 层跳过中文，而不是在译文里做事后过滤。
+    """
+    language = detect_sensevoice_language(raw)
+    text = clean_sensevoice_text(raw)
+    if language in ("zh", "yue"):
+        return "", language
+    return text, language
 
 
 class AsrClient:

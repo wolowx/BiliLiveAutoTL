@@ -5,7 +5,12 @@ import struct
 
 import pytest
 
-from src.asr_client import AsrClient, AsrError, clean_sensevoice_text
+from src.asr_client import (
+    AsrClient,
+    AsrError,
+    clean_sensevoice_text,
+    prepare_sensevoice_text,
+)
 
 
 async def start_fake(handler):
@@ -107,3 +112,33 @@ async def test_ping_roundtrip():
 def test_clean_sensevoice_text_strips_tags():
     raw = "<|ja|><|NEUTRAL|><|Speech|><|woitn|>こんにちは"
     assert clean_sensevoice_text(raw) == "こんにちは"
+
+
+def test_prepare_sensevoice_text_keeps_japanese():
+    text, language = prepare_sensevoice_text(
+        "<|ja|><|NEUTRAL|><|Speech|><|withitn|>こんにちは"
+    )
+    assert text == "こんにちは"
+    assert language == "ja"
+
+
+def test_prepare_sensevoice_text_drops_chinese():
+    text, language = prepare_sensevoice_text(
+        "<|zh|><|NEUTRAL|><|Speech|><|withitn|>这是中文测试"
+    )
+    assert text == ""
+    assert language == "zh"
+
+
+def test_prepare_sensevoice_text_drops_yue():
+    text, language = prepare_sensevoice_text(
+        "<|yue|><|NEUTRAL|><|Speech|><|withitn|>呢句係中文"
+    )
+    assert text == ""
+    assert language == "yue"
+
+
+def test_prepare_sensevoice_text_without_language_tag():
+    text, language = prepare_sensevoice_text("テスト")
+    assert text == "テスト"
+    assert language == ""
