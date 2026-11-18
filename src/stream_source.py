@@ -48,6 +48,21 @@ def build_ffmpeg_cmd(ffmpeg: str, url: str, audio_cfg: dict) -> list[str]:
         # 不要用 probesize=32/analyzeduration=0：FLV 会因帧数不足直接
         # “Output file does not contain any stream”（2026-10-20 实测）。
         cmd += ["-fflags", "nobuffer", "-flags", "low_delay"]
+    # B 站现在很多直播间只给 HLS。CDN 偶尔对单个分片返回 503；ffmpeg
+    # 默认 seg_max_retry=0，会直接跳过该分片并以 0 退出，机器人就误以为
+    # 直播流结束。打开分片重试和 HTTP 重连，避免频繁断流重连。
+    cmd += [
+        "-seg_max_retry",
+        "5",
+        "-reconnect",
+        "1",
+        "-reconnect_streamed",
+        "1",
+        "-reconnect_on_http_error",
+        "403,404,429,500,502,503,504",
+        "-reconnect_delay_max",
+        "5",
+    ]
     cmd += ["-headers", _HTTP_HEADERS, "-i", url, "-vn"]
     if gain_db:
         # 原始流通常比播放器 AGC 后的声音小；固定增益 + 限幅，
