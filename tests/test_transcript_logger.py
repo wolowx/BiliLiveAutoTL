@@ -30,11 +30,13 @@ def test_does_not_write_secrets(tmp_path):
 
 
 def test_rotates_by_session(tmp_path):
-    first = TranscriptLogger(tmp_path, "20261020_120000")
+    # 固定日期会随系统时间推移超过保留期，导致第一个文件被清理；
+    # 这个用例只验证按场次分文件，不验证保留策略。
+    first = TranscriptLogger(tmp_path, "20261020_120000", retention_days=0)
     first.log("一", "一", ["【一】"])
     first.close()
 
-    second = TranscriptLogger(tmp_path, "20261020_130000")
+    second = TranscriptLogger(tmp_path, "20261020_130000", retention_days=0)
     second.log("二", "二", ["【二】"])
     second.close()
 
