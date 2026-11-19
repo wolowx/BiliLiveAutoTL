@@ -6,7 +6,10 @@ from bilibili_api.live import ScreenResolution
 
 from src.stream_source import (
     StreamError,
+    _find_stream,
     build_ffmpeg_cmd,
+    collect_stderr_tail,
+    format_stderr_tail,
     get_audio_url,
     iter_pcm_chunks,
     resolve_ffmpeg,
@@ -215,6 +218,75 @@ async def test_get_audio_url_prefers_v2_interface():
         == "https://host.example/live/new.flv?token=2"
     )
     assert room.v2_qn == ScreenResolution.FLUENCY
+
+
+def test_find_stream_records_cdn_hosts():
+    info = {
+        "playurl_info": {
+            "playurl": {
+                "stream": [
+                    {
+                        "protocol_name": "http_hls",
+                        "format": [
+                            {
+                                "format_name": "fmp4",
+                                "codec": [
+                                    {
+                                        "base_url": "/live/a.m3u8",
+                                        "current_qn": 250,
+                                        "accept_qn": [250],
+                                        "url_info": [
+                                            {
+                                                "host": "https://a.example",
+                                                "extra": "?token=1",
+                                            },
+                                            {
+                                                "host": "https://b.example",
+                                                "extra": "?token=1",
+                                            },
+                                        ],
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ]
+            }
+        }
+    }
+    stream = _find_stream(info)
+    assert stream is not None
+    assert stream["host"] == "a.example"
+    assert stream["hosts"] == ["a.example", "b.example"]
+
+
+class FakeStderr:
+    def __init__(self, lines):
+        self.lines = list(lines)
+
+    async def readline(self):
+        return self.lines.pop(0) if self.lines else b""
+
+
+async def test_collect_stderr_tail_redacts_urls_and_keeps_last_lines():
+    tail = []
+    await collect_stderr_tail(
+        FakeStderr(
+            [
+                b"HTTP error 503 https://cdn.example/seg.m4s?token=secret\n",
+                b"line two\n",
+                b"line three\n",
+            ]
+        ),
+        tail,
+        max_lines=2,
+    )
+    assert tail == ["line two", "line three"]
+
+
+def test_format_stderr_tail_joins_lines():
+    assert format_stderr_tail(["a", "b"]) == "a | b"
+    assert format_stderr_tail([]) == ""
 
 
 async def test_get_audio_url_selects_lowest_quality_codec():

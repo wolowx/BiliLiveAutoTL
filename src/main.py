@@ -37,11 +37,14 @@ from src.room_monitor import RoomMonitor  # noqa: E402
 from src.sleep_guard import SleepGuard  # noqa: E402
 from src.stream_source import (  # noqa: E402
     build_ffmpeg_cmd,
+    collect_stderr_tail,
+    format_stderr_tail,
     get_audio_url,
     iter_pcm_chunks,
     resolve_ffmpeg,
 )
 from src.text_split import format_texts  # noqa: E402
+from src.version import describe_version  # noqa: E402
 from src.transcript_logger import TranscriptLogger  # noqa: E402
 from src.translator import (  # noqa: E402
     TranslationAuthError,
@@ -667,6 +670,7 @@ async def async_main() -> int:
 
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     logger = setup_logging(DATA_DIR, cfg)
+    logger.info("启动版本：%s", describe_version(ROOT))
     lock = SingleInstanceLock(DATA_DIR / "bot.lock")
     if not lock.acquire():
         print("[lock] 已经有一个实例在运行", flush=True)
@@ -734,11 +738,17 @@ async def async_main() -> int:
             url = await get_audio_url(room, cred)
             ffmpeg = resolve_ffmpeg(cfg)
             cmd = build_ffmpeg_cmd(ffmpeg, url, audio_cfg)
+            stderr_tail: list[str] = []
+            stderr_task = None
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
             )
+            if proc.stderr is not None:
+                stderr_task = asyncio.create_task(
+                    collect_stderr_tail(proc.stderr, stderr_tail)
+                )
             try:
                 async for chunk in iter_pcm_chunks(proc, chunk_bytes):
                     yield chunk
@@ -750,6 +760,47 @@ async def async_main() -> int:
                 if proc.returncode is None:
                     with contextlib.suppress(Exception):
                         proc.kill()
+                        await proc.wait()
+                if stderr_task is not None:
+                    with contextlib.suppress(Exception):
+                        await asyncio.wait_for(stderr_task, timeout=1)
+                    if not stderr_task.done():
+                        stderr_task.cancel()
+                detail = format_stderr_tail(stderr_tail)
+                if detail:
+                    bad = any(
+                        marker in detail.lower()
+                        for marker in (
+                            "error",
+                            "failed",
+                            "403",
+                            "404",
+                            "500",
+                            "502",
+                            "503",
+                            "timeout",
+                            "unavailable",
+                            "refused",
+                            "reset by peer",
+                        )
+                    )
+                    if bad:
+                        log.warning(
+                            "ffmpeg 退出（rc=%s），最后输出：%s",
+                            proc.returncode,
+                            detail,
+                        )
+                    else:
+                        log.info(
+                            "ffmpeg 退出（rc=%s），最后输出：%s",
+                            proc.returncode,
+                            detail,
+                        )
+                else:
+                    log.info(
+                        "ffmpeg 退出（rc=%s），无 stderr 输出",
+                        proc.returncode,
+                    )
 
         watchdog = Watchdog(notifier)
         deps = Deps(

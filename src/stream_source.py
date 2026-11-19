@@ -5,9 +5,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from typing import AsyncIterator
+from urllib.parse import urlparse
 
 log = logging.getLogger("autotl.stream")
+
+_STREAM_URL_RE = re.compile(r"https?://[^\s|]+")
 
 
 class StreamError(Exception):
@@ -129,6 +133,20 @@ def _codec_url(codec: dict) -> str | None:
     return base
 
 
+def _codec_hosts(codec: dict) -> list[str]:
+    hosts: list[str] = []
+    for entry in codec.get("url_info") or []:
+        if not isinstance(entry, dict):
+            continue
+        host = entry.get("host")
+        if not isinstance(host, str) or not host:
+            continue
+        name = urlparse(host).hostname or host
+        if name not in hosts:
+            hosts.append(name)
+    return hosts
+
+
 def _find_stream(info: dict) -> dict | None:
     """选清晰度最低的流；同清晰度优先 FLV/AVC，减少 ffmpeg 兼容问题。"""
     candidates: list[dict] = []
@@ -162,9 +180,15 @@ def _find_stream(info: dict) -> dict | None:
                         if isinstance(value, int) and not isinstance(value, bool)
                     ]
                     media = codec.get("media_info") or {}
+                    hosts = _codec_hosts(codec)
+                    url_host = urlparse(url).hostname or ""
+                    if not hosts and url_host:
+                        hosts = [url_host]
                     candidates.append(
                         {
                             "url": url,
+                            "host": hosts[0] if hosts else "",
+                            "hosts": hosts,
                             "qn": qn,
                             "accept_qn": accept,
                             "width": media.get("width"),
@@ -188,8 +212,11 @@ def _find_stream(info: dict) -> dict | None:
         for key in ("url", "play_url"):
             value = item.get(key)
             if isinstance(value, str) and value.startswith("http"):
+                host = urlparse(value).hostname or ""
                 return {
                     "url": value,
+                    "host": host,
+                    "hosts": [host] if host else [],
                     "qn": None,
                     "accept_qn": [],
                     "width": None,
@@ -214,14 +241,52 @@ def _can_use_lower_quality(stream: dict) -> bool:
 
 
 def _log_quality(stream: dict) -> None:
+    host = stream.get("host") or "未知"
+    hosts = stream.get("hosts") or []
+    host_text = f"host={host}"
+    if len(hosts) > 1:
+        host_text += f"，备用={','.join(hosts[1:])}"
     qn = stream.get("qn")
     if qn is None:
-        log.info("拉流清晰度：接口未标注，按返回地址拉流")
+        log.info("拉流清晰度：接口未标注（%s）", host_text)
         return
     width = stream.get("width")
     height = stream.get("height")
     size = f"{width}x{height}" if width and height else "未知分辨率"
-    log.info("拉流清晰度：qn=%s（%s，%s）", qn, size, stream.get("codec") or "?")
+    log.info(
+        "拉流清晰度：qn=%s（%s，%s，%s）",
+        qn,
+        size,
+        stream.get("codec") or "?",
+        host_text,
+    )
+
+
+def redact_stream_urls(text: str) -> str:
+    return _STREAM_URL_RE.sub("<url>", text or "")
+
+
+async def collect_stderr_tail(stderr, tail: list[str], max_lines: int = 30) -> None:
+    """持续读取 ffmpeg stderr，只保留最后几行；URL 会脱敏。"""
+    max_lines = max(1, int(max_lines))
+    while True:
+        line = await stderr.readline()
+        if not line:
+            return
+        if isinstance(line, bytes):
+            text = line.decode("utf-8", errors="replace")
+        else:
+            text = str(line)
+        text = redact_stream_urls(text.strip())[:300]
+        if not text:
+            continue
+        tail.append(text)
+        if len(tail) > max_lines:
+            del tail[:-max_lines]
+
+
+def format_stderr_tail(lines: list[str]) -> str:
+    return " | ".join(str(line) for line in lines if line)
 
 
 async def get_audio_url(
