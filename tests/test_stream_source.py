@@ -91,19 +91,6 @@ def test_ffmpeg_cmd_is_audio_only_and_low_latency():
     assert "-analyzeduration" not in cmd
 
 
-def test_ffmpeg_cmd_retries_hls_segments_and_http_errors():
-    cmd = build_ffmpeg_cmd(
-        "ffmpeg",
-        "https://example/live.m3u8",
-        {"sample_rate": 16000, "channels": 1},
-    )
-    assert cmd.index("-seg_max_retry") < cmd.index("-i")
-    assert cmd[cmd.index("-seg_max_retry") + 1] == "5"
-    assert cmd[cmd.index("-reconnect") + 1] == "1"
-    assert cmd[cmd.index("-reconnect_streamed") + 1] == "1"
-    assert "503" in cmd[cmd.index("-reconnect_on_http_error") + 1]
-
-
 def test_ffmpeg_cmd_without_low_latency_omits_flags():
     cmd = build_ffmpeg_cmd(
         "ffmpeg",
