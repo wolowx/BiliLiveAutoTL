@@ -303,8 +303,8 @@ async def get_audio_url(
     credential,
     *,
     sleep=asyncio.sleep,
-    quality_retries: int = 5,
-    quality_retry_delay: float = 10.0,
+    quality_retries: int = 30,
+    quality_retry_delay: float = 2.0,
 ) -> str:
     """从 LiveRoom 的播放信息里取音频地址。
 

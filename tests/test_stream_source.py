@@ -346,6 +346,21 @@ async def test_get_audio_url_retries_until_low_quality_ready():
     assert sleeps == [0.01]
 
 
+async def test_default_quality_retry_is_two_seconds_for_one_minute():
+    not_ready = v2_stream(
+        "https://host/original.flv", 10000, accept=[10000]
+    )
+    room = FakeRoomV2(v2_info=not_ready)
+    sleeps = []
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+
+    await get_audio_url(room, None, sleep=fake_sleep)
+    assert len(sleeps) == 30
+    assert set(sleeps) == {2.0}
+
+
 async def test_get_audio_url_retries_when_original_metadata_missing():
     not_ready = v2_stream(
         "https://host/original.flv", 10000, accept=[10000]
