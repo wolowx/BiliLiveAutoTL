@@ -240,6 +240,15 @@ def _can_use_lower_quality(stream: dict) -> bool:
     return any(value < qn for value in stream.get("accept_qn") or [])
 
 
+def _stream_metadata_ready(stream: dict) -> bool:
+    """开播瞬间接口可能先返回 qn=10000 但没有分辨率/码率信息，此时 URL 常 404。"""
+    if stream.get("qn") == 10000 and not (
+        stream.get("width") and stream.get("height")
+    ):
+        return False
+    return True
+
+
 def _log_quality(stream: dict) -> None:
     host = stream.get("host") or "未知"
     hosts = stream.get("hosts") or []
@@ -294,7 +303,7 @@ async def get_audio_url(
     credential,
     *,
     sleep=asyncio.sleep,
-    quality_retries: int = 2,
+    quality_retries: int = 5,
     quality_retry_delay: float = 10.0,
 ) -> str:
     """从 LiveRoom 的播放信息里取音频地址。
@@ -331,17 +340,29 @@ async def get_audio_url(
                 candidate = _find_stream(info)
                 if candidate is not None:
                     stream = candidate
-                    if not _can_use_lower_quality(candidate):
+                    metadata_ready = _stream_metadata_ready(candidate)
+                    if metadata_ready and not _can_use_lower_quality(candidate):
                         break
                     if attempt >= max(0, int(quality_retries)):
                         break
-                    log.info(
-                        "B站低清晰度还没就绪（当前 qn=%s），%.0f 秒后重试（%d/%d）",
-                        candidate.get("qn"),
-                        quality_retry_delay,
-                        attempt + 1,
-                        max(0, int(quality_retries)),
-                    )
+                    if not metadata_ready:
+                        log.info(
+                            "直播流信息还没就绪（当前 qn=%s，分辨率未知），"
+                            "%.0f 秒后重试（%d/%d）",
+                            candidate.get("qn"),
+                            quality_retry_delay,
+                            attempt + 1,
+                            max(0, int(quality_retries)),
+                        )
+                    else:
+                        log.info(
+                            "B站低清晰度还没就绪（当前 qn=%s），"
+                            "%.0f 秒后重试（%d/%d）",
+                            candidate.get("qn"),
+                            quality_retry_delay,
+                            attempt + 1,
+                            max(0, int(quality_retries)),
+                        )
                     await sleep(quality_retry_delay)
                     continue
 
@@ -357,10 +378,10 @@ async def get_audio_url(
 
         if stream is not None:
             _log_quality(stream)
-            if _can_use_lower_quality(stream):
+            if not _stream_metadata_ready(stream) or _can_use_lower_quality(stream):
                 log.warning(
-                    "多次重试仍只有 qn=%s；先用当前流，带宽会偏高，"
-                    "断线重连时会再试低清晰度",
+                    "多次重试后流信息仍不完整（qn=%s）；先用当前流，"
+                    "断线重连时会再试",
                     stream.get("qn"),
                 )
             return stream["url"]

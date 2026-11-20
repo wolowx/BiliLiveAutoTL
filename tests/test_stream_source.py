@@ -49,7 +49,14 @@ class FakeRoomV2(FakeRoom):
         return self.v2_info
 
 
-def v2_stream(url, qn, accept=None):
+def v2_stream(url, qn, accept=None, size=None):
+    codec = {
+        "base_url": url,
+        "current_qn": qn,
+        "accept_qn": accept or [qn],
+    }
+    if size is not None:
+        codec["media_info"] = {"width": size[0], "height": size[1]}
     return {
         "playurl_info": {
             "playurl": {
@@ -59,13 +66,7 @@ def v2_stream(url, qn, accept=None):
                         "format": [
                             {
                                 "format_name": "flv",
-                                "codec": [
-                                    {
-                                        "base_url": url,
-                                        "current_qn": qn,
-                                        "accept_qn": accept or [qn],
-                                    }
-                                ],
+                                "codec": [codec],
                             }
                         ],
                     }
@@ -328,6 +329,31 @@ async def test_get_audio_url_retries_until_low_quality_ready():
     )
     low = v2_stream("https://host/low.flv", 250, accept=[10000, 400, 250])
     room = FakeRoomV2(v2_infos=[high, low])
+    sleeps = []
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+
+    url = await get_audio_url(
+        room,
+        None,
+        sleep=fake_sleep,
+        quality_retries=2,
+        quality_retry_delay=0.01,
+    )
+    assert url == "https://host/low.flv"
+    assert room.v2_calls == 2
+    assert sleeps == [0.01]
+
+
+async def test_get_audio_url_retries_when_original_metadata_missing():
+    not_ready = v2_stream(
+        "https://host/original.flv", 10000, accept=[10000]
+    )
+    ready = v2_stream(
+        "https://host/low.flv", 250, accept=[10000, 250], size=(1280, 720)
+    )
+    room = FakeRoomV2(v2_infos=[not_ready, ready])
     sleeps = []
 
     async def fake_sleep(seconds):
