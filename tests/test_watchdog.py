@@ -16,6 +16,20 @@ async def fast_sleep(seconds):
     await asyncio.sleep(0)
 
 
+async def test_watchdog_reset_allows_reuse_after_stop():
+    watchdog = Watchdog(FakeNotifier(), interval=0, sleep=fast_sleep)
+    watchdog.register("x", lambda: True, lambda: None)
+    watchdog._components["x"].failures = 2
+    await watchdog.stop()
+    watchdog.fatal.set()
+
+    watchdog.reset()
+
+    assert watchdog._stopped is False
+    assert watchdog.fatal.is_set() is False
+    assert watchdog._components["x"].failures == 0
+
+
 async def test_watchdog_restarts_dead_component():
     restarted = []
     watchdog = Watchdog(FakeNotifier(), interval=0, sleep=fast_sleep)

@@ -65,6 +65,29 @@ class Recorder:
             self.times.append(self.clock.t)
 
 
+async def test_reset_allows_reuse_after_stop():
+    sender = DanmakuSender(
+        make_cfg(),
+        Recorder(),
+        FakeNotifier(),
+        clock=FakeClock(),
+        sleep=asyncio.sleep,
+        rng=random.Random(0),
+    )
+    await sender.stop()
+    sender.exit_code = 6
+    sender.send_failure_count = 5
+    sender.cooldown_count = 2
+
+    sender.reset()
+
+    assert sender._stopped is False
+    assert sender.exit_code == 0
+    assert sender.send_failure_count == 0
+    assert sender.cooldown_count == 0
+    assert not sender._queue
+
+
 async def run_sender(sender):
     task = asyncio.create_task(sender.run())
     await sender.wait_idle()

@@ -156,6 +156,19 @@ class DanmakuSender:
         self._event.set()
         self._idle.set()
 
+    def reset(self) -> None:
+        """下一场直播复用同一个发送器：清空上一场的停止状态和队列。"""
+        self._stopped = False
+        self._running = False
+        self._queue.clear()
+        self._event.clear()
+        self._idle.set()
+        self._last_send_at = None
+        self._last_enqueue.clear()
+        self.exit_code = 0
+        self.send_failure_count = 0
+        self.cooldown_count = 0
+
     async def _send_one(self, msg: _Message) -> None:
         if self._last_send_at is not None:
             interval = self.rng.uniform(self.min_interval, self.max_interval)

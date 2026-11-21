@@ -127,6 +127,7 @@ USER_SETTING_MAP: dict[str, tuple[str, str, type]] = {
     "删除末尾句号": ("danmaku", "strip_period", bool),
     "试运行": ("", "dry_run", bool),
     "提前预加载模型": ("", "preload_asr", bool),
+    "结束后继续等待": ("", "keep_waiting", bool),
     "直播间号": ("", "room_id", int),
     "能量阈值百分比": ("vad", "energy_threshold", float),
     "阈值模式": ("vad", "mode", str),
@@ -432,6 +433,9 @@ def validate_config(cfg: dict) -> None:
 
     if not isinstance(cfg.get("preload_asr", False), bool):
         raise ConfigError("preload_asr", "必须是布尔值（true/false）")
+
+    if not isinstance(cfg.get("keep_waiting", False), bool):
+        raise ConfigError("keep_waiting", "必须是布尔值（true/false）")
 
     max_reconnects = cfg.get("max_audio_reconnect_attempts", 8)
     if (

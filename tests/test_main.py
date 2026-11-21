@@ -11,6 +11,7 @@ from src.main import (
     Pipeline,
     _ensure_asr_ready,
     run,
+    run_forever,
 )
 from src.room_monitor import RoomMonitorError
 from src.translator import TranslationAuthError, TranslationError
@@ -93,6 +94,7 @@ class FakeSender:
         self.done = asyncio.Event()
         self._stop = asyncio.Event()
         self.stopped = False
+        self.reset_calls = 0
 
     async def run(self):
         if self.immediate:
@@ -106,6 +108,11 @@ class FakeSender:
     async def enqueue(self, text):
         self.enqueued.append(text)
         self.done.set()
+
+    def reset(self):
+        self.reset_calls += 1
+        self.stopped = False
+        self._stop.clear()
 
 
 class FakeRoomMonitor:
@@ -565,6 +572,54 @@ async def test_asr_restart_is_serialized(monkeypatch):
 
     cycle = ["stop-start", "stop-end", "start-start", "start-end"]
     assert events[:8] == cycle * 2
+
+
+async def test_run_forever_waits_again_after_live_when_enabled(monkeypatch):
+    deps = make_deps(audio_factory=lambda: None)
+    calls = []
+
+    async def fake_run(config, deps):
+        calls.append(1)
+        deps.session_live_seen = len(calls) <= 2
+        return 0
+
+    monkeypatch.setattr("src.main.run", fake_run)
+    code = await run_forever(
+        {"keep_waiting": True, "max_wait_for_live_seconds": 120}, deps
+    )
+    assert code == 0
+    assert len(calls) == 3
+    assert deps.sender.reset_calls == 2
+
+
+async def test_run_forever_exits_when_disabled(monkeypatch):
+    deps = make_deps(audio_factory=lambda: None)
+    calls = []
+
+    async def fake_run(config, deps):
+        calls.append(1)
+        deps.session_live_seen = True
+        return 0
+
+    monkeypatch.setattr("src.main.run", fake_run)
+    code = await run_forever({"keep_waiting": False}, deps)
+    assert code == 0
+    assert len(calls) == 1
+
+
+async def test_run_forever_does_not_retry_fatal_exit(monkeypatch):
+    deps = make_deps(audio_factory=lambda: None)
+    calls = []
+
+    async def fake_run(config, deps):
+        calls.append(1)
+        deps.session_live_seen = True
+        return 5
+
+    monkeypatch.setattr("src.main.run", fake_run)
+    code = await run_forever({"keep_waiting": True}, deps)
+    assert code == 5
+    assert len(calls) == 1
 
 
 async def test_watchdog_fatal_event_returns_5():

@@ -364,6 +364,7 @@ def parse_settings(raw: dict) -> dict:
         "poll_seconds": poll_seconds,
         "dry_run": _bool_value(raw, "dry_run", True),
         "preload_asr": _bool_value(raw, "preload_asr", False),
+        "keep_waiting": _bool_value(raw, "keep_waiting", False),
         "interval_min": interval_min,
         "interval_max": interval_max,
         "prefix": _text(raw, "prefix"),

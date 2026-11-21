@@ -34,6 +34,7 @@ def test_loads_defaults(tmp_path):
     assert cfg["danmaku"]["suffix"] == "】"
     assert cfg["dry_run"] is True
     assert cfg["preload_asr"] is False
+    assert cfg["keep_waiting"] is False
     assert cfg["translation"]["api_key"] == "sk-test"
 
 
@@ -189,6 +190,15 @@ def test_user_ini_override_logs_warning(tmp_path, caplog):
     assert cfg["room_id"] == 24481463
     assert "覆盖" in caplog.text
     assert "以后请直接改" not in caplog.text
+
+
+def test_user_ini_enables_stay_after_live(tmp_path):
+    ini = """
+[运行]
+结束后继续等待 = 是
+"""
+    cfg = load_config(prepare(tmp_path, ini))
+    assert cfg["keep_waiting"] is True
 
 
 def test_user_ini_enables_asr_preload(tmp_path):

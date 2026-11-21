@@ -146,6 +146,9 @@ class SettingsApp(ttk.Frame):
         self.var_preload_asr = tk.BooleanVar(
             value=bool(DEFAULTS["preload_asr"])
         )
+        self.var_stay_after_live = tk.BooleanVar(
+            value=bool(DEFAULTS["keep_waiting"])
+        )
         self.var_wait_minutes = tk.StringVar(
             value=str(DEFAULTS["max_wait_for_live_seconds"] // 60)
         )
@@ -372,17 +375,25 @@ class SettingsApp(ttk.Frame):
             text="提前预加载 ASR 模型（等待开播时占显存，开播即可翻译）",
             variable=self.var_preload_asr,
         ).grid(row=2, column=0, columnspan=4, sticky="w", pady=(6, 0))
+        ttk.Checkbutton(
+            wait_frame,
+            text=(
+                "直播结束后继续等待下次开播"
+                "（ASR 会先结束，最多等上面设置的时长）"
+            ),
+            variable=self.var_stay_after_live,
+        ).grid(row=3, column=0, columnspan=4, sticky="w", pady=(6, 0))
         ttk.Label(
             wait_frame,
             text=(
-                "最长等待从点击“启动机器人”时开始算；"
+                "最长等待从点击“启动机器人”或上一场结束后开始算；"
                 "默认 120 分钟。轮询间隔默认 30 秒。"
                 "不勾选预加载时，开播后才加载模型，等待期间更省显存。"
             ),
             foreground="#666",
             wraplength=600,
             justify="left",
-        ).grid(row=3, column=0, columnspan=4, sticky="w", pady=(4, 0))
+        ).grid(row=4, column=0, columnspan=4, sticky="w", pady=(4, 0))
 
         account = ttk.LabelFrame(tab, text="发送账号", padding=8)
         account.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(12, 0))
@@ -912,6 +923,11 @@ class SettingsApp(ttk.Frame):
                 run.get("提前预加载模型"), DEFAULTS["preload_asr"]
             )
         )
+        self.var_stay_after_live.set(
+            _parse_bool(
+                run.get("结束后继续等待"), DEFAULTS["keep_waiting"]
+            )
+        )
         self.var_interval_min.set(
             str(
                 danmaku.get(
@@ -1080,6 +1096,7 @@ class SettingsApp(ttk.Frame):
             "room_id": self.var_room.get().strip(),
             "dry_run": bool(self.var_dry.get()),
             "preload_asr": bool(self.var_preload_asr.get()),
+            "keep_waiting": bool(self.var_stay_after_live.get()),
             "wait_minutes": self.var_wait_minutes.get().strip(),
             "poll_seconds": self.var_poll_seconds.get().strip(),
             "interval_min": self.var_interval_min.get().strip(),
@@ -1836,6 +1853,7 @@ class SettingsApp(ttk.Frame):
             "room_id": self.var_room.get(),
             "dry_run": self.var_dry.get(),
             "preload_asr": self.var_preload_asr.get(),
+            "keep_waiting": self.var_stay_after_live.get(),
             "wait_minutes": self.var_wait_minutes.get(),
             "poll_seconds": self.var_poll_seconds.get(),
             "interval_min": self.var_interval_min.get(),
@@ -1900,6 +1918,9 @@ class SettingsApp(ttk.Frame):
             ("运行", "试运行"): "是" if parsed["dry_run"] else "否",
             ("运行", "提前预加载模型"): (
                 "是" if parsed["preload_asr"] else "否"
+            ),
+            ("运行", "结束后继续等待"): (
+                "是" if parsed["keep_waiting"] else "否"
             ),
             ("弹幕", "发送间隔最小"): _fmt_number(parsed["interval_min"]),
             ("弹幕", "发送间隔最大"): _fmt_number(parsed["interval_max"]),

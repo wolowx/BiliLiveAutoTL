@@ -82,6 +82,13 @@ class Watchdog:
     async def stop(self) -> None:
         self._stopped = True
 
+    def reset(self) -> None:
+        """下一场直播重新启动看门狗，清掉上一场的停止/致命状态。"""
+        self._stopped = False
+        self.fatal.clear()
+        for component in self._components.values():
+            component.failures = 0
+
     def _notify(self, event: str, title: str, message: str) -> None:
         if not self.notifier:
             return

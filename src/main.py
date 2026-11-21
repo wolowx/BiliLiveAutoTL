@@ -91,6 +91,9 @@ class Deps:
     fatal_event: asyncio.Event | None = None
     audio_status_path: Path | None = None
     start_services: Callable[[], Awaitable[None]] | None = None
+    stop_services: Callable[[], Awaitable[None]] | None = None
+    session_live_seen: bool = False
+    started_notified: bool = False
 
 
 class Pipeline:
@@ -368,12 +371,20 @@ class Pipeline:
         return ""
 
 
+def _live_end_message(config: dict) -> str:
+    if config.get("keep_waiting", False):
+        return "机器人继续等待下次开播"
+    return "机器人退出"
+
+
 async def run(config: dict, deps: Deps) -> int:
     notifier = deps.notifier
-    if config.get("dry_run", True):
-        notifier.notify("dry_run", "试运行模式", "不会真的发弹幕")
-    else:
-        notifier.notify("startup", "机器人已启动", "等待开播")
+    if not deps.started_notified:
+        if config.get("dry_run", True):
+            notifier.notify("dry_run", "试运行模式", "不会真的发弹幕")
+        else:
+            notifier.notify("startup", "机器人已启动", "等待开播")
+        deps.started_notified = True
 
     sender_task = None
     fatal_task = None
@@ -384,6 +395,7 @@ async def run(config: dict, deps: Deps) -> int:
         if not live:
             log.info("等待开播超时，退出")
             return 0
+        deps.session_live_seen = True
 
         # 等待期间不加载 ASR/不启动发送队列和看门狗；
         # 确认开播后才启动，避免空等时占显存和内存。
@@ -433,7 +445,9 @@ async def run(config: dict, deps: Deps) -> int:
                 )
                 await _cancel_tasks(pending)
                 return 5
-            notifier.notify("live_end", "主播下播", "机器人退出")
+            notifier.notify(
+                "live_end", "主播下播", _live_end_message(config)
+            )
             await _cancel_tasks(pending)
             return int(getattr(deps.sender, "exit_code", 0) or 0)
 
@@ -487,7 +501,7 @@ async def run(config: dict, deps: Deps) -> int:
                 f"{type(exc).__name__}: {exc}",
             )
             return 5
-        notifier.notify("live_end", "主播下播", "机器人退出")
+        notifier.notify("live_end", "主播下播", _live_end_message(config))
         return int(getattr(deps.sender, "exit_code", 0) or 0)
     finally:
         for task in (offline_task, pipeline_task, fatal_task):
@@ -506,6 +520,27 @@ async def run(config: dict, deps: Deps) -> int:
             if task is not None:
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await task
+        if deps.stop_services is not None:
+            with contextlib.suppress(Exception):
+                await deps.stop_services()
+
+
+async def run_forever(config: dict, deps: Deps) -> int:
+    """按配置在每场直播结束后继续等待下一场；等待时长沿用 max_wait。"""
+    keep_waiting = bool(config.get("keep_waiting", False))
+    while True:
+        deps.session_live_seen = False
+        code = await run(config, deps)
+        if code != 0 or not keep_waiting or not deps.session_live_seen:
+            return code
+        max_wait = int(config.get("max_wait_for_live_seconds", 7200) or 7200)
+        log.info(
+            "直播结束，继续等待下次开播（最多 %d 分钟）",
+            max(1, max_wait // 60),
+        )
+        reset = getattr(deps.sender, "reset", None)
+        if callable(reset):
+            reset()
 
 
 async def _cancel_tasks(tasks) -> None:
@@ -830,15 +865,33 @@ async def async_main() -> int:
                 ),
             )
             deps.transcript = transcript
+            watchdog.reset()
             watchdog.register(
                 "asr", asr_service.alive, asr_service.restart
             )
             watchdog_task = asyncio.create_task(watchdog.run())
 
+        async def stop_services() -> None:
+            nonlocal transcript, watchdog_task
+            if watchdog_task is not None:
+                watchdog_task.cancel()
+                with contextlib.suppress(
+                    asyncio.CancelledError, Exception
+                ):
+                    await watchdog_task
+                watchdog_task = None
+            await watchdog.stop()
+            asr_service.stop()
+            if transcript is not None:
+                transcript.close()
+                transcript = None
+            deps.transcript = None
+
         deps.start_services = start_services
+        deps.stop_services = stop_services
         sleep_guard.start()
 
-        return await run(cfg, deps)
+        return await run_forever(cfg, deps)
     except LoginError as exc:
         logger.error("登录失败: %s", exc)
         notifier.notify("auth_error", "登录失败", str(exc))
