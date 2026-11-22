@@ -94,6 +94,7 @@ class Deps:
     stop_services: Callable[[], Awaitable[None]] | None = None
     session_live_seen: bool = False
     started_notified: bool = False
+    audio_session_end: bool = False
 
 
 class Pipeline:
@@ -177,6 +178,24 @@ class Pipeline:
                     live = await self._room_live()
                     if live is False:
                         self._stop_confirmed_offline(queue)
+                    elif self.config.get("keep_waiting", False):
+                        log.warning(
+                            "音频连续 %d 次重连失败；按本场结束处理，"
+                            "等待下次开播",
+                            self.max_reconnect_attempts,
+                        )
+                        self.deps.audio_session_end = True
+                        self.deps.notifier.notify(
+                            "live_end",
+                            "本场结束",
+                            "音频重连失败，等待下次开播",
+                        )
+                        self._put_terminal(
+                            queue,
+                            PipelineStopped(
+                                "音频重连失败，按本场结束处理"
+                            ),
+                        )
                     else:
                         log.warning(
                             "音频连续 %d 次重连失败，停止机器人",
@@ -455,7 +474,7 @@ async def run(config: dict, deps: Deps) -> int:
         exc = _task_exception(pipeline_task)
         if exc is not None:
             if isinstance(exc, PipelineStopped):
-                log.info("已确认下播，停止翻译")
+                log.info("%s，停止翻译", exc)
                 await _cancel_tasks(pending)
                 return 0
             if isinstance(exc, TranslationFatalError):
@@ -530,9 +549,26 @@ async def run_forever(config: dict, deps: Deps) -> int:
     keep_waiting = bool(config.get("keep_waiting", False))
     while True:
         deps.session_live_seen = False
+        deps.audio_session_end = False
         code = await run(config, deps)
         if code != 0 or not keep_waiting or not deps.session_live_seen:
             return code
+        if deps.audio_session_end:
+            offline_timeout = max(
+                60.0,
+                float(config.get("offline_exit_seconds", 600) or 600),
+            )
+            log.info(
+                "音频无法恢复，先等直播间下线（最多 %.0f 秒），再等下一场",
+                offline_timeout,
+            )
+            wait_offline = getattr(
+                deps.room_monitor, "wait_until_not_live", None
+            )
+            if callable(wait_offline):
+                with contextlib.suppress(Exception):
+                    await wait_offline(timeout_seconds=offline_timeout)
+            deps.audio_session_end = False
         max_wait = int(config.get("max_wait_for_live_seconds", 7200) or 7200)
         log.info(
             "直播结束，继续等待下次开播（最多 %d 分钟）",

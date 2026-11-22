@@ -130,9 +130,14 @@ class FakeRoomMonitor:
         self.offline_error = offline_error
         self.on_refresh = on_refresh
         self.refresh_calls = 0
+        self.wait_not_live_calls = 0
 
     async def wait_for_live(self):
         return self.live
+
+    async def wait_until_not_live(self, timeout_seconds=None):
+        self.wait_not_live_calls += 1
+        return True
 
     async def wait_until_offline(self):
         if self.offline_error is not None:
@@ -620,6 +625,47 @@ async def test_run_forever_does_not_retry_fatal_exit(monkeypatch):
     code = await run_forever({"keep_waiting": True}, deps)
     assert code == 5
     assert len(calls) == 1
+
+
+async def test_keep_waiting_audio_exhaustion_ends_session_cleanly():
+    def broken_audio():
+        async def gen():
+            raise RuntimeError("ffmpeg died")
+            yield b""
+
+        return gen()
+
+    deps = make_deps(
+        audio_factory=broken_audio,
+        room_monitor=FakeRoomMonitor(live=True, refresh_live=True),
+    )
+    cfg = make_cfg()
+    cfg["keep_waiting"] = True
+    code = await run(cfg, deps)
+    assert code == 0
+    assert deps.audio_session_end is True
+
+
+async def test_run_forever_waits_for_offline_after_audio_exhaustion(
+    monkeypatch,
+):
+    deps = make_deps(audio_factory=lambda: None)
+    calls = []
+
+    async def fake_run(config, deps):
+        calls.append(1)
+        if len(calls) == 1:
+            deps.session_live_seen = True
+            deps.audio_session_end = True
+            return 0
+        deps.session_live_seen = False
+        return 0
+
+    monkeypatch.setattr("src.main.run", fake_run)
+    code = await run_forever({"keep_waiting": True}, deps)
+    assert code == 0
+    assert len(calls) == 2
+    assert deps.room_monitor.wait_not_live_calls == 1
 
 
 async def test_watchdog_fatal_event_returns_5():

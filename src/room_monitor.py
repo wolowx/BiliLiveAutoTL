@@ -107,6 +107,22 @@ class RoomMonitor:
             self.last_live = live
         return live
 
+    async def wait_until_not_live(
+        self, timeout_seconds: float | None = None
+    ) -> bool:
+        """等直播间变成未开播；用于音频重连失败后避免马上重启同一场。"""
+        start = self.clock()
+        while True:
+            live = await self._poll()
+            if live is False:
+                return True
+            if (
+                timeout_seconds is not None
+                and self.clock() - start >= timeout_seconds
+            ):
+                return False
+            await self.sleep(self.poll_interval)
+
     async def wait_for_live(self) -> bool:
         start = self.clock()
         while True:

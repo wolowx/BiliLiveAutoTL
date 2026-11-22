@@ -91,6 +91,34 @@ async def test_room_api_errors_are_retried():
     assert any(call[0][0] == "pipeline_error" for call in notifier.calls)
 
 
+async def test_wait_until_not_live_returns_when_offline():
+    clock = FakeTime()
+    states = iter(
+        [{"live_status": 1}, {"live_status": 1}, {"live_status": 0}]
+    )
+
+    async def room_info():
+        return next(states)
+
+    monitor = RoomMonitor(
+        make_cfg(), room_info, FakeNotifier(), sleep=clock.sleep, clock=clock
+    )
+    assert await monitor.wait_until_not_live(timeout_seconds=100) is True
+
+
+async def test_wait_until_not_live_times_out():
+    clock = FakeTime()
+
+    async def room_info():
+        return {"live_status": 1}
+
+    monitor = RoomMonitor(
+        make_cfg(), room_info, FakeNotifier(), sleep=clock.sleep, clock=clock
+    )
+    assert await monitor.wait_until_not_live(timeout_seconds=30) is False
+    assert clock.t >= 30
+
+
 async def test_wait_until_offline_exits_after_grace():
     clock = FakeTime()
     states = iter(
