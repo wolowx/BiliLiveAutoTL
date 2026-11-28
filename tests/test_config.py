@@ -237,7 +237,7 @@ def test_user_ini_selects_hunyuan_profile(tmp_path):
     assert t["api_key"] == "ollama"
     assert t["model"] == "hunyuan-mt-7b:q5_k_m"
     assert t["thinking_style"] == "off"
-    assert t["context_turns"] == 0
+    assert t["context_turns"] == 5
     assert t["timeout_seconds"] >= 20
 
 

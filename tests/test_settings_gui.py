@@ -68,7 +68,7 @@ def test_settings_app_loads_example_files(tmp_path):
         root.destroy()
 
 
-def test_settings_app_model_profile_switch_disables_deepseek_fields(tmp_path):
+def test_settings_app_model_profile_switch_keeps_context_editable(tmp_path):
     prepare(tmp_path)
     try:
         root = tkinter.Tk()
@@ -80,10 +80,11 @@ def test_settings_app_model_profile_switch_disables_deepseek_fields(tmp_path):
         assert app._profile_value() == "deepseek"
         app.var_model_profile.set("Hunyuan-MT-7B（本地）")
         assert app._profile_value() == "hunyuan"
-        assert app.var_context.get() == "0"
+        assert app.var_context.get() == "3"
+        app.var_context.set("6")
         app.var_model_profile.set("DeepSeek（云端）")
         assert app._profile_value() == "deepseek"
-        assert app.var_context.get() == "3"
+        assert app.var_context.get() == "6"
     finally:
         root.destroy()
 

@@ -128,7 +128,6 @@ TRANSLATION_PROFILES: dict[str, dict] = {
         "api_key": "ollama",
         "model": "hunyuan-mt-7b:q5_k_m",
         "thinking_style": "off",
-        "context_turns": 0,
         "timeout_seconds": 20,
     },
 }

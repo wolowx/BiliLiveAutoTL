@@ -198,9 +198,6 @@ class SettingsApp(ttk.Frame):
         self.var_model_profile = tk.StringVar(
             value=_PROFILE_LABELS["deepseek"]
         )
-        self._context_before_local = str(
-            DEFAULTS["translation"]["context_turns"]
-        )
         self.var_context = tk.StringVar(
             value=str(DEFAULTS["translation"]["context_turns"])
         )
@@ -1214,25 +1211,17 @@ class SettingsApp(ttk.Frame):
         if self.loading or not hasattr(self, "model_entry"):
             return
         local = self._profile_value() == "hunyuan"
-        for widget in (self.model_entry, self.context_spin, self.key_entry):
+        for widget in (self.model_entry, self.key_entry):
             self._set_widget_enabled(widget, not local)
         if local:
-            if self.var_context.get().strip() != "0":
-                self._context_before_local = self.var_context.get()
-                self.var_context.set("0")
             self.profile_hint.configure(
                 text=(
                     "本地 Ollama：hunyuan-mt-7b:q5_k_m；"
-                    "启动机器人时会自动启动 Ollama。固定无上下文，"
+                    "启动机器人时会自动启动 Ollama。上下文轮数同样生效，"
                     "模型名称和 Key 仅供 DeepSeek 使用"
                 )
             )
         else:
-            if (
-                self.var_context.get().strip() == "0"
-                and getattr(self, "_context_before_local", "")
-            ):
-                self.var_context.set(self._context_before_local)
             self.profile_hint.configure(
                 text="云端 DeepSeek，使用下面的模型名称和 API Key"
             )
@@ -2043,14 +2032,7 @@ class SettingsApp(ttk.Frame):
             ("翻译", "提示词"): prompt_value(
                 self.prompt_path, self.base_dir
             ),
-            ("翻译", "上下文轮数"): str(
-                parsed["context_turns"]
-                if parsed["model_profile"] == "deepseek"
-                else (
-                    self._context_before_local
-                    or str(DEFAULTS["translation"]["context_turns"])
-                )
-            ),
+            ("翻译", "上下文轮数"): str(parsed["context_turns"]),
         }
         try:
             update_ini(self.ini_path, updates)
