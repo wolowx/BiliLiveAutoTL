@@ -71,6 +71,7 @@ DEFAULTS: dict = {
         "startup_timeout_seconds": 120,
     },
     "translation": {
+        "model_profile": "deepseek",
         "api_base": "https://api.deepseek.com",
         "api_key": "",
         "model": "deepseek-flash",
@@ -116,6 +117,18 @@ DEFAULTS: dict = {
 }
 
 
+# 本地模型固定走 Ollama 的 OpenAI 兼容接口；DeepSeek 继续用 config.json 里的字段。
+TRANSLATION_PROFILES: dict[str, dict] = {
+    "hunyuan": {
+        "api_base": "http://127.0.0.1:11434/v1",
+        "api_key": "ollama",
+        "model": "hunyuan-mt-7b:q5_k_m",
+        "thinking_style": "off",
+        "context_turns": 0,
+        "timeout_seconds": 20,
+    },
+}
+
 # 中文键 -> (config 段, 字段, 类型)；段名为空表示根级字段。
 USER_SETTING_MAP: dict[str, tuple[str, str, type]] = {
     "发送间隔最小": ("danmaku", "send_interval_min_seconds", float),
@@ -139,6 +152,7 @@ USER_SETTING_MAP: dict[str, tuple[str, str, type]] = {
     "提示词": ("translation", "system_prompt", str),
     "上下文轮数": ("translation", "context_turns", int),
     "模型": ("translation", "model", str),
+    "翻译模型": ("translation", "model_profile", str),
 }
 
 # 这些键在 INI 里填百分比，内部统一换算成 0~1 的小数。
@@ -269,6 +283,37 @@ def _apply_user_settings(cfg: dict, ini_path: Path) -> None:
                 cfg.setdefault(target_section, {})[field] = value
             else:
                 cfg[field] = value
+
+
+_PROFILE_ALIASES = {
+    "": "deepseek",
+    "deepseek": "deepseek",
+    "云端": "deepseek",
+    "deepseek-flash": "deepseek",
+    "hunyuan": "hunyuan",
+    "local": "hunyuan",
+    "本地": "hunyuan",
+    "hunyuan-mt-7b": "hunyuan",
+}
+
+
+def _apply_translation_profile(cfg: dict) -> None:
+    """按 model_profile 覆盖连接参数；DeepSeek 保持 config.json 原值。"""
+    translation = cfg.setdefault("translation", {})
+    raw = str(translation.get("model_profile", "deepseek") or "").strip().lower()
+    profile = _PROFILE_ALIASES.get(raw)
+    if profile is None:
+        raise ConfigError("翻译模型", "只能填 deepseek 或 hunyuan（本地）")
+    translation["model_profile"] = profile
+    if profile != "hunyuan":
+        return
+
+    translation.update(TRANSLATION_PROFILES["hunyuan"])
+    try:
+        timeout = float(translation.get("timeout_seconds", 20))
+    except (TypeError, ValueError):
+        timeout = 20.0
+    translation["timeout_seconds"] = max(20.0, timeout)
 
 
 def _read_utf8(path: Path, field: str) -> str:
@@ -525,6 +570,8 @@ def load_config(base_dir: Path) -> dict:
                 pre_dry,
                 cfg.get("dry_run"),
             )
+
+    _apply_translation_profile(cfg)
 
     translation = cfg.setdefault("translation", {})
     if not translation.get("api_key"):

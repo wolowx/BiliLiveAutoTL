@@ -47,6 +47,7 @@
   },
 
   "translation": {
+    "model_profile": "deepseek",
     "api_base": "https://api.deepseek.com",
     "api_key": "",
     "model": "deepseek-flash",

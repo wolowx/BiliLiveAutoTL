@@ -241,6 +241,7 @@ def valid_raw(**overrides):
         "max_speech_seconds": "6",
         "silence_seconds": "0.5",
         "model": "deepseek-flash",
+        "model_profile": "deepseek",
         "context_turns": "3",
         "api_key": "sk-test",
     }
@@ -270,6 +271,22 @@ def test_parse_settings_returns_typed_values():
     assert parsed["silence_seconds"] == pytest.approx(0.5)
     assert parsed["context_turns"] == 3
     assert parsed["api_key"] == "sk-test"
+    assert parsed["model_profile"] == "deepseek"
+
+
+def test_parse_settings_accepts_hunyuan_profile():
+    parsed = parse_settings(valid_raw(model_profile="本地"))
+    assert parsed["model_profile"] == "hunyuan"
+
+
+def test_parse_settings_rejects_unknown_profile():
+    with pytest.raises(SettingsError, match="翻译模型"):
+        parse_settings(valid_raw(model_profile="foo"))
+
+
+def test_parse_settings_allows_empty_model_for_hunyuan():
+    parsed = parse_settings(valid_raw(model_profile="hunyuan", model=""))
+    assert parsed["model"] == ""
 
 
 @pytest.mark.parametrize(

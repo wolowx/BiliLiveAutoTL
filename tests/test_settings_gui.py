@@ -60,11 +60,55 @@ def test_settings_app_loads_example_files(tmp_path):
         assert app.var_silence.get() == "0.8"
         assert app.var_probe_seconds.get() == "60"
         assert app.var_context.get() == "3"
+        assert app._profile_value() == "deepseek"
         assert "日语直播同传翻译" in app.prompt_text.get("1.0", "end-1c")
         assert app.var_api_key.get() == ""
         assert "未配置" in app.account_text.get()
     finally:
         root.destroy()
+
+
+def test_settings_app_model_profile_switch_disables_deepseek_fields(tmp_path):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        assert app._profile_value() == "deepseek"
+        app.var_model_profile.set("Hunyuan-MT-7B（本地）")
+        assert app._profile_value() == "hunyuan"
+        assert app.var_context.get() == "0"
+        app.var_model_profile.set("DeepSeek（云端）")
+        assert app._profile_value() == "deepseek"
+        assert app.var_context.get() == "3"
+    finally:
+        root.destroy()
+
+
+def test_settings_app_saves_local_profile_without_api_key(tmp_path, monkeypatch):
+    prepare(tmp_path)
+    monkeypatch.setattr(
+        "tools.settings_gui.messagebox.askyesno",
+        lambda *args, **kwargs: True,
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app.var_model_profile.set("Hunyuan-MT-7B（本地）")
+        app.var_api_key.set("")
+        app.save()
+    finally:
+        root.destroy()
+    ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
+    assert "翻译模型 = hunyuan" in ini_text
+    assert "上下文轮数 = 3" in ini_text
 
 
 def test_settings_app_room_combo_lists_history_and_glossaries(tmp_path):
@@ -804,6 +848,7 @@ def test_settings_app_save_writes_real_files(tmp_path, monkeypatch):
     assert "试运行 = 否" in ini_text
     assert "提前预加载模型 = 是" in ini_text
     assert "结束后继续等待 = 是" in ini_text
+    assert "翻译模型 = deepseek" in ini_text
     assert "直播间号 = 24481463" in ini_text
     assert "能量阈值百分比 = 41" in ini_text
     assert "阈值模式 = 固定" in ini_text

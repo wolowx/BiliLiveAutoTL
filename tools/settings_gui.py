@@ -57,6 +57,11 @@ _MODE_FIXED = "固定百分比"
 _MODE_LABELS = {"adaptive": _MODE_ADAPTIVE, "fixed": _MODE_FIXED}
 _LABEL_MODES = {label: mode for mode, label in _MODE_LABELS.items()}
 _FIXED_MODE_TEXT = {"固定", "fixed", "百分比", "percent"}
+_PROFILE_LABELS = {
+    "deepseek": "DeepSeek（云端）",
+    "hunyuan": "Hunyuan-MT-7B（本地）",
+}
+_PROFILE_ORDER = ("deepseek", "hunyuan")
 
 
 def _parse_bool(value, default: bool = True) -> bool:
@@ -190,6 +195,12 @@ class SettingsApp(ttk.Frame):
             value=_fmt_number(DEFAULTS["vad"]["silence_seconds"])
         )
         self.var_model = tk.StringVar(value=DEFAULTS["translation"]["model"])
+        self.var_model_profile = tk.StringVar(
+            value=_PROFILE_LABELS["deepseek"]
+        )
+        self._context_before_local = str(
+            DEFAULTS["translation"]["context_turns"]
+        )
         self.var_context = tk.StringVar(
             value=str(DEFAULTS["translation"]["context_turns"])
         )
@@ -241,6 +252,9 @@ class SettingsApp(ttk.Frame):
         self.var_energy.trace_add("write", lambda *_: self._update_energy_label())
         self.var_vad_mode.trace_add(
             "write", lambda *_: self._update_vad_controls()
+        )
+        self.var_model_profile.trace_add(
+            "write", lambda *_: self._on_model_profile_changed()
         )
         self.var_room.trace_add("write", lambda *_: self._on_room_changed())
         self._update_banner()
@@ -779,32 +793,50 @@ class SettingsApp(ttk.Frame):
     def _build_translation_tab(self) -> None:
         tab = self._new_tab("翻译")
         tab.columnconfigure(1, weight=1)
-        tab.rowconfigure(4, weight=1)
+        tab.rowconfigure(5, weight=1)
 
         ttk.Label(tab, text="翻译模型").grid(
             row=0, column=0, sticky="w", pady=4
         )
-        ttk.Entry(tab, textvariable=self.var_model, width=24).grid(
-            row=0, column=1, sticky="w", pady=4
+        self.profile_combo = ttk.Combobox(
+            tab,
+            textvariable=self.var_model_profile,
+            values=[_PROFILE_LABELS[key] for key in _PROFILE_ORDER],
+            state="readonly",
+            width=22,
         )
+        self.profile_combo.grid(row=0, column=1, sticky="w", pady=4)
+        self.profile_hint = ttk.Label(
+            tab, text="", foreground="#666", wraplength=360, justify="left"
+        )
+        self.profile_hint.grid(row=0, column=2, sticky="w", padx=8)
 
-        ttk.Label(tab, text="上下文轮数").grid(
+        ttk.Label(tab, text="模型名称").grid(
             row=1, column=0, sticky="w", pady=4
         )
+        self.model_entry = ttk.Entry(
+            tab, textvariable=self.var_model, width=24
+        )
+        self.model_entry.grid(row=1, column=1, sticky="w", pady=4)
+
+        ttk.Label(tab, text="上下文轮数").grid(
+            row=2, column=0, sticky="w", pady=4
+        )
         context = ttk.Frame(tab)
-        context.grid(row=1, column=1, sticky="w", pady=4)
-        ttk.Spinbox(
+        context.grid(row=2, column=1, sticky="w", pady=4)
+        self.context_spin = ttk.Spinbox(
             context, from_=0, to=20, textvariable=self.var_context, width=8
-        ).pack(side="left")
+        )
+        self.context_spin.pack(side="left")
         ttk.Label(
             context, text="（0 = 不带上下文）", foreground="#666"
         ).pack(side="left", padx=6)
 
         ttk.Label(tab, text="API Key").grid(
-            row=2, column=0, sticky="w", pady=4
+            row=3, column=0, sticky="w", pady=4
         )
         key_frame = ttk.Frame(tab)
-        key_frame.grid(row=2, column=1, sticky="ew", pady=4)
+        key_frame.grid(row=3, column=1, sticky="ew", pady=4)
         key_frame.columnconfigure(0, weight=1)
         self.key_entry = ttk.Entry(
             key_frame, textvariable=self.var_api_key, show="*"
@@ -822,16 +854,16 @@ class SettingsApp(ttk.Frame):
         ttk.Label(
             tab,
             text=(
-                "保存在 config.json；留空则使用环境变量 "
+                "仅 DeepSeek 需要 API Key；留空则使用环境变量 "
                 "DEEPSEEK_API_KEY（如果设置了）。"
             ),
             foreground="#666",
             wraplength=620,
             justify="left",
-        ).grid(row=3, column=0, columnspan=2, sticky="w", pady=(0, 8))
+        ).grid(row=4, column=0, columnspan=2, sticky="w", pady=(0, 8))
 
         prompt_frame = ttk.LabelFrame(tab, text="提示词", padding=8)
-        prompt_frame.grid(row=4, column=0, columnspan=2, sticky="nsew")
+        prompt_frame.grid(row=5, column=0, columnspan=2, sticky="nsew")
         prompt_frame.columnconfigure(0, weight=1)
         prompt_frame.rowconfigure(1, weight=1)
         header = ttk.Frame(prompt_frame)
@@ -898,6 +930,9 @@ class SettingsApp(ttk.Frame):
             self._load()
         finally:
             self.loading = False
+        self._on_model_profile_changed()
+        if self.load_ok:
+            self.original = self._collect()
 
     def _load(self) -> None:
         self.load_ok = False
@@ -1008,6 +1043,11 @@ class SettingsApp(ttk.Frame):
             )
         )
         self._update_vad_controls()
+        self._set_model_profile(
+            translation.get(
+                "翻译模型", DEFAULTS["translation"]["model_profile"]
+            )
+        )
         self.var_model.set(
             str(translation.get("模型", DEFAULTS["translation"]["model"]))
         )
@@ -1114,6 +1154,7 @@ class SettingsApp(ttk.Frame):
             "max_speech_seconds": self.var_max_speech.get().strip(),
             "silence_seconds": self.var_silence.get().strip(),
             "model": self.var_model.get().strip(),
+            "model_profile": self._profile_value(),
             "context_turns": self.var_context.get().strip(),
             "api_key": self.var_api_key.get(),
             "prompt": self.prompt_text.get("1.0", "end-1c"),
@@ -1151,6 +1192,47 @@ class SettingsApp(ttk.Frame):
     def _vad_mode_label(raw) -> str:
         text = str(raw or "").strip().lower()
         return _MODE_FIXED if text in _FIXED_MODE_TEXT else _MODE_ADAPTIVE
+
+    def _profile_value(self) -> str:
+        text = self.var_model_profile.get().strip().lower()
+        if text == "hunyuan" or text.startswith("hunyuan") or text == "本地":
+            return "hunyuan"
+        return "deepseek"
+
+    def _set_model_profile(self, value: str) -> None:
+        key = "hunyuan" if str(value or "").strip().lower() in {
+            "hunyuan",
+            "local",
+            "本地",
+            "hunyuan-mt-7b",
+        } else "deepseek"
+        self.var_model_profile.set(_PROFILE_LABELS[key])
+
+    def _on_model_profile_changed(self) -> None:
+        if self.loading or not hasattr(self, "model_entry"):
+            return
+        local = self._profile_value() == "hunyuan"
+        for widget in (self.model_entry, self.context_spin, self.key_entry):
+            self._set_widget_enabled(widget, not local)
+        if local:
+            if self.var_context.get().strip() != "0":
+                self._context_before_local = self.var_context.get()
+                self.var_context.set("0")
+            self.profile_hint.configure(
+                text=(
+                    "本地 Ollama：hunyuan-mt-7b:q5_k_m，"
+                    "固定无上下文；模型名称和 Key 仅供 DeepSeek 使用"
+                )
+            )
+        else:
+            if (
+                self.var_context.get().strip() == "0"
+                and getattr(self, "_context_before_local", "")
+            ):
+                self.var_context.set(self._context_before_local)
+            self.profile_hint.configure(
+                text="云端 DeepSeek，使用下面的模型名称和 API Key"
+            )
 
     def _set_widget_enabled(self, widget, enabled: bool) -> None:
         widget.state(["!disabled"] if enabled else ["disabled"])
@@ -1871,6 +1953,7 @@ class SettingsApp(ttk.Frame):
             "max_speech_seconds": self.var_max_speech.get(),
             "silence_seconds": self.var_silence.get(),
             "model": self.var_model.get(),
+            "model_profile": self._profile_value(),
             "context_turns": self.var_context.get(),
             "api_key": self.var_api_key.get(),
         }
@@ -1887,11 +1970,15 @@ class SettingsApp(ttk.Frame):
             parent=self,
         ):
             return
-        if not parsed["api_key"] and not messagebox.askyesno(
-            "API Key 为空",
-            "API Key 为空，机器人可能无法启动"
-            "（除非设置了环境变量 DEEPSEEK_API_KEY）。仍要保存吗？",
-            parent=self,
+        if (
+            parsed["model_profile"] == "deepseek"
+            and not parsed["api_key"]
+            and not messagebox.askyesno(
+                "API Key 为空",
+                "API Key 为空，机器人可能无法启动"
+                "（除非设置了环境变量 DEEPSEEK_API_KEY）。仍要保存吗？",
+                parent=self,
+            )
         ):
             return
         if not parsed["dry_run"] and not messagebox.askyesno(
@@ -1948,11 +2035,19 @@ class SettingsApp(ttk.Frame):
                 parsed["silence_seconds"]
             ),
             ("音频", "音量增益"): _fmt_number(parsed["gain_db"]),
+            ("翻译", "翻译模型"): parsed["model_profile"],
             ("翻译", "模型"): parsed["model"],
             ("翻译", "提示词"): prompt_value(
                 self.prompt_path, self.base_dir
             ),
-            ("翻译", "上下文轮数"): str(parsed["context_turns"]),
+            ("翻译", "上下文轮数"): str(
+                parsed["context_turns"]
+                if parsed["model_profile"] == "deepseek"
+                else (
+                    self._context_before_local
+                    or str(DEFAULTS["translation"]["context_turns"])
+                )
+            ),
         }
         try:
             update_ini(self.ini_path, updates)

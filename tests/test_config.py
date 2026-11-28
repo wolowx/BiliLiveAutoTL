@@ -224,6 +224,48 @@ def test_user_ini_overrides_prompt_context_and_energy_percent(tmp_path):
     assert cfg["translation"]["context_turns"] == 5
 
 
+def test_user_ini_selects_hunyuan_profile(tmp_path):
+    ini = """
+[翻译]
+翻译模型 = hunyuan
+上下文轮数 = 5
+"""
+    cfg = load_config(prepare(tmp_path, ini))
+    t = cfg["translation"]
+    assert t["model_profile"] == "hunyuan"
+    assert t["api_base"] == "http://127.0.0.1:11434/v1"
+    assert t["api_key"] == "ollama"
+    assert t["model"] == "hunyuan-mt-7b:q5_k_m"
+    assert t["thinking_style"] == "off"
+    assert t["context_turns"] == 0
+    assert t["timeout_seconds"] >= 20
+
+
+def test_user_ini_deepseek_profile_keeps_custom_values(tmp_path):
+    ini = """
+[翻译]
+翻译模型 = deepseek
+模型 = deepseek-chat
+上下文轮数 = 7
+"""
+    cfg = load_config(prepare(tmp_path, ini))
+    t = cfg["translation"]
+    assert t["model_profile"] == "deepseek"
+    assert t["model"] == "deepseek-chat"
+    assert t["context_turns"] == 7
+    assert t["api_base"] == "https://api.deepseek.com"
+
+
+def test_rejects_unknown_translation_profile(tmp_path):
+    ini = """
+[翻译]
+翻译模型 = foo
+"""
+    with pytest.raises(ConfigError) as exc:
+        load_config(prepare(tmp_path, ini))
+    assert exc.value.field == "翻译模型"
+
+
 def test_energy_percent_accepts_percent_sign(tmp_path):
     ini = """
 [识别]

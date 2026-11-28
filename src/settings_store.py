@@ -273,6 +273,23 @@ def _mode_value(
     raise SettingsError(f"{label} 必须填 自适应 或 固定")
 
 
+_DEEPSEEK_PROFILES = {"", "deepseek", "云端", "deepseek-flash"}
+_HUNYUAN_PROFILES = {"hunyuan", "local", "本地", "hunyuan-mt-7b"}
+
+
+def _model_profile_value(
+    raw: dict, key: str, label: str, default: str = "deepseek"
+) -> str:
+    text = _text(raw, key).lower()
+    if not text:
+        return default
+    if text in _DEEPSEEK_PROFILES:
+        return "deepseek"
+    if text in _HUNYUAN_PROFILES:
+        return "hunyuan"
+    raise SettingsError(f"{label} 只能填 deepseek 或 hunyuan（本地）")
+
+
 def _bool_value(raw: dict, key: str, default: bool) -> bool:
     value = raw.get(key, default)
     if isinstance(value, bool):
@@ -354,8 +371,9 @@ def parse_settings(raw: dict) -> dict:
     if not 0 <= context_turns <= 20:
         raise SettingsError("上下文轮数 必须在 0~20 之间")
 
+    model_profile = _model_profile_value(raw, "model_profile", "翻译模型")
     model = _text(raw, "model")
-    if not model:
+    if not model and model_profile == "deepseek":
         raise SettingsError("模型 不能为空")
 
     return {
@@ -380,6 +398,7 @@ def parse_settings(raw: dict) -> dict:
         "max_speech_seconds": max_speech_seconds,
         "silence_seconds": silence_seconds,
         "model": model,
+        "model_profile": model_profile,
         "context_turns": context_turns,
         "api_key": _text(raw, "api_key"),
     }

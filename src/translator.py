@@ -52,6 +52,7 @@ class Translator:
         self.system_prompt = str(tcfg.get("system_prompt", "") or "")
         self.thinking_style = str(tcfg.get("thinking_style", "deepseek"))
         self.extra_body = _thinking_disable_body(self.thinking_style)
+        log.info("翻译模型：%s（%s）", self.model, self.api_base)
         self.client = client or AsyncOpenAI(
             api_key=self.api_key,
             base_url=self.api_base,
