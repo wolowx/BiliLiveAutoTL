@@ -107,7 +107,7 @@ def test_settings_app_saves_local_profile_without_api_key(tmp_path, monkeypatch)
         app.var_model_profile.set("Hunyuan-MT-7B（本地）")
         app.var_context.set("5")
         app.var_api_key.set("")
-        app.save()
+        app.save(quiet=True)
     finally:
         root.destroy()
     ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
