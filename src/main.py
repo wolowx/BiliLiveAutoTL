@@ -44,7 +44,11 @@ from src.stream_source import (  # noqa: E402
     iter_pcm_chunks,
     resolve_ffmpeg,
 )
-from src.text_split import format_texts  # noqa: E402
+from src.text_split import (  # noqa: E402
+    format_texts,
+    has_translatable_content,
+    is_model_meta,
+)
 from src.version import describe_version  # noqa: E402
 from src.transcript_logger import TranscriptLogger  # noqa: E402
 from src.translator import (  # noqa: E402
@@ -330,11 +334,16 @@ class Pipeline:
             log.warning("ASR 失败: %s", exc)
             return
         text = (text or "").strip()
-        if not text:
+        if not text or not has_translatable_content(text):
+            if text:
+                log.debug("跳过无有效内容的识别结果: %r", text)
             return
 
         translated = await self._translate(text)
         if not translated:
+            return
+        if is_model_meta(translated):
+            log.info("跳过说明性译文: %s", translated)
             return
 
         await self.deps.sender.enqueue(translated)

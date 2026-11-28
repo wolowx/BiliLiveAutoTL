@@ -160,6 +160,7 @@ def make_deps(
     audio_factory,
     sender=None,
     translator=None,
+    asr=None,
     room_monitor=None,
     sleeps=None,
     audio_status_path=None,
@@ -174,7 +175,7 @@ def make_deps(
     return Deps(
         notifier=FakeNotifier(),
         transcript=FakeTranscript(),
-        asr=FakeASR(),
+        asr=asr or FakeASR(),
         translator=translator or FakeTranslator(),
         sender=sender or FakeSender(),
         room_monitor=room_monitor or FakeRoomMonitor(),
@@ -695,6 +696,35 @@ async def test_local_model_service_skips_deepseek(monkeypatch):
     cfg = {"translation": {"model_profile": "deepseek"}}
     assert await start_local_model_service(cfg) is None
     assert events == []
+
+
+class _PunctuationASR:
+    async def transcribe(self, pcm):
+        return "。"
+
+
+async def test_punctuation_only_asr_is_not_translated():
+    translator = FakeTranslator()
+    deps = make_deps(
+        audio_factory=lambda: None,
+        translator=translator,
+        asr=_PunctuationASR(),
+    )
+    pipeline = Pipeline(make_cfg(), deps)
+    await pipeline._handle(np.zeros(1600, dtype=np.float32))
+    assert translator.calls == 0
+    assert deps.sender.enqueued == []
+    assert deps.transcript.logs == []
+
+
+async def test_model_meta_translation_is_not_sent():
+    translator = FakeTranslator(result="（无内容）")
+    deps = make_deps(audio_factory=lambda: None, translator=translator)
+    pipeline = Pipeline(make_cfg(), deps)
+    await pipeline._handle(np.zeros(1600, dtype=np.float32))
+    assert translator.calls == 1
+    assert deps.sender.enqueued == []
+    assert deps.transcript.logs == []
 
 
 async def test_local_model_service_starts_hunyuan(monkeypatch):

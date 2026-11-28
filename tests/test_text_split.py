@@ -1,5 +1,9 @@
 # -*- coding: utf-8 -*-
-from src.text_split import format_texts
+from src.text_split import (
+    format_texts,
+    has_translatable_content,
+    is_model_meta,
+)
 
 
 def fmt(text, **kwargs):
@@ -96,3 +100,29 @@ def test_strips_quotes_around_trailing_period():
 
 def test_quote_only_text_is_not_sent():
     assert fmt("“”") == []
+
+
+def test_has_translatable_content_rejects_punctuation_only():
+    assert has_translatable_content("。") is False
+    assert has_translatable_content("！？…") is False
+    assert has_translatable_content(".") is False
+    assert has_translatable_content("   ") is False
+    assert has_translatable_content("え？") is True
+    assert has_translatable_content("深。") is True
+    assert has_translatable_content("abc") is True
+    assert has_translatable_content("１２３") is True
+
+
+def test_is_model_meta_matches_explanations_and_prompt_leaks():
+    assert is_model_meta("（无内容）") is True
+    assert is_model_meta("（沉默）") is True
+    assert is_model_meta("如果用户给出了日语，我会立即将其翻译成中文") is True
+    assert is_model_meta("严格遵守以下规则：") is True
+    assert is_model_meta("（翻译结果似乎有些混乱，请提供更多上下文）") is True
+
+
+def test_is_model_meta_keeps_normal_translation():
+    assert is_model_meta("晚上好，今天也来直播吧") is False
+    assert is_model_meta("我会完成我们的使命") is False
+    assert is_model_meta("请随时告诉我") is False
+    assert is_model_meta("（笑）") is False
