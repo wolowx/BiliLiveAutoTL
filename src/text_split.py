@@ -17,9 +17,22 @@ CLOSERS = '」』）】》〉”’"\''
 # 只删末尾句号；刻意不含半角 "."，避免误删 "等等..." 的省略号
 TRAILING_PERIODS = "。．"
 
+# 只去掉句首/句尾的引号；句中的引号（对话、强调）保留。
+EDGE_QUOTES = "\"'“”‘’「」『』＂＇"
+
 
 def strip_trailing_period(text: str) -> str:
     return text.rstrip(TRAILING_PERIODS).rstrip()
+
+
+def strip_edge_quotes(text: str) -> str:
+    """反复去掉首尾的引号和空白，中间的不动。"""
+    current = text.strip()
+    while True:
+        stripped = current.strip(EDGE_QUOTES).strip()
+        if stripped == current:
+            return current
+        current = stripped
 
 
 def _find_cut(text: str, budget: int) -> int:
@@ -51,11 +64,13 @@ def format_texts(
     body = text.strip()
     if not body or len(body) < min_length:
         return []
-    # 先过长度门槛再剥句号：不改变“哪些译文会被发送”，只改发出的样子
+    # 先过长度门槛再剥引号/句号：不改变“哪些译文会被发送”，只改发出的样子
+    body = strip_edge_quotes(body)
     if strip_period:
         body = strip_trailing_period(body)
-        if not body:
-            return []
+        body = strip_edge_quotes(body)
+    if not body:
+        return []
 
     budget = max_length - len(prefix) - len(suffix) if max_length else 0
     if not max_length or budget < 1 or len(body) <= budget:

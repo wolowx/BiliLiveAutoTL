@@ -80,3 +80,19 @@ def test_zero_max_length_means_unlimited():
 
 def test_strip_period_false_keeps_trailing_period():
     assert fmt("世界。", strip_period=False) == ["【世界。】"]
+
+
+def test_strips_edge_quotes_but_keeps_inner_quotes():
+    assert fmt("“世界”") == ["【世界】"]
+    assert fmt("「世界」") == ["【世界】"]
+    assert fmt('"世界"') == ["【世界】"]
+    assert fmt("他说“世界”啊") == ["【他说“世界”啊】"]
+
+
+def test_strips_quotes_around_trailing_period():
+    assert fmt("“世界。”") == ["【世界】"]
+    assert fmt("「世界」。") == ["【世界】"]
+
+
+def test_quote_only_text_is_not_sent():
+    assert fmt("“”") == []
