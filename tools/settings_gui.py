@@ -793,7 +793,7 @@ class SettingsApp(ttk.Frame):
     def _build_translation_tab(self) -> None:
         tab = self._new_tab("翻译")
         tab.columnconfigure(1, weight=1)
-        tab.rowconfigure(5, weight=1)
+        tab.rowconfigure(6, weight=1)
 
         ttk.Label(tab, text="翻译模型").grid(
             row=0, column=0, sticky="w", pady=4
@@ -807,23 +807,25 @@ class SettingsApp(ttk.Frame):
         )
         self.profile_combo.grid(row=0, column=1, sticky="w", pady=4)
         self.profile_hint = ttk.Label(
-            tab, text="", foreground="#666", wraplength=360, justify="left"
+            tab, text="", foreground="#666", wraplength=620, justify="left"
         )
-        self.profile_hint.grid(row=0, column=2, sticky="w", padx=8)
+        self.profile_hint.grid(
+            row=1, column=0, columnspan=2, sticky="w", pady=(0, 4)
+        )
 
         ttk.Label(tab, text="模型名称").grid(
-            row=1, column=0, sticky="w", pady=4
+            row=2, column=0, sticky="w", pady=4
         )
         self.model_entry = ttk.Entry(
             tab, textvariable=self.var_model, width=24
         )
-        self.model_entry.grid(row=1, column=1, sticky="w", pady=4)
+        self.model_entry.grid(row=2, column=1, sticky="w", pady=4)
 
         ttk.Label(tab, text="上下文轮数").grid(
-            row=2, column=0, sticky="w", pady=4
+            row=3, column=0, sticky="w", pady=4
         )
         context = ttk.Frame(tab)
-        context.grid(row=2, column=1, sticky="w", pady=4)
+        context.grid(row=3, column=1, sticky="w", pady=4)
         self.context_spin = ttk.Spinbox(
             context, from_=0, to=20, textvariable=self.var_context, width=8
         )
@@ -833,10 +835,10 @@ class SettingsApp(ttk.Frame):
         ).pack(side="left", padx=6)
 
         ttk.Label(tab, text="API Key").grid(
-            row=3, column=0, sticky="w", pady=4
+            row=4, column=0, sticky="w", pady=4
         )
         key_frame = ttk.Frame(tab)
-        key_frame.grid(row=3, column=1, sticky="ew", pady=4)
+        key_frame.grid(row=4, column=1, sticky="ew", pady=4)
         key_frame.columnconfigure(0, weight=1)
         self.key_entry = ttk.Entry(
             key_frame, textvariable=self.var_api_key, show="*"
@@ -860,10 +862,10 @@ class SettingsApp(ttk.Frame):
             foreground="#666",
             wraplength=620,
             justify="left",
-        ).grid(row=4, column=0, columnspan=2, sticky="w", pady=(0, 8))
+        ).grid(row=5, column=0, columnspan=2, sticky="w", pady=(0, 8))
 
         prompt_frame = ttk.LabelFrame(tab, text="提示词", padding=8)
-        prompt_frame.grid(row=5, column=0, columnspan=2, sticky="nsew")
+        prompt_frame.grid(row=6, column=0, columnspan=2, sticky="nsew")
         prompt_frame.columnconfigure(0, weight=1)
         prompt_frame.rowconfigure(1, weight=1)
         header = ttk.Frame(prompt_frame)
@@ -1220,8 +1222,9 @@ class SettingsApp(ttk.Frame):
                 self.var_context.set("0")
             self.profile_hint.configure(
                 text=(
-                    "本地 Ollama：hunyuan-mt-7b:q5_k_m，"
-                    "固定无上下文；模型名称和 Key 仅供 DeepSeek 使用"
+                    "本地 Ollama：hunyuan-mt-7b:q5_k_m；"
+                    "启动机器人时会自动启动 Ollama。固定无上下文，"
+                    "模型名称和 Key 仅供 DeepSeek 使用"
                 )
             )
         else:

@@ -33,6 +33,7 @@ from src.lock import SingleInstanceLock  # noqa: E402
 from src.logging_setup import setup_logging  # noqa: E402
 from src.login import ensure_login  # noqa: E402
 from src.notifier import Notifier  # noqa: E402
+from src.ollama_manager import OllamaManager, OllamaStartError  # noqa: E402
 from src.room_monitor import RoomMonitor  # noqa: E402
 from src.sleep_guard import SleepGuard  # noqa: E402
 from src.stream_source import (  # noqa: E402
@@ -727,6 +728,16 @@ def _classify_send_error(exc: Exception) -> Exception:
     return SendTransientError(text)
 
 
+async def start_local_model_service(cfg: dict) -> OllamaManager | None:
+    """本地模型模式：机器人负责启动 Ollama；DeepSeek 模式不启动。"""
+    translation = cfg.get("translation") or {}
+    if translation.get("model_profile") != "hunyuan":
+        return None
+    manager = OllamaManager(cfg)
+    await manager.ensure_running()
+    return manager
+
+
 async def async_main() -> int:
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -749,6 +760,7 @@ async def async_main() -> int:
 
     notifier = Notifier(cfg)
     asr_service = None
+    ollama_service = None
     transcript = None
     watchdog = None
     watchdog_task = None
@@ -770,6 +782,7 @@ async def async_main() -> int:
         if preloaded_asr:
             # 用户选择提前预加载：等待开播期间就占显存，开播即可翻译。
             asr_service.start()
+        ollama_service = await start_local_model_service(cfg)
         translator = Translator(cfg)
 
         async def send_danmaku(text: str) -> None:
@@ -936,6 +949,10 @@ async def async_main() -> int:
         logger.error("ASR 启动失败: %s", exc)
         notifier.notify("pipeline_error", "ASR 启动失败", str(exc))
         return 5
+    except OllamaStartError as exc:
+        logger.error("本地模型启动失败: %s", exc)
+        notifier.notify("pipeline_error", "本地模型启动失败", str(exc))
+        return 5
     except Exception as exc:
         logger.error("主流程异常: %s", exc, exc_info=True)
         notifier.notify("pipeline_error", "主流程异常", f"{type(exc).__name__}: {exc}")
@@ -950,6 +967,8 @@ async def async_main() -> int:
                 await watchdog_task
         if asr_service is not None:
             asr_service.stop()
+        if ollama_service is not None:
+            await ollama_service.stop()
         if transcript is not None:
             transcript.close()
         lock.release()

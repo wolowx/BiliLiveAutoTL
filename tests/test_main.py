@@ -12,6 +12,7 @@ from src.main import (
     _ensure_asr_ready,
     run,
     run_forever,
+    start_local_model_service,
 )
 from src.room_monitor import RoomMonitorError
 from src.translator import TranslationAuthError, TranslationError
@@ -678,3 +679,37 @@ async def test_watchdog_fatal_event_returns_5():
     deps.fatal_event = fatal
     code = await run(make_cfg(), deps)
     assert code == 5
+
+
+async def test_local_model_service_skips_deepseek(monkeypatch):
+    events = []
+
+    class FakeManager:
+        def __init__(self, cfg):
+            events.append("init")
+
+        async def ensure_running(self):
+            events.append("ensure")
+
+    monkeypatch.setattr("src.main.OllamaManager", FakeManager)
+    cfg = {"translation": {"model_profile": "deepseek"}}
+    assert await start_local_model_service(cfg) is None
+    assert events == []
+
+
+async def test_local_model_service_starts_hunyuan(monkeypatch):
+    events = []
+
+    class FakeManager:
+        def __init__(self, cfg):
+            events.append(("init", cfg))
+
+        async def ensure_running(self):
+            events.append("ensure")
+
+    monkeypatch.setattr("src.main.OllamaManager", FakeManager)
+    cfg = {"translation": {"model_profile": "hunyuan"}}
+    manager = await start_local_model_service(cfg)
+    assert isinstance(manager, FakeManager)
+    assert [event for event in events if event == "ensure"] == ["ensure"]
+    assert events[0][0] == "init"

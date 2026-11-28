@@ -83,6 +83,10 @@ DEFAULTS: dict = {
         "auth_error_is_fatal": True,
         "failure_cooldown_seconds": 60,
         "max_cooldowns": 3,
+        "ollama_exe": r"E:\Ollama\ollama.exe",
+        "ollama_models_dir": r"E:\LocalMT\models",
+        "ollama_start_timeout_seconds": 30,
+        "ollama_keep_alive": "5m",
         "system_prompt": (
             "你是一个日语直播同传翻译。把用户给出的日语翻译成自然、口语化的简体中文。"
             "只输出译文，不要解释、不要引号、不要加括号。保留人名和专有名词。"
