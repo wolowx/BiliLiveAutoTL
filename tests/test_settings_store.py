@@ -244,6 +244,7 @@ def valid_raw(**overrides):
         "model_profile": "deepseek",
         "context_turns": "3",
         "local_context_turns": "4",
+        "temperature": "0.3",
         "api_key": "sk-test",
     }
     raw.update(overrides)
@@ -272,6 +273,7 @@ def test_parse_settings_returns_typed_values():
     assert parsed["silence_seconds"] == pytest.approx(0.5)
     assert parsed["context_turns"] == 3
     assert parsed["local_context_turns"] == 4
+    assert parsed["temperature"] == pytest.approx(0.3)
     assert parsed["api_key"] == "sk-test"
     assert parsed["model_profile"] == "deepseek"
 
@@ -309,6 +311,9 @@ def test_parse_settings_allows_empty_model_for_hunyuan():
         ("energy_percent", "101", "能量阈值百分比"),
         ("context_turns", "21", "上下文轮数"),
         ("context_turns", "-1", "上下文轮数"),
+        ("temperature", "abc", "温度"),
+        ("temperature", "-0.1", "温度"),
+        ("temperature", "2.1", "温度"),
         ("model", "", "模型"),
         ("max_length", "3.5", "最大字数"),
         ("gain_db", "31", "音量增益"),

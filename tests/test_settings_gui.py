@@ -60,6 +60,7 @@ def test_settings_app_loads_example_files(tmp_path):
         assert app.var_silence.get() == "0.8"
         assert app.var_probe_seconds.get() == "60"
         assert app.var_context.get() == "3"
+        assert app.var_temperature.get() == "0.3"
         assert app._profile_value() == "deepseek"
         assert "日语直播同传翻译" in app.prompt_text.get("1.0", "end-1c")
         assert app.var_api_key.get() == ""
@@ -106,6 +107,7 @@ def test_settings_app_saves_local_profile_without_api_key(tmp_path, monkeypatch)
         app = SettingsApp(root, base_dir=tmp_path)
         app.var_model_profile.set("Hunyuan-MT-7B（本地）")
         app.var_context.set("5")
+        app.var_temperature.set("0.2")
         app.var_api_key.set("")
         app.save(quiet=True)
     finally:
@@ -114,6 +116,7 @@ def test_settings_app_saves_local_profile_without_api_key(tmp_path, monkeypatch)
     assert "翻译模型 = hunyuan" in ini_text
     assert "上下文轮数 = 3" in ini_text
     assert "本地上下文轮数 = 5" in ini_text
+    assert "温度 = 0.2" in ini_text
 
 
 def test_settings_app_room_combo_lists_history_and_glossaries(tmp_path):

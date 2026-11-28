@@ -224,6 +224,15 @@ def test_user_ini_overrides_prompt_context_and_energy_percent(tmp_path):
     assert cfg["translation"]["context_turns"] == 5
 
 
+def test_user_ini_overrides_temperature(tmp_path):
+    ini = """
+[翻译]
+温度 = 0.2
+"""
+    cfg = load_config(prepare(tmp_path, ini))
+    assert cfg["translation"]["temperature"] == pytest.approx(0.2)
+
+
 def test_user_ini_selects_hunyuan_profile(tmp_path):
     ini = """
 [翻译]

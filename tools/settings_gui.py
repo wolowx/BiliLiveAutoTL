@@ -52,6 +52,7 @@ from src.settings_store import (  # noqa: E402
 _TRUE = {"是", "true", "1", "yes", "on", "开"}
 _FALSE = {"否", "false", "0", "no", "off", "关"}
 _FONT = ("Microsoft YaHei UI", 10)
+_HINT_FONT = ("Microsoft YaHei UI", 9)
 _MODE_ADAPTIVE = "自适应（推荐）"
 _MODE_FIXED = "固定百分比"
 _MODE_LABELS = {"adaptive": _MODE_ADAPTIVE, "fixed": _MODE_FIXED}
@@ -208,6 +209,9 @@ class SettingsApp(ttk.Frame):
             DEFAULTS["translation"]["local_context_turns"]
         )
         self._active_profile = "deepseek"
+        self.var_temperature = tk.StringVar(
+            value=_fmt_number(DEFAULTS["translation"]["temperature"])
+        )
         self.var_api_key = tk.StringVar(value="")
         self.var_show_key = tk.BooleanVar(value=False)
         self.account_text = tk.StringVar(value="读取中…")
@@ -348,6 +352,7 @@ class SettingsApp(ttk.Frame):
             room_frame,
             text="（可直接输入，或下拉选择用过的直播间）",
             foreground="#666",
+            font=_HINT_FONT,
         ).pack(side="left", padx=6)
         ttk.Checkbutton(
             tab,
@@ -409,6 +414,7 @@ class SettingsApp(ttk.Frame):
                 "不勾选预加载时，开播后才加载模型，等待期间更省显存。"
             ),
             foreground="#666",
+            font=_HINT_FONT,
             wraplength=600,
             justify="left",
         ).grid(row=4, column=0, columnspan=4, sticky="w", pady=(4, 0))
@@ -438,6 +444,7 @@ class SettingsApp(ttk.Frame):
                 "请先关闭正在运行的 DanmakuBot.bat。"
             ),
             foreground="#666",
+            font=_HINT_FONT,
             wraplength=620,
             justify="left",
         ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 0))
@@ -449,6 +456,7 @@ class SettingsApp(ttk.Frame):
                 "保存后点击底部“启动机器人”即可运行。"
             ),
             foreground="#666",
+            font=_HINT_FONT,
             wraplength=620,
             justify="left",
         ).grid(row=4, column=0, columnspan=2, sticky="w", pady=(12, 0))
@@ -469,7 +477,7 @@ class SettingsApp(ttk.Frame):
         ttk.Entry(interval, textvariable=self.var_interval_max, width=8).pack(
             side="left"
         )
-        ttk.Label(interval, text="（随机）", foreground="#666").pack(
+        ttk.Label(interval, text="（随机）", foreground="#666", font=_HINT_FONT).pack(
             side="left", padx=6
         )
         ttk.Label(
@@ -479,6 +487,7 @@ class SettingsApp(ttk.Frame):
                 "译文快慢主要看下方“断句速度”的“最长一句/句末停顿”。"
             ),
             foreground="#666",
+            font=_HINT_FONT,
             wraplength=600,
             justify="left",
         ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, 4))
@@ -523,6 +532,7 @@ class SettingsApp(ttk.Frame):
                 "（默认 9 秒，想更快可试 5~6 秒）。"
             ),
             foreground="#666",
+            font=_HINT_FONT,
             wraplength=600,
             justify="left",
         ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(4, 0))
@@ -533,6 +543,7 @@ class SettingsApp(ttk.Frame):
                 "（默认 0.8 秒，可试 0.5~0.6 秒）。"
             ),
             foreground="#666",
+            font=_HINT_FONT,
             wraplength=600,
             justify="left",
         ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(4, 0))
@@ -549,7 +560,7 @@ class SettingsApp(ttk.Frame):
         ttk.Entry(symbols, textvariable=self.var_suffix, width=6).pack(
             side="left"
         )
-        ttk.Label(symbols, text="（留空 = 不加）", foreground="#666").pack(
+        ttk.Label(symbols, text="（留空 = 不加）", foreground="#666", font=_HINT_FONT).pack(
             side="left", padx=6
         )
 
@@ -567,7 +578,7 @@ class SettingsApp(ttk.Frame):
             lengths, from_=1, to=40, textvariable=self.var_max_len, width=5
         ).pack(side="left", padx=4)
         ttk.Label(
-            lengths, text="（B站上限 40，含前后缀）", foreground="#666"
+            lengths, text="（B站上限 40，含前后缀）", foreground="#666", font=_HINT_FONT
         ).pack(side="left", padx=6)
 
         ttk.Checkbutton(
@@ -608,6 +619,7 @@ class SettingsApp(ttk.Frame):
                 "自带限幅防削波。0 = 不放大。"
             ),
             foreground="#666",
+            font=_HINT_FONT,
             wraplength=600,
             justify="left",
         ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 0))
@@ -639,6 +651,7 @@ class SettingsApp(ttk.Frame):
                 "不重新录制，也不会中断翻译。"
             ),
             foreground="#666",
+            font=_HINT_FONT,
             wraplength=600,
             justify="left",
         ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(4, 0))
@@ -661,7 +674,7 @@ class SettingsApp(ttk.Frame):
         )
         self.probe_cancel.grid(row=0, column=1, padx=(8, 0))
         self.probe_status = ttk.Label(
-            result_frame, text="尚未测量", foreground="#666"
+            result_frame, text="尚未测量", foreground="#666", font=_HINT_FONT
         )
         self.probe_status.grid(row=1, column=0, sticky="w", pady=(4, 0))
         probe_text_frame = ttk.Frame(result_frame)
@@ -702,7 +715,7 @@ class SettingsApp(ttk.Frame):
             width=18,
         ).pack(side="left", padx=(8, 0))
         self.vad_mode_hint = ttk.Label(
-            mode_frame, text="", foreground="#666"
+            mode_frame, text="", foreground="#666", font=_HINT_FONT
         )
         self.vad_mode_hint.pack(side="left", padx=8)
 
@@ -748,6 +761,7 @@ class SettingsApp(ttk.Frame):
                 "换直播间通常不用重调；BGM 和人声一样响时能量检测无解。"
             ),
             foreground="#666",
+            font=_HINT_FONT,
             wraplength=600,
             justify="left",
         ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(4, 0))
@@ -789,6 +803,7 @@ class SettingsApp(ttk.Frame):
                 "固定模式跨直播间可能需要重新调，建议优先用自适应。"
             ),
             foreground="#666",
+            font=_HINT_FONT,
             wraplength=600,
             justify="left",
         ).grid(row=2, column=0, sticky="w", pady=(4, 0))
@@ -797,7 +812,7 @@ class SettingsApp(ttk.Frame):
     def _build_translation_tab(self) -> None:
         tab = self._new_tab("翻译")
         tab.columnconfigure(1, weight=1)
-        tab.rowconfigure(6, weight=1)
+        tab.rowconfigure(7, weight=1)
 
         ttk.Label(tab, text="翻译模型").grid(
             row=0, column=0, sticky="w", pady=4
@@ -811,7 +826,8 @@ class SettingsApp(ttk.Frame):
         )
         self.profile_combo.grid(row=0, column=1, sticky="w", pady=4)
         self.profile_hint = ttk.Label(
-            tab, text="", foreground="#666", wraplength=620, justify="left"
+            tab, text="", foreground="#666", wraplength=620, justify="left",
+            font=_HINT_FONT,
         )
         self.profile_hint.grid(
             row=1, column=0, columnspan=2, sticky="w", pady=(0, 4)
@@ -835,14 +851,34 @@ class SettingsApp(ttk.Frame):
         )
         self.context_spin.pack(side="left")
         ttk.Label(
-            context, text="（0 = 不带上下文）", foreground="#666"
+            context, text="（0 = 不带上下文）", foreground="#666", font=_HINT_FONT
+        ).pack(side="left", padx=6)
+
+        ttk.Label(tab, text="温度").grid(
+            row=4, column=0, sticky="w", pady=4
+        )
+        temp_frame = ttk.Frame(tab)
+        temp_frame.grid(row=4, column=1, sticky="w", pady=4)
+        ttk.Spinbox(
+            temp_frame,
+            from_=0,
+            to=2,
+            increment=0.1,
+            textvariable=self.var_temperature,
+            width=8,
+        ).pack(side="left")
+        ttk.Label(
+            temp_frame,
+            text="（越低越稳定，翻译建议 0.2~0.3）",
+            foreground="#666",
+            font=_HINT_FONT,
         ).pack(side="left", padx=6)
 
         ttk.Label(tab, text="API Key").grid(
-            row=4, column=0, sticky="w", pady=4
+            row=5, column=0, sticky="w", pady=4
         )
         key_frame = ttk.Frame(tab)
-        key_frame.grid(row=4, column=1, sticky="ew", pady=4)
+        key_frame.grid(row=5, column=1, sticky="ew", pady=4)
         key_frame.columnconfigure(0, weight=1)
         self.key_entry = ttk.Entry(
             key_frame, textvariable=self.var_api_key, show="*"
@@ -864,12 +900,13 @@ class SettingsApp(ttk.Frame):
                 "DEEPSEEK_API_KEY（如果设置了）。"
             ),
             foreground="#666",
+            font=_HINT_FONT,
             wraplength=620,
             justify="left",
-        ).grid(row=5, column=0, columnspan=2, sticky="w", pady=(0, 8))
+        ).grid(row=6, column=0, columnspan=2, sticky="w", pady=(0, 8))
 
         prompt_frame = ttk.LabelFrame(tab, text="提示词", padding=8)
-        prompt_frame.grid(row=6, column=0, columnspan=2, sticky="nsew")
+        prompt_frame.grid(row=7, column=0, columnspan=2, sticky="nsew")
         prompt_frame.columnconfigure(0, weight=1)
         prompt_frame.rowconfigure(1, weight=1)
         header = ttk.Frame(prompt_frame)
@@ -904,6 +941,7 @@ class SettingsApp(ttk.Frame):
                 "换房间号后保存时会询问写到哪个文件。"
             ),
             foreground="#666",
+            font=_HINT_FONT,
             wraplength=620,
             justify="left",
         ).grid(row=1, column=0, sticky="w", pady=(4, 6))
@@ -923,7 +961,8 @@ class SettingsApp(ttk.Frame):
         self.glossary_text.configure(yscrollcommand=scroll.set)
 
         self.glossary_hint = ttk.Label(
-            tab, text="", foreground="#b26a00", wraplength=620, justify="left"
+            tab, text="", foreground="#b26a00", wraplength=620, justify="left",
+            font=_HINT_FONT,
         )
         self.glossary_hint.grid(row=3, column=0, sticky="w", pady=(6, 0))
 
@@ -1074,6 +1113,14 @@ class SettingsApp(ttk.Frame):
             if self._active_profile == "hunyuan"
             else self._deepseek_context
         )
+        self.var_temperature.set(
+            _fmt_number(
+                _safe_float(
+                    translation.get("温度"),
+                    DEFAULTS["translation"]["temperature"],
+                )
+            )
+        )
 
         try:
             ensure_file(
@@ -1181,6 +1228,7 @@ class SettingsApp(ttk.Frame):
             "model_profile": self._profile_value(),
             "context_turns": self._deepseek_context,
             "local_context_turns": self._local_context,
+            "temperature": self.var_temperature.get().strip(),
             "api_key": self.var_api_key.get(),
             "prompt": self.prompt_text.get("1.0", "end-1c"),
             "glossary": self.glossary_text.get("1.0", "end-1c"),
@@ -1725,6 +1773,7 @@ class SettingsApp(ttk.Frame):
                     f"/{self.probe_seconds} 秒"
                 ),
                 foreground="#666",
+                font=_HINT_FONT,
             )
             self.probe_job = self.after(250, self._poll_probe)
             return
@@ -1910,6 +1959,7 @@ class SettingsApp(ttk.Frame):
         self.probe_status.configure(
             text=f"正在测量直播间 {room}：0/{seconds} 秒",
             foreground="#666",
+            font=_HINT_FONT,
         )
         self._set_probe_result("测量中…\n结果会自动填入下方设置。")
         self.measure_button.state(["disabled"])
@@ -1990,6 +2040,7 @@ class SettingsApp(ttk.Frame):
             "model_profile": self._profile_value(),
             "context_turns": self._deepseek_context,
             "local_context_turns": self._local_context,
+            "temperature": self.var_temperature.get().strip(),
             "api_key": self.var_api_key.get(),
         }
         try:
@@ -2077,6 +2128,7 @@ class SettingsApp(ttk.Frame):
             ),
             ("翻译", "上下文轮数"): str(parsed["context_turns"]),
             ("翻译", "本地上下文轮数"): str(parsed["local_context_turns"]),
+            ("翻译", "温度"): _fmt_number(parsed["temperature"]),
         }
         try:
             update_ini(self.ini_path, updates)

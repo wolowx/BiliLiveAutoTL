@@ -377,6 +377,10 @@ def parse_settings(raw: dict) -> dict:
     if not 0 <= local_context_turns <= 20:
         raise SettingsError("本地上下文轮数 必须在 0~20 之间")
 
+    temperature = _float_value(raw, "temperature", "温度", 0.3)
+    if not 0 <= temperature <= 2:
+        raise SettingsError("温度 必须在 0~2 之间")
+
     model_profile = _model_profile_value(raw, "model_profile", "翻译模型")
     model = _text(raw, "model")
     if not model and model_profile == "deepseek":
@@ -407,6 +411,7 @@ def parse_settings(raw: dict) -> dict:
         "model_profile": model_profile,
         "context_turns": context_turns,
         "local_context_turns": local_context_turns,
+        "temperature": temperature,
         "api_key": _text(raw, "api_key"),
     }
 
