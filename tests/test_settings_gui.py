@@ -84,6 +84,8 @@ def test_settings_app_model_profile_switch_keeps_context_editable(tmp_path):
         app.var_context.set("6")
         app.var_model_profile.set("DeepSeek（云端）")
         assert app._profile_value() == "deepseek"
+        assert app.var_context.get() == "3"
+        app.var_model_profile.set("Hunyuan-MT-7B（本地）")
         assert app.var_context.get() == "6"
     finally:
         root.destroy()
@@ -103,6 +105,7 @@ def test_settings_app_saves_local_profile_without_api_key(tmp_path, monkeypatch)
     try:
         app = SettingsApp(root, base_dir=tmp_path)
         app.var_model_profile.set("Hunyuan-MT-7B（本地）")
+        app.var_context.set("5")
         app.var_api_key.set("")
         app.save()
     finally:
@@ -110,6 +113,7 @@ def test_settings_app_saves_local_profile_without_api_key(tmp_path, monkeypatch)
     ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
     assert "翻译模型 = hunyuan" in ini_text
     assert "上下文轮数 = 3" in ini_text
+    assert "本地上下文轮数 = 5" in ini_text
 
 
 def test_settings_app_room_combo_lists_history_and_glossaries(tmp_path):

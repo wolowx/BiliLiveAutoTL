@@ -201,6 +201,13 @@ class SettingsApp(ttk.Frame):
         self.var_context = tk.StringVar(
             value=str(DEFAULTS["translation"]["context_turns"])
         )
+        self._deepseek_context = str(
+            DEFAULTS["translation"]["context_turns"]
+        )
+        self._local_context = str(
+            DEFAULTS["translation"]["local_context_turns"]
+        )
+        self._active_profile = "deepseek"
         self.var_api_key = tk.StringVar(value="")
         self.var_show_key = tk.BooleanVar(value=False)
         self.account_text = tk.StringVar(value="读取中…")
@@ -1047,15 +1054,25 @@ class SettingsApp(ttk.Frame):
                 "翻译模型", DEFAULTS["translation"]["model_profile"]
             )
         )
+        self._active_profile = self._profile_value()
         self.var_model.set(
             str(translation.get("模型", DEFAULTS["translation"]["model"]))
         )
-        self.var_context.set(
-            str(
-                translation.get(
-                    "上下文轮数", DEFAULTS["translation"]["context_turns"]
-                )
+        self._deepseek_context = str(
+            translation.get(
+                "上下文轮数", DEFAULTS["translation"]["context_turns"]
             )
+        )
+        self._local_context = str(
+            translation.get(
+                "本地上下文轮数",
+                DEFAULTS["translation"]["local_context_turns"],
+            )
+        )
+        self.var_context.set(
+            self._local_context
+            if self._active_profile == "hunyuan"
+            else self._deepseek_context
         )
 
         try:
@@ -1130,7 +1147,15 @@ class SettingsApp(ttk.Frame):
         self.load_ok = True
 
     # ---------------------------------------------------------------- 辅助
+    def _sync_context_values(self) -> None:
+        text = self.var_context.get().strip()
+        if self._profile_value() == "hunyuan":
+            self._local_context = text
+        else:
+            self._deepseek_context = text
+
     def _collect(self) -> dict:
+        self._sync_context_values()
         return {
             "room_id": self.var_room.get().strip(),
             "dry_run": bool(self.var_dry.get()),
@@ -1154,7 +1179,8 @@ class SettingsApp(ttk.Frame):
             "silence_seconds": self.var_silence.get().strip(),
             "model": self.var_model.get().strip(),
             "model_profile": self._profile_value(),
-            "context_turns": self.var_context.get().strip(),
+            "context_turns": self._deepseek_context,
+            "local_context_turns": self._local_context,
             "api_key": self.var_api_key.get(),
             "prompt": self.prompt_text.get("1.0", "end-1c"),
             "glossary": self.glossary_text.get("1.0", "end-1c"),
@@ -1210,14 +1236,29 @@ class SettingsApp(ttk.Frame):
     def _on_model_profile_changed(self) -> None:
         if self.loading or not hasattr(self, "model_entry"):
             return
-        local = self._profile_value() == "hunyuan"
+        new_profile = self._profile_value()
+        old_profile = getattr(self, "_active_profile", new_profile)
+        if new_profile != old_profile:
+            if old_profile == "hunyuan":
+                self._local_context = self.var_context.get().strip()
+            else:
+                self._deepseek_context = self.var_context.get().strip()
+            self.var_context.set(
+                self._local_context
+                if new_profile == "hunyuan"
+                else self._deepseek_context
+            )
+            self._active_profile = new_profile
+
+        local = new_profile == "hunyuan"
         for widget in (self.model_entry, self.key_entry):
             self._set_widget_enabled(widget, not local)
         if local:
             self.profile_hint.configure(
                 text=(
                     "本地 Ollama：hunyuan-mt-7b:q5_k_m；"
-                    "启动机器人时会自动启动 Ollama。上下文轮数同样生效，"
+                    "启动机器人时会自动启动 Ollama。"
+                    "上下文轮数会分别记住，"
                     "模型名称和 Key 仅供 DeepSeek 使用"
                 )
             )
@@ -1923,6 +1964,7 @@ class SettingsApp(ttk.Frame):
                 "请稍候", "扫码窗口还在运行，请完成后再保存。", parent=self
             )
             return
+        self._sync_context_values()
         raw = {
             "room_id": self.var_room.get(),
             "dry_run": self.var_dry.get(),
@@ -1946,7 +1988,8 @@ class SettingsApp(ttk.Frame):
             "silence_seconds": self.var_silence.get(),
             "model": self.var_model.get(),
             "model_profile": self._profile_value(),
-            "context_turns": self.var_context.get(),
+            "context_turns": self._deepseek_context,
+            "local_context_turns": self._local_context,
             "api_key": self.var_api_key.get(),
         }
         try:
@@ -2033,6 +2076,7 @@ class SettingsApp(ttk.Frame):
                 self.prompt_path, self.base_dir
             ),
             ("翻译", "上下文轮数"): str(parsed["context_turns"]),
+            ("翻译", "本地上下文轮数"): str(parsed["local_context_turns"]),
         }
         try:
             update_ini(self.ini_path, updates)

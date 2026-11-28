@@ -243,6 +243,7 @@ def valid_raw(**overrides):
         "model": "deepseek-flash",
         "model_profile": "deepseek",
         "context_turns": "3",
+        "local_context_turns": "4",
         "api_key": "sk-test",
     }
     raw.update(overrides)
@@ -270,6 +271,7 @@ def test_parse_settings_returns_typed_values():
     assert parsed["max_speech_seconds"] == pytest.approx(6.0)
     assert parsed["silence_seconds"] == pytest.approx(0.5)
     assert parsed["context_turns"] == 3
+    assert parsed["local_context_turns"] == 4
     assert parsed["api_key"] == "sk-test"
     assert parsed["model_profile"] == "deepseek"
 

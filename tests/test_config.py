@@ -229,6 +229,7 @@ def test_user_ini_selects_hunyuan_profile(tmp_path):
 [翻译]
 翻译模型 = hunyuan
 上下文轮数 = 5
+本地上下文轮数 = 4
 """
     cfg = load_config(prepare(tmp_path, ini))
     t = cfg["translation"]
@@ -237,7 +238,8 @@ def test_user_ini_selects_hunyuan_profile(tmp_path):
     assert t["api_key"] == "ollama"
     assert t["model"] == "hunyuan-mt-7b:q5_k_m"
     assert t["thinking_style"] == "off"
-    assert t["context_turns"] == 5
+    assert t["context_turns"] == 4
+    assert t["local_context_turns"] == 4
     assert t["timeout_seconds"] >= 20
 
 
@@ -247,12 +249,14 @@ def test_user_ini_deepseek_profile_keeps_custom_values(tmp_path):
 翻译模型 = deepseek
 模型 = deepseek-chat
 上下文轮数 = 7
+本地上下文轮数 = 4
 """
     cfg = load_config(prepare(tmp_path, ini))
     t = cfg["translation"]
     assert t["model_profile"] == "deepseek"
     assert t["model"] == "deepseek-chat"
     assert t["context_turns"] == 7
+    assert t["local_context_turns"] == 4
     assert t["api_base"] == "https://api.deepseek.com"
 
 

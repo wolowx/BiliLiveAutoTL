@@ -371,6 +371,12 @@ def parse_settings(raw: dict) -> dict:
     if not 0 <= context_turns <= 20:
         raise SettingsError("上下文轮数 必须在 0~20 之间")
 
+    local_context_turns = _int_value(
+        raw, "local_context_turns", "本地上下文轮数", 3
+    )
+    if not 0 <= local_context_turns <= 20:
+        raise SettingsError("本地上下文轮数 必须在 0~20 之间")
+
     model_profile = _model_profile_value(raw, "model_profile", "翻译模型")
     model = _text(raw, "model")
     if not model and model_profile == "deepseek":
@@ -400,6 +406,7 @@ def parse_settings(raw: dict) -> dict:
         "model": model,
         "model_profile": model_profile,
         "context_turns": context_turns,
+        "local_context_turns": local_context_turns,
         "api_key": _text(raw, "api_key"),
     }
 

@@ -77,6 +77,7 @@ DEFAULTS: dict = {
         "model": "deepseek-flash",
         "timeout_seconds": 15,
         "context_turns": 3,
+        "local_context_turns": 3,
         "max_tokens": 512,
         "temperature": 0.3,
         "thinking_style": "deepseek",
@@ -154,6 +155,7 @@ USER_SETTING_MAP: dict[str, tuple[str, str, type]] = {
     "音量增益": ("audio", "gain_db", float),
     "提示词": ("translation", "system_prompt", str),
     "上下文轮数": ("translation", "context_turns", int),
+    "本地上下文轮数": ("translation", "local_context_turns", int),
     "模型": ("translation", "model", str),
     "翻译模型": ("translation", "model_profile", str),
 }
@@ -312,6 +314,7 @@ def _apply_translation_profile(cfg: dict) -> None:
         return
 
     translation.update(TRANSLATION_PROFILES["hunyuan"])
+    translation["context_turns"] = translation.get("local_context_turns", 3)
     try:
         timeout = float(translation.get("timeout_seconds", 20))
     except (TypeError, ValueError):
@@ -432,6 +435,14 @@ def validate_config(cfg: dict) -> None:
         raise ConfigError("上下文轮数", "必须填整数")
     if not 0 <= context_turns <= 20:
         raise ConfigError("上下文轮数", "必须在 0~20 之间")
+
+    local_context = (cfg.get("translation") or {}).get(
+        "local_context_turns", 3
+    )
+    if isinstance(local_context, bool) or not isinstance(local_context, int):
+        raise ConfigError("本地上下文轮数", "必须填整数")
+    if not 0 <= local_context <= 20:
+        raise ConfigError("本地上下文轮数", "必须在 0~20 之间")
 
     energy_threshold = _require_number(
         cfg, "vad", "energy_threshold", "能量阈值百分比"
