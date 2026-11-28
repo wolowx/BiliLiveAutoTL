@@ -224,13 +224,14 @@ def test_user_ini_overrides_prompt_context_and_energy_percent(tmp_path):
     assert cfg["translation"]["context_turns"] == 5
 
 
-def test_user_ini_overrides_temperature(tmp_path):
+def test_user_ini_temperature_only_applies_to_local(tmp_path):
     ini = """
 [翻译]
 温度 = 0.2
 """
     cfg = load_config(prepare(tmp_path, ini))
-    assert cfg["translation"]["temperature"] == pytest.approx(0.2)
+    assert cfg["translation"]["local_temperature"] == pytest.approx(0.2)
+    assert cfg["translation"]["temperature"] == pytest.approx(0.3)
 
 
 def test_user_ini_selects_hunyuan_profile(tmp_path):
@@ -239,6 +240,7 @@ def test_user_ini_selects_hunyuan_profile(tmp_path):
 翻译模型 = hunyuan
 上下文轮数 = 5
 本地上下文轮数 = 4
+温度 = 0.2
 """
     cfg = load_config(prepare(tmp_path, ini))
     t = cfg["translation"]
@@ -249,6 +251,7 @@ def test_user_ini_selects_hunyuan_profile(tmp_path):
     assert t["thinking_style"] == "off"
     assert t["context_turns"] == 4
     assert t["local_context_turns"] == 4
+    assert t["temperature"] == pytest.approx(0.2)
     assert t["timeout_seconds"] >= 20
 
 
@@ -259,6 +262,7 @@ def test_user_ini_deepseek_profile_keeps_custom_values(tmp_path):
 模型 = deepseek-chat
 上下文轮数 = 7
 本地上下文轮数 = 4
+温度 = 0.2
 """
     cfg = load_config(prepare(tmp_path, ini))
     t = cfg["translation"]
@@ -266,6 +270,8 @@ def test_user_ini_deepseek_profile_keeps_custom_values(tmp_path):
     assert t["model"] == "deepseek-chat"
     assert t["context_turns"] == 7
     assert t["local_context_turns"] == 4
+    assert t["local_temperature"] == pytest.approx(0.2)
+    assert t["temperature"] == pytest.approx(0.3)
     assert t["api_base"] == "https://api.deepseek.com"
 
 

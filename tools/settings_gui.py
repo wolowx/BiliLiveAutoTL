@@ -51,8 +51,8 @@ from src.settings_store import (  # noqa: E402
 
 _TRUE = {"是", "true", "1", "yes", "on", "开"}
 _FALSE = {"否", "false", "0", "no", "off", "关"}
-_FONT = ("Microsoft YaHei UI", 10)
-_HINT_FONT = ("Microsoft YaHei UI", 9)
+_FONT = ("仿宋", 10)
+_HINT_FONT = ("仿宋", 9)
 _MODE_ADAPTIVE = "自适应（推荐）"
 _MODE_FIXED = "固定百分比"
 _MODE_LABELS = {"adaptive": _MODE_ADAPTIVE, "fixed": _MODE_FIXED}
@@ -227,7 +227,7 @@ class SettingsApp(ttk.Frame):
             anchor="w",
             padx=12,
             pady=8,
-            font=("Microsoft YaHei UI", 10, "bold"),
+            font=("仿宋", 10, "bold"),
         )
         self.banner.grid(row=0, column=0, sticky="ew", pady=(0, 8))
 
@@ -594,7 +594,7 @@ class SettingsApp(ttk.Frame):
         ttk.Label(
             tab,
             text="检测方式：能量检测（自适应推荐，适合有游戏 BGM 的直播）",
-            font=("Microsoft YaHei UI", 10, "bold"),
+            font=("仿宋", 10, "bold"),
         ).grid(row=0, column=0, sticky="w", pady=(0, 8))
 
         audio_frame = ttk.LabelFrame(tab, text="音频输入", padding=8)
@@ -859,17 +859,18 @@ class SettingsApp(ttk.Frame):
         )
         temp_frame = ttk.Frame(tab)
         temp_frame.grid(row=4, column=1, sticky="w", pady=4)
-        ttk.Spinbox(
+        self.temperature_spin = ttk.Spinbox(
             temp_frame,
             from_=0,
             to=2,
             increment=0.1,
             textvariable=self.var_temperature,
             width=8,
-        ).pack(side="left")
+        )
+        self.temperature_spin.pack(side="left")
         ttk.Label(
             temp_frame,
-            text="（越低越稳定，翻译建议 0.2~0.3）",
+            text="（仅本地模型可调，越低越稳定）",
             foreground="#666",
             font=_HINT_FONT,
         ).pack(side="left", padx=6)
@@ -884,15 +885,17 @@ class SettingsApp(ttk.Frame):
             key_frame, textvariable=self.var_api_key, show="*"
         )
         self.key_entry.grid(row=0, column=0, sticky="ew")
-        ttk.Checkbutton(
+        self.show_key_check = ttk.Checkbutton(
             key_frame,
             text="显示",
             variable=self.var_show_key,
             command=self._toggle_key,
-        ).grid(row=0, column=1, padx=6)
-        ttk.Button(key_frame, text="清除", command=self._clear_key).grid(
-            row=0, column=2
         )
+        self.show_key_check.grid(row=0, column=1, padx=6)
+        self.clear_key_button = ttk.Button(
+            key_frame, text="清除", command=self._clear_key
+        )
+        self.clear_key_button.grid(row=0, column=2)
         ttk.Label(
             tab,
             text=(
@@ -1299,8 +1302,14 @@ class SettingsApp(ttk.Frame):
             self._active_profile = new_profile
 
         local = new_profile == "hunyuan"
-        for widget in (self.model_entry, self.key_entry):
+        for widget in (
+            self.model_entry,
+            self.key_entry,
+            self.show_key_check,
+            self.clear_key_button,
+        ):
             self._set_widget_enabled(widget, not local)
+        self._set_widget_enabled(self.temperature_spin, local)
         if local:
             self.profile_hint.configure(
                 text=(
@@ -1312,7 +1321,7 @@ class SettingsApp(ttk.Frame):
             )
         else:
             self.profile_hint.configure(
-                text="云端 DeepSeek，使用下面的模型名称和 API Key"
+                text="云端 DeepSeek，使用下面的模型名称和 API Key；温度仅本地模型可调"
             )
 
     def _set_widget_enabled(self, widget, enabled: bool) -> None:

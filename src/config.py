@@ -80,6 +80,7 @@ DEFAULTS: dict = {
         "local_context_turns": 3,
         "max_tokens": 512,
         "temperature": 0.3,
+        "local_temperature": 0.3,
         "thinking_style": "deepseek",
         "auth_error_is_fatal": True,
         "failure_cooldown_seconds": 60,
@@ -156,7 +157,7 @@ USER_SETTING_MAP: dict[str, tuple[str, str, type]] = {
     "提示词": ("translation", "system_prompt", str),
     "上下文轮数": ("translation", "context_turns", int),
     "本地上下文轮数": ("translation", "local_context_turns", int),
-    "温度": ("translation", "temperature", float),
+    "温度": ("translation", "local_temperature", float),
     "模型": ("translation", "model", str),
     "翻译模型": ("translation", "model_profile", str),
 }
@@ -316,6 +317,7 @@ def _apply_translation_profile(cfg: dict) -> None:
 
     translation.update(TRANSLATION_PROFILES["hunyuan"])
     translation["context_turns"] = translation.get("local_context_turns", 3)
+    translation["temperature"] = translation.get("local_temperature", 0.3)
     try:
         timeout = float(translation.get("timeout_seconds", 20))
     except (TypeError, ValueError):
@@ -452,6 +454,16 @@ def validate_config(cfg: dict) -> None:
         raise ConfigError("温度", "必须填数字")
     if not 0 <= float(temperature) <= 2:
         raise ConfigError("温度", "必须在 0~2 之间")
+
+    local_temperature = (cfg.get("translation") or {}).get(
+        "local_temperature", 0.3
+    )
+    if isinstance(local_temperature, bool) or not isinstance(
+        local_temperature, (int, float)
+    ):
+        raise ConfigError("本地温度", "必须填数字")
+    if not 0 <= float(local_temperature) <= 2:
+        raise ConfigError("本地温度", "必须在 0~2 之间")
 
     energy_threshold = _require_number(
         cfg, "vad", "energy_threshold", "能量阈值百分比"
