@@ -51,8 +51,8 @@ from src.settings_store import (  # noqa: E402
 
 _TRUE = {"是", "true", "1", "yes", "on", "开"}
 _FALSE = {"否", "false", "0", "no", "off", "关"}
-_FONT = ("仿宋", 10)
-_HINT_FONT = ("仿宋", 9)
+_FONT = ("Microsoft YaHei UI", 10)
+_HINT_FONT = ("Microsoft YaHei UI", 9)
 _MODE_ADAPTIVE = "自适应（推荐）"
 _MODE_FIXED = "固定百分比"
 _MODE_LABELS = {"adaptive": _MODE_ADAPTIVE, "fixed": _MODE_FIXED}
@@ -227,7 +227,7 @@ class SettingsApp(ttk.Frame):
             anchor="w",
             padx=12,
             pady=8,
-            font=("仿宋", 10, "bold"),
+            font=("Microsoft YaHei UI", 10, "bold"),
         )
         self.banner.grid(row=0, column=0, sticky="ew", pady=(0, 8))
 
@@ -594,7 +594,7 @@ class SettingsApp(ttk.Frame):
         ttk.Label(
             tab,
             text="检测方式：能量检测（自适应推荐，适合有游戏 BGM 的直播）",
-            font=("仿宋", 10, "bold"),
+            font=("Microsoft YaHei UI", 10, "bold"),
         ).grid(row=0, column=0, sticky="w", pady=(0, 8))
 
         audio_frame = ttk.LabelFrame(tab, text="音频输入", padding=8)
