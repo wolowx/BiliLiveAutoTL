@@ -7,7 +7,12 @@ from pathlib import Path
 import pytest
 
 from src.config import ConfigError, load_config, redact_config
-from src.secret_store import write_custom_key, write_gemini_key
+from src.model_schemes import normalize_scheme, save_scheme_store
+from src.secret_store import (
+    write_custom_key,
+    write_gemini_key,
+    write_scheme_key,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -250,7 +255,7 @@ Gemini地址 = https://example.com/v1/
     assert t["api_base"] == "https://example.com/v1/"
     assert t["model"] == "gemini-3.5-flash"
     assert t["api_key"] == "gemini-test-key"
-    assert t["proxy"] == "http://127.0.0.1:7897"
+    assert t["proxy"] == ""
     assert t["thinking_style"] == "openai"
     assert t["timeout_seconds"] >= 30
 
@@ -547,3 +552,170 @@ def test_rejects_non_utf8_prompt_file(tmp_path):
     with pytest.raises(ConfigError) as exc:
         load_config(tmp_path)
     assert exc.value.field == "提示词"
+
+
+def write_schemes(tmp_path, schemes, active):
+    save_scheme_store(
+        tmp_path,
+        {"version": 1, "active": active, "schemes": schemes},
+    )
+
+
+def scheme(**overrides):
+    raw = {
+        "id": "silicon",
+        "name": "硅基流动",
+        "type": "openai",
+        "api_base": "https://api.siliconflow.cn/v1",
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "proxy": "",
+        "temperature": 0.2,
+        "context_turns": 7,
+        "thinking_style": "off",
+        "timeout_seconds": 45,
+    }
+    raw.update(overrides)
+    return normalize_scheme(raw)
+
+
+def test_scheme_store_overrides_legacy_profile(tmp_path):
+    ini = """
+[翻译]
+翻译模型 = deepseek
+模型 = legacy-model
+温度 = 0.9
+"""
+    base = prepare(tmp_path, ini)
+    write_schemes(base, [scheme()], "silicon")
+    write_scheme_key(base, "silicon", "sk-scheme")
+    cfg = load_config(base)
+    t = cfg["translation"]
+    assert t["scheme_id"] == "silicon"
+    assert t["scheme_name"] == "硅基流动"
+    assert t["scheme_type"] == "openai"
+    assert t["model_profile"] == "openai"
+    assert t["api_base"] == "https://api.siliconflow.cn/v1"
+    assert t["model"] == "deepseek-ai/DeepSeek-V4.1-Flash"
+    assert t["api_key"] == "sk-scheme"
+    assert t["proxy"] == ""
+    assert t["temperature"] == pytest.approx(0.2)
+    assert t["context_turns"] == 7
+    assert t["timeout_seconds"] == pytest.approx(45)
+
+
+def test_scheme_proxy_is_used_when_filled(tmp_path):
+    base = prepare(tmp_path, "# 空用户设置\n")
+    write_schemes(
+        base, [scheme(proxy="http://127.0.0.1:1080")], "silicon"
+    )
+    write_scheme_key(base, "silicon", "sk-scheme")
+    cfg = load_config(base)
+    assert cfg["translation"]["proxy"] == "http://127.0.0.1:1080"
+
+
+def test_scheme_empty_proxy_means_direct(tmp_path):
+    base = prepare(tmp_path, "# 空用户设置\n")
+    write_schemes(base, [scheme(proxy="")], "silicon")
+    write_scheme_key(base, "silicon", "sk-scheme")
+    cfg = load_config(base)
+    assert cfg["translation"]["proxy"] == ""
+
+
+def test_local_scheme_is_ollama_type_without_key(tmp_path):
+    base = prepare(tmp_path, "# 空用户设置\n")
+    write_schemes(
+        base,
+        [
+            scheme(
+                id="local",
+                name="本地 Hunyuan",
+                type="ollama",
+                api_base="http://127.0.0.1:11434/v1",
+                model="hunyuan-mt-7b:q5_k_m",
+                temperature=0.1,
+                context_turns=2,
+            )
+        ],
+        "local",
+    )
+    cfg = load_config(base)
+    t = cfg["translation"]
+    assert t["scheme_type"] == "ollama"
+    assert t["model_profile"] == "hunyuan"
+    assert t["api_key"] == "ollama"
+    assert t["api_base"] == "http://127.0.0.1:11434/v1"
+    assert t["model"] == "hunyuan-mt-7b:q5_k_m"
+    assert t["temperature"] == pytest.approx(0.1)
+    assert t["context_turns"] == 2
+    assert t["proxy"] == ""
+
+
+def test_ini_scheme_name_selects_saved_scheme(tmp_path):
+    ini = """
+[翻译]
+翻译方案 = 第二个
+"""
+    base = prepare(tmp_path, ini)
+    write_schemes(
+        base,
+        [
+            scheme(id="one", name="第一个"),
+            scheme(id="two", name="第二个", model="second-model"),
+        ],
+        "one",
+    )
+    write_scheme_key(base, "one", "sk-one")
+    write_scheme_key(base, "two", "sk-two")
+    cfg = load_config(base)
+    assert cfg["translation"]["scheme_id"] == "two"
+    assert cfg["translation"]["scheme_name"] == "第二个"
+    assert cfg["translation"]["model"] == "second-model"
+    assert cfg["translation"]["api_key"] == "sk-two"
+
+
+def test_ini_unknown_scheme_name_raises(tmp_path):
+    ini = """
+[翻译]
+翻译方案 = 不存在
+"""
+    base = prepare(tmp_path, ini)
+    write_schemes(base, [scheme()], "silicon")
+    write_scheme_key(base, "silicon", "sk-scheme")
+    with pytest.raises(ConfigError) as exc:
+        load_config(base)
+    assert exc.value.field == "翻译方案"
+
+
+def test_scheme_without_key_requires_key(tmp_path, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    base = prepare(tmp_path, "# 空用户设置\n")
+    write_schemes(base, [scheme()], "silicon")
+    with pytest.raises(ConfigError) as exc:
+        load_config(base)
+    assert exc.value.field == "translation.api_key"
+    assert "硅基流动" in exc.value.message
+
+
+def test_scheme_openai_key_can_come_from_environment(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-env")
+    base = prepare(tmp_path, "# 空用户设置\n")
+    write_schemes(base, [scheme()], "silicon")
+    cfg = load_config(base)
+    assert cfg["translation"]["api_key"] == "sk-env"
+
+
+def test_scheme_ignores_invalid_legacy_profile_fields(tmp_path):
+    ini = """
+[翻译]
+温度 = 9
+本地上下文轮数 = 99
+自定义温度 = 9
+"""
+    base = prepare(tmp_path, ini)
+    write_schemes(base, [scheme()], "silicon")
+    write_scheme_key(base, "silicon", "sk-scheme")
+    cfg = load_config(base)
+    assert cfg["translation"]["temperature"] == pytest.approx(0.2)
+    assert cfg["translation"]["context_turns"] == 7

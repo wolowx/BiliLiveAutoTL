@@ -16,6 +16,7 @@ import re
 import shutil
 from pathlib import Path
 
+from src.model_schemes import SchemeError, load_scheme_store, scheme_key
 from src.secret_store import read_custom_key, read_gemini_key
 
 log = logging.getLogger(__name__)
@@ -87,7 +88,7 @@ DEFAULTS: dict = {
         "gemini_api_base": (
             "https://generativelanguage.googleapis.com/v1beta/openai/"
         ),
-        "gemini_proxy": "http://127.0.0.1:7897",
+        "gemini_proxy": "",
         "custom_model": "gpt-4o-mini",
         "custom_api_base": "https://api.openai.com/v1",
         "custom_proxy": "",
@@ -188,6 +189,7 @@ USER_SETTING_MAP: dict[str, tuple[str, str, type]] = {
     "自定义代理": ("translation", "custom_proxy", str),
     "自定义温度": ("translation", "custom_temperature", float),
     "翻译模型": ("translation", "model_profile", str),
+    "翻译方案": ("translation", "scheme_name", str),
 }
 
 # 这些键在 INI 里填百分比，内部统一换算成 0~1 的小数。
@@ -361,9 +363,7 @@ def _apply_translation_profile(cfg: dict, base_dir: Path) -> None:
             "gemini_model", "gemini-3.5-flash"
         )
         translation["api_key"] = read_gemini_key(base_dir)
-        translation["proxy"] = translation.get(
-            "gemini_proxy", "http://127.0.0.1:7897"
-        )
+        translation["proxy"] = str(translation.get("gemini_proxy") or "")
         try:
             timeout = float(translation.get("timeout_seconds", 30))
         except (TypeError, ValueError):
@@ -401,6 +401,54 @@ def _apply_translation_profile(cfg: dict, base_dir: Path) -> None:
     except (TypeError, ValueError):
         timeout = 20.0
     translation["timeout_seconds"] = max(20.0, timeout)
+
+
+def _apply_scheme_profile(cfg: dict, base_dir: Path) -> bool:
+    """有翻译方案文件时，用方案覆盖全部连接参数；否则返回 False。"""
+    translation = cfg.setdefault("translation", {})
+    store = load_scheme_store(base_dir)
+    if store is None:
+        return False
+
+    schemes = store["schemes"]
+    requested = str(translation.get("scheme_name") or "").strip()
+    scheme = None
+    if requested:
+        for item in schemes:
+            if requested in (item.get("name"), item.get("id")):
+                scheme = item
+                break
+        if scheme is None:
+            raise ConfigError(
+                "翻译方案", f"找不到已保存的方案：{requested}"
+            )
+    if scheme is None:
+        for item in schemes:
+            if item.get("id") == store.get("active"):
+                scheme = item
+                break
+    if scheme is None:
+        scheme = schemes[0]
+
+    kind = str(scheme.get("type") or "openai")
+    translation["scheme_id"] = str(scheme.get("id") or "")
+    translation["scheme_name"] = str(scheme.get("name") or "")
+    translation["scheme_type"] = kind
+    translation["model_profile"] = "hunyuan" if kind == "ollama" else "openai"
+    translation["api_base"] = str(scheme.get("api_base") or "")
+    translation["model"] = str(scheme.get("model") or "")
+    translation["proxy"] = (
+        "" if kind == "ollama" else str(scheme.get("proxy") or "")
+    )
+    translation["temperature"] = scheme.get("temperature", 0.3)
+    translation["context_turns"] = scheme.get("context_turns", 3)
+    translation["thinking_style"] = scheme.get("thinking_style", "off")
+    translation["timeout_seconds"] = scheme.get("timeout_seconds", 30)
+    if kind == "ollama":
+        translation["api_key"] = "ollama"
+    else:
+        translation["api_key"] = scheme_key(base_dir, scheme)
+    return True
 
 
 def _read_utf8(path: Path, field: str) -> str:
@@ -490,6 +538,7 @@ def _require_number(cfg: dict, section: str, field: str, label: str) -> float:
 
 
 def validate_config(cfg: dict) -> None:
+    scheme_active = bool((cfg.get("translation") or {}).get("scheme_id"))
     room_id = cfg.get("room_id")
     if isinstance(room_id, bool) or not isinstance(room_id, int) or room_id <= 0:
         raise ConfigError("直播间号", "必须填正整数")
@@ -517,13 +566,16 @@ def validate_config(cfg: dict) -> None:
     if not 0 <= context_turns <= 20:
         raise ConfigError("上下文轮数", "必须在 0~20 之间")
 
-    local_context = (cfg.get("translation") or {}).get(
-        "local_context_turns", 3
-    )
-    if isinstance(local_context, bool) or not isinstance(local_context, int):
-        raise ConfigError("本地上下文轮数", "必须填整数")
-    if not 0 <= local_context <= 20:
-        raise ConfigError("本地上下文轮数", "必须在 0~20 之间")
+    if not scheme_active:
+        local_context = (cfg.get("translation") or {}).get(
+            "local_context_turns", 3
+        )
+        if isinstance(local_context, bool) or not isinstance(
+            local_context, int
+        ):
+            raise ConfigError("本地上下文轮数", "必须填整数")
+        if not 0 <= local_context <= 20:
+            raise ConfigError("本地上下文轮数", "必须在 0~20 之间")
 
     temperature = (cfg.get("translation") or {}).get("temperature", 0.3)
     if isinstance(temperature, bool) or not isinstance(
@@ -533,25 +585,26 @@ def validate_config(cfg: dict) -> None:
     if not 0 <= float(temperature) <= 2:
         raise ConfigError("温度", "必须在 0~2 之间")
 
-    local_temperature = (cfg.get("translation") or {}).get(
-        "local_temperature", 0.3
-    )
-    if isinstance(local_temperature, bool) or not isinstance(
-        local_temperature, (int, float)
-    ):
-        raise ConfigError("本地温度", "必须填数字")
-    if not 0 <= float(local_temperature) <= 2:
-        raise ConfigError("本地温度", "必须在 0~2 之间")
+    if not scheme_active:
+        local_temperature = (cfg.get("translation") or {}).get(
+            "local_temperature", 0.3
+        )
+        if isinstance(local_temperature, bool) or not isinstance(
+            local_temperature, (int, float)
+        ):
+            raise ConfigError("本地温度", "必须填数字")
+        if not 0 <= float(local_temperature) <= 2:
+            raise ConfigError("本地温度", "必须在 0~2 之间")
 
-    custom_temperature = (cfg.get("translation") or {}).get(
-        "custom_temperature", 0.3
-    )
-    if isinstance(custom_temperature, bool) or not isinstance(
-        custom_temperature, (int, float)
-    ):
-        raise ConfigError("自定义温度", "必须填数字")
-    if not 0 <= float(custom_temperature) <= 2:
-        raise ConfigError("自定义温度", "必须在 0~2 之间")
+        custom_temperature = (cfg.get("translation") or {}).get(
+            "custom_temperature", 0.3
+        )
+        if isinstance(custom_temperature, bool) or not isinstance(
+            custom_temperature, (int, float)
+        ):
+            raise ConfigError("自定义温度", "必须填数字")
+        if not 0 <= float(custom_temperature) <= 2:
+            raise ConfigError("自定义温度", "必须在 0~2 之间")
 
     energy_threshold = _require_number(
         cfg, "vad", "energy_threshold", "能量阈值百分比"
@@ -636,6 +689,12 @@ def validate_config(cfg: dict) -> None:
     translation = cfg.get("translation") or {}
     api_key = translation.get("api_key") or ""
     if not api_key:
+        if translation.get("scheme_type") == "openai":
+            name = translation.get("scheme_name") or "当前方案"
+            raise ConfigError(
+                "translation.api_key",
+                f"缺少「{name}」的 API Key：请在设置窗口填写",
+            )
         if translation.get("model_profile") == "gemini":
             raise ConfigError(
                 "translation.api_key",
@@ -705,11 +764,22 @@ def load_config(base_dir: Path) -> dict:
                 cfg.get("dry_run"),
             )
 
-    _apply_translation_profile(cfg, base_dir)
+    try:
+        scheme_applied = _apply_scheme_profile(cfg, base_dir)
+    except SchemeError as exc:
+        raise ConfigError("翻译方案", str(exc)) from exc
+    if not scheme_applied:
+        _apply_translation_profile(cfg, base_dir)
 
     translation = cfg.setdefault("translation", {})
     if not translation.get("api_key"):
-        if translation.get("model_profile") == "gemini":
+        if scheme_applied:
+            env_key = (
+                os.environ.get("OPENAI_API_KEY", "").strip()
+                if translation.get("scheme_type") == "openai"
+                else ""
+            )
+        elif translation.get("model_profile") == "gemini":
             env_key = (
                 os.environ.get("GEMINI_API_KEY", "")
                 or os.environ.get("GOOGLE_API_KEY", "")

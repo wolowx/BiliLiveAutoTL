@@ -59,7 +59,7 @@
     "local_temperature": 0.3,
     "gemini_model": "gemini-3.5-flash",
     "gemini_api_base": "https://generativelanguage.googleapis.com/v1beta/openai/",
-    "gemini_proxy": "http://127.0.0.1:7897",
+    "gemini_proxy": "",
     "custom_model": "gpt-4o-mini",
     "custom_api_base": "https://api.openai.com/v1",
     "custom_proxy": "",

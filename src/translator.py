@@ -52,12 +52,7 @@ class Translator:
         self.temperature = float(tcfg.get("temperature", 0.3))
         self.system_prompt = str(tcfg.get("system_prompt", "") or "")
         self.thinking_style = str(tcfg.get("thinking_style", "deepseek"))
-        self.profile = str(tcfg.get("model_profile", "deepseek"))
-        self.proxy = (
-            str(tcfg.get("proxy") or "")
-            if self.profile in ("gemini", "custom")
-            else ""
-        )
+        self.proxy = str(tcfg.get("proxy") or "").strip()
         self.extra_body = _thinking_disable_body(self.thinking_style)
         log.info("翻译模型：%s（%s）", self.model, self.api_base)
         if client is not None:

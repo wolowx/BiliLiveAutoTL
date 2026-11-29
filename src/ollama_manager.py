@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""本地翻译模型：按需启动/停止 Ollama（仅 model_profile=hunyuan 时使用）。"""
+"""本地翻译模型：按需启动/停止 Ollama（仅本地 Ollama 方案使用）。"""
 
 from __future__ import annotations
 

@@ -743,3 +743,36 @@ async def test_local_model_service_starts_hunyuan(monkeypatch):
     assert isinstance(manager, FakeManager)
     assert [event for event in events if event == "ensure"] == ["ensure"]
     assert events[0][0] == "init"
+
+
+async def test_local_model_service_starts_ollama_scheme(monkeypatch):
+    events = []
+
+    class FakeManager:
+        def __init__(self, cfg):
+            events.append("init")
+
+        async def ensure_running(self):
+            events.append("ensure")
+
+    monkeypatch.setattr("src.main.OllamaManager", FakeManager)
+    cfg = {"translation": {"scheme_type": "ollama"}}
+    manager = await start_local_model_service(cfg)
+    assert isinstance(manager, FakeManager)
+    assert events == ["init", "ensure"]
+
+
+async def test_local_model_service_skips_openai_scheme(monkeypatch):
+    events = []
+
+    class FakeManager:
+        def __init__(self, cfg):
+            events.append("init")
+
+        async def ensure_running(self):
+            events.append("ensure")
+
+    monkeypatch.setattr("src.main.OllamaManager", FakeManager)
+    cfg = {"translation": {"scheme_type": "openai"}}
+    assert await start_local_model_service(cfg) is None
+    assert events == []

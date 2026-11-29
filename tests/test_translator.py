@@ -104,6 +104,29 @@ async def test_context_turns_zero_omits_context():
     assert contents[-1] == "e"
 
 
+def test_proxy_is_used_for_any_profile_when_filled():
+    translator = Translator(
+        make_cfg(proxy="http://127.0.0.1:1080", model_profile="openai"),
+        client=FakeClient(),
+    )
+    assert translator.proxy == "http://127.0.0.1:1080"
+
+
+def test_proxy_is_not_limited_to_gemini_or_custom():
+    translator = Translator(
+        make_cfg(proxy="http://127.0.0.1:1080", model_profile="deepseek"),
+        client=FakeClient(),
+    )
+    assert translator.proxy == "http://127.0.0.1:1080"
+
+
+def test_empty_proxy_means_direct():
+    translator = Translator(
+        make_cfg(proxy="", model_profile="openai"), client=FakeClient()
+    )
+    assert translator.proxy == ""
+
+
 def test_strips_trailing_period_only():
     assert strip_trailing_period("世界。好。") == "世界。好"
     assert strip_trailing_period("世界.") == "世界."

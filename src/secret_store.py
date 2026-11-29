@@ -5,11 +5,21 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from pathlib import Path
 
 from src.dpapi import DpapiError, protect, unprotect
 
 log = logging.getLogger(__name__)
+
+_SCHEME_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def scheme_key_path(base_dir: Path, scheme_id: str) -> Path:
+    text = str(scheme_id or "")
+    if not _SCHEME_ID_RE.fullmatch(text):
+        raise ValueError(f"非法方案 ID：{scheme_id!r}")
+    return Path(base_dir) / "data" / "keys" / f"{text}.bin"
 
 
 def gemini_key_path(base_dir: Path) -> Path:
@@ -62,3 +72,11 @@ def write_gemini_key(base_dir: Path, key: str) -> None:
 
 def write_custom_key(base_dir: Path, key: str) -> None:
     _write_secret(custom_key_path(base_dir), key, "自定义模型")
+
+
+def read_scheme_key(base_dir: Path, scheme_id: str) -> str:
+    return _read_secret(scheme_key_path(base_dir, scheme_id), f"方案 {scheme_id}")
+
+
+def write_scheme_key(base_dir: Path, scheme_id: str, key: str) -> None:
+    _write_secret(scheme_key_path(base_dir, scheme_id), key, f"方案 {scheme_id}")

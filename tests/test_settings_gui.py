@@ -9,7 +9,8 @@ import pytest
 
 tkinter = pytest.importorskip("tkinter")
 
-from src.secret_store import read_custom_key, read_gemini_key
+from src.model_schemes import load_scheme_store
+from src.secret_store import read_scheme_key
 from tools import settings_gui as gui_mod
 from tools.settings_gui import SettingsApp
 
@@ -63,7 +64,10 @@ def test_settings_app_loads_example_files(tmp_path):
         assert app.var_context.get() == "3"
         assert app.var_temperature.get() == "0.3"
         assert app.var_api_base.get() == "https://api.deepseek.com"
-        assert app._profile_value() == "deepseek"
+        assert app.var_scheme.get() == "DeepSeek"
+        assert app.var_scheme_name.get() == "DeepSeek"
+        assert app._scheme_type_value() == "openai"
+        assert len(app.schemes) == 4
         assert "日语直播同传翻译" in app.prompt_text.get("1.0", "end-1c")
         assert app.var_api_key.get() == ""
         assert "未配置" in app.account_text.get()
@@ -71,7 +75,7 @@ def test_settings_app_loads_example_files(tmp_path):
         root.destroy()
 
 
-def test_settings_app_model_profile_switch_keeps_context_editable(tmp_path):
+def test_settings_app_switch_scheme_switches_all_fields(tmp_path):
     prepare(tmp_path)
     try:
         root = tkinter.Tk()
@@ -80,46 +84,67 @@ def test_settings_app_model_profile_switch_keeps_context_editable(tmp_path):
     root.withdraw()
     try:
         app = SettingsApp(root, base_dir=tmp_path)
-        assert app._profile_value() == "deepseek"
-        assert "disabled" in app.temperature_spin.state()
+        assert app.var_scheme.get() == "DeepSeek"
+        assert "disabled" not in app.temperature_spin.state()
         assert "disabled" not in app.show_key_check.state()
-        app.var_model_profile.set("Hunyuan-MT-7B（本地）")
-        assert app._profile_value() == "hunyuan"
+
+        app.var_scheme.set("本地 Hunyuan")
+        app._on_scheme_selected()
+        assert app.var_scheme_name.get() == "本地 Hunyuan"
+        assert app._scheme_type_value() == "ollama"
         assert app.var_api_base.get() == "http://127.0.0.1:11434/v1"
+        assert app.var_model.get() == "hunyuan-mt-7b:q5_k_m"
         assert app.var_context.get() == "3"
         assert "disabled" not in app.temperature_spin.state()
         assert "disabled" in app.show_key_check.state()
         assert "disabled" in app.clear_key_button.state()
-        app.var_context.set("6")
-        app.var_model_profile.set("DeepSeek（云端）")
-        assert app._profile_value() == "deepseek"
-        assert app.var_context.get() == "3"
-        assert "disabled" in app.temperature_spin.state()
-        assert "disabled" not in app.show_key_check.state()
-        app.var_model_profile.set("Hunyuan-MT-7B（本地）")
-        assert app.var_context.get() == "6"
+        assert "disabled" in app.proxy_entry.state()
 
-        app.var_model_profile.set("gemini")
-        assert app._profile_value() == "gemini"
-        assert app.var_model.get() == "gemini-3.5-flash"
-        assert app.var_api_base.get().endswith("/v1beta/openai/")
-        app.var_model_profile.set("hunyuan")
-        assert app._profile_value() == "hunyuan"
-        assert app.var_api_base.get() == "http://127.0.0.1:11434/v1"
-        app.var_model_profile.set("custom")
-        assert app._profile_value() == "custom"
+        app.var_context.set("6")
+        app.var_temperature.set("0.2")
+        app.var_scheme.set("DeepSeek")
+        app._on_scheme_selected()
+        assert app.var_context.get() == "3"
+        assert app.var_temperature.get() == "0.3"
+        app.var_scheme.set("本地 Hunyuan")
+        app._on_scheme_selected()
+        assert app.var_context.get() == "6"
+        assert app.var_temperature.get() == "0.2"
+
+        app.var_scheme.set("自定义（OpenAI 兼容）")
+        app._on_scheme_selected()
+        assert app._scheme_type_value() == "openai"
         assert app.var_model.get() == "gpt-4o-mini"
         assert app.var_api_base.get() == "https://api.openai.com/v1"
         assert "disabled" not in app.temperature_spin.state()
         assert "disabled" not in app.proxy_entry.state()
-        app.var_model_profile.set("不存在的模型")
-        assert app._normalize_profile("不存在的模型") is None
-        assert app._profile_value() == "custom"
+        assert "disabled" not in app.show_key_check.state()
     finally:
         root.destroy()
 
 
-def test_settings_app_saves_local_profile_without_api_key(tmp_path, monkeypatch):
+def test_settings_app_switch_back_without_edits_is_not_dirty(tmp_path):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        original = app._collect()
+        app.var_scheme.set("本地 Hunyuan")
+        app._on_scheme_selected()
+        app.var_scheme.set("DeepSeek")
+        app._on_scheme_selected()
+        assert app._collect() == original
+    finally:
+        root.destroy()
+
+
+def test_settings_app_local_scheme_can_set_temperature_without_key(
+    tmp_path, monkeypatch
+):
     prepare(tmp_path)
     monkeypatch.setattr(
         "tools.settings_gui.messagebox.askyesno",
@@ -132,23 +157,25 @@ def test_settings_app_saves_local_profile_without_api_key(tmp_path, monkeypatch)
     root.withdraw()
     try:
         app = SettingsApp(root, base_dir=tmp_path)
-        app.var_model_profile.set("Hunyuan-MT-7B（本地）")
+        app.var_scheme.set("本地 Hunyuan")
+        app._on_scheme_selected()
         app.var_context.set("5")
-        app.var_temperature.set("0.2")
+        app.var_temperature.set("0.15")
         app.var_api_key.set("")
         app.save(quiet=True)
     finally:
         root.destroy()
+    store = load_scheme_store(tmp_path)
+    local = next(item for item in store["schemes"] if item["id"] == "hunyuan")
+    assert local["context_turns"] == 5
+    assert local["temperature"] == pytest.approx(0.15)
     ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
-    assert "翻译模型 = hunyuan" in ini_text
-    assert "上下文轮数 = 3" in ini_text
-    assert "本地上下文轮数 = 5" in ini_text
-    assert "温度 = 0.2" in ini_text
-    assert "DeepSeek地址 = https://api.deepseek.com" in ini_text
-    assert "Gemini地址 = https://generativelanguage.googleapis.com/v1beta/openai/" in ini_text
+    assert "翻译方案 = 本地 Hunyuan" in ini_text
 
 
-def test_settings_app_gemini_saves_key_encrypted(tmp_path, monkeypatch):
+def test_settings_app_custom_scheme_saves_key_encrypted(
+    tmp_path, monkeypatch
+):
     prepare(tmp_path)
     monkeypatch.setattr(
         "tools.settings_gui.messagebox.askyesno",
@@ -161,39 +188,8 @@ def test_settings_app_gemini_saves_key_encrypted(tmp_path, monkeypatch):
     root.withdraw()
     try:
         app = SettingsApp(root, base_dir=tmp_path)
-        app.var_model_profile.set("Gemini（云端）")
-        assert app.var_model.get() == "gemini-3.5-flash"
-        assert app.var_api_base.get().endswith("/v1beta/openai/")
-        app.var_model.set("gemini-test-model")
-        app.var_api_key.set("gemini-test-key")
-        app.save(quiet=True)
-    finally:
-        root.destroy()
-
-    assert read_gemini_key(tmp_path) == "gemini-test-key"
-    config = json.loads(
-        (tmp_path / "config.json").read_text(encoding="utf-8")
-    )
-    assert config["translation"].get("api_key") != "gemini-test-key"
-    ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
-    assert "翻译模型 = gemini" in ini_text
-    assert "Gemini模型 = gemini-test-model" in ini_text
-
-
-def test_settings_app_custom_saves_key_encrypted(tmp_path, monkeypatch):
-    prepare(tmp_path)
-    monkeypatch.setattr(
-        "tools.settings_gui.messagebox.askyesno",
-        lambda *args, **kwargs: True,
-    )
-    try:
-        root = tkinter.Tk()
-    except tkinter.TclError:
-        pytest.skip("no display")
-    root.withdraw()
-    try:
-        app = SettingsApp(root, base_dir=tmp_path)
-        app.var_model_profile.set("custom")
+        app.var_scheme.set("自定义（OpenAI 兼容）")
+        app._on_scheme_selected()
         app.var_model.set("my-model")
         app.var_api_base.set("https://example.com/v1")
         app.var_proxy.set("http://127.0.0.1:1080")
@@ -203,17 +199,90 @@ def test_settings_app_custom_saves_key_encrypted(tmp_path, monkeypatch):
     finally:
         root.destroy()
 
-    assert read_custom_key(tmp_path) == "custom-test-key"
+    store = load_scheme_store(tmp_path)
+    custom = next(
+        item for item in store["schemes"] if item["id"] == "custom"
+    )
+    assert store["active"] == "custom"
+    assert custom["model"] == "my-model"
+    assert custom["api_base"] == "https://example.com/v1"
+    assert custom["proxy"] == "http://127.0.0.1:1080"
+    assert custom["temperature"] == pytest.approx(0.2)
+    assert read_scheme_key(tmp_path, "custom") == "custom-test-key"
     config = json.loads(
         (tmp_path / "config.json").read_text(encoding="utf-8")
     )
-    assert config["translation"].get("api_key") != "custom-test-key"
+    assert config["translation"].get("api_key") == ""
     ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
-    assert "翻译模型 = custom" in ini_text
-    assert "自定义模型 = my-model" in ini_text
-    assert "自定义地址 = https://example.com/v1" in ini_text
-    assert "自定义代理 = http://127.0.0.1:1080" in ini_text
-    assert "自定义温度 = 0.2" in ini_text
+    assert "翻译方案 = 自定义（OpenAI 兼容）" in ini_text
+
+
+def test_settings_app_save_as_new_scheme(tmp_path, monkeypatch):
+    prepare(tmp_path)
+    monkeypatch.setattr(
+        "tools.settings_gui.messagebox.askyesno",
+        lambda *args, **kwargs: True,
+    )
+    monkeypatch.setattr(
+        "tools.settings_gui.simpledialog.askstring",
+        lambda *args, **kwargs: "我的新方案",
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app.var_scheme.set("自定义（OpenAI 兼容）")
+        app._on_scheme_selected()
+        app.var_model.set("new-model")
+        app.var_api_base.set("https://new.example/v1")
+        app.var_api_key.set("new-key")
+        before = len(app.schemes)
+        app.save_as_scheme()
+        assert len(app.schemes) == before + 1
+        assert app.var_scheme_name.get() == "我的新方案"
+        assert app._scheme_type_value() == "openai"
+        assert app.var_model.get() == "new-model"
+        app.save(quiet=True)
+    finally:
+        root.destroy()
+
+    store = load_scheme_store(tmp_path)
+    created = next(
+        item for item in store["schemes"] if item["name"] == "我的新方案"
+    )
+    assert store["active"] == created["id"]
+    assert created["model"] == "new-model"
+    assert read_scheme_key(tmp_path, created["id"]) == "new-key"
+
+
+def test_settings_app_delete_scheme(tmp_path, monkeypatch):
+    prepare(tmp_path)
+    monkeypatch.setattr(
+        "tools.settings_gui.messagebox.askyesno",
+        lambda *args, **kwargs: True,
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app.var_scheme.set("自定义（OpenAI 兼容）")
+        app._on_scheme_selected()
+        before = len(app.schemes)
+        app.delete_scheme()
+        assert len(app.schemes) == before - 1
+        assert app.var_scheme_name.get() != "自定义（OpenAI 兼容）"
+        app.save(quiet=True)
+    finally:
+        root.destroy()
+
+    store = load_scheme_store(tmp_path)
+    assert all(item["id"] != "custom" for item in store["schemes"])
 
 
 def test_settings_app_room_combo_lists_history_and_glossaries(tmp_path):
@@ -953,7 +1022,7 @@ def test_settings_app_save_writes_real_files(tmp_path, monkeypatch):
     assert "试运行 = 否" in ini_text
     assert "提前预加载模型 = 是" in ini_text
     assert "结束后继续等待 = 是" in ini_text
-    assert "翻译模型 = deepseek" in ini_text
+    assert "翻译方案 = DeepSeek" in ini_text
     assert "直播间号 = 24481463" in ini_text
     assert "能量阈值百分比 = 41" in ini_text
     assert "阈值模式 = 固定" in ini_text
@@ -973,7 +1042,8 @@ def test_settings_app_save_writes_real_files(tmp_path, monkeypatch):
     data = json.loads(
         (tmp_path / "config.json").read_text(encoding="utf-8")
     )
-    assert data["translation"]["api_key"] == "sk-new"
+    assert data["translation"]["api_key"] == ""
+    assert read_scheme_key(tmp_path, "deepseek") == "sk-new"
     assert data["poll_interval_seconds"] == 45
     assert data["max_wait_for_live_seconds"] == 5400
     history = json.loads(
