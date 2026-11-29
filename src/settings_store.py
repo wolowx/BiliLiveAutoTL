@@ -21,6 +21,7 @@ class SettingsError(Exception):
 
 def read_ini(path: Path) -> dict[str, dict[str, str]]:
     parser = configparser.ConfigParser(interpolation=None)
+    parser.optionxform = str
     try:
         with open(path, encoding="utf-8-sig") as fp:
             parser.read_file(fp)
@@ -275,6 +276,7 @@ def _mode_value(
 
 _DEEPSEEK_PROFILES = {"", "deepseek", "云端", "deepseek-flash"}
 _HUNYUAN_PROFILES = {"hunyuan", "local", "本地", "hunyuan-mt-7b"}
+_GEMINI_PROFILES = {"gemini", "google", "谷歌"}
 
 
 def _model_profile_value(
@@ -287,7 +289,11 @@ def _model_profile_value(
         return "deepseek"
     if text in _HUNYUAN_PROFILES:
         return "hunyuan"
-    raise SettingsError(f"{label} 只能填 deepseek 或 hunyuan（本地）")
+    if text in _GEMINI_PROFILES:
+        return "gemini"
+    raise SettingsError(
+        f"{label} 只能填 deepseek、gemini 或 hunyuan（本地）"
+    )
 
 
 def _bool_value(raw: dict, key: str, default: bool) -> bool:
@@ -383,7 +389,7 @@ def parse_settings(raw: dict) -> dict:
 
     model_profile = _model_profile_value(raw, "model_profile", "翻译模型")
     model = _text(raw, "model")
-    if not model and model_profile == "deepseek":
+    if not model and model_profile != "hunyuan":
         raise SettingsError("模型 不能为空")
 
     return {

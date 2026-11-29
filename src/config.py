@@ -16,6 +16,8 @@ import re
 import shutil
 from pathlib import Path
 
+from src.secret_store import read_gemini_key
+
 log = logging.getLogger(__name__)
 
 
@@ -81,6 +83,8 @@ DEFAULTS: dict = {
         "max_tokens": 512,
         "temperature": 0.3,
         "local_temperature": 0.3,
+        "gemini_model": "gemini-3.5-flash",
+        "gemini_proxy": "http://127.0.0.1:7897",
         "thinking_style": "deepseek",
         "auth_error_is_fatal": True,
         "failure_cooldown_seconds": 60,
@@ -132,6 +136,14 @@ TRANSLATION_PROFILES: dict[str, dict] = {
         "thinking_style": "off",
         "timeout_seconds": 20,
     },
+    "gemini": {
+        "api_base": (
+            "https://generativelanguage.googleapis.com/v1beta/openai/"
+        ),
+        "model": "gemini-3.5-flash",
+        "thinking_style": "openai",
+        "timeout_seconds": 30,
+    },
 }
 
 # 中文键 -> (config 段, 字段, 类型)；段名为空表示根级字段。
@@ -159,6 +171,7 @@ USER_SETTING_MAP: dict[str, tuple[str, str, type]] = {
     "本地上下文轮数": ("translation", "local_context_turns", int),
     "温度": ("translation", "local_temperature", float),
     "模型": ("translation", "model", str),
+    "Gemini模型": ("translation", "gemini_model", str),
     "翻译模型": ("translation", "model_profile", str),
 }
 
@@ -254,6 +267,7 @@ def _parse_value(key: str, raw: str, typ: type):
 
 def _apply_user_settings(cfg: dict, ini_path: Path) -> None:
     parser = configparser.ConfigParser(interpolation=None)
+    parser.optionxform = str
     try:
         with open(ini_path, encoding="utf-8-sig") as fp:
             parser.read_file(fp)
@@ -301,17 +315,39 @@ _PROFILE_ALIASES = {
     "local": "hunyuan",
     "本地": "hunyuan",
     "hunyuan-mt-7b": "hunyuan",
+    "gemini": "gemini",
+    "谷歌": "gemini",
+    "google": "gemini",
 }
 
 
-def _apply_translation_profile(cfg: dict) -> None:
+def _apply_translation_profile(cfg: dict, base_dir: Path) -> None:
     """按 model_profile 覆盖连接参数；DeepSeek 保持 config.json 原值。"""
     translation = cfg.setdefault("translation", {})
     raw = str(translation.get("model_profile", "deepseek") or "").strip().lower()
     profile = _PROFILE_ALIASES.get(raw)
     if profile is None:
-        raise ConfigError("翻译模型", "只能填 deepseek 或 hunyuan（本地）")
+        raise ConfigError(
+            "翻译模型", "只能填 deepseek、gemini 或 hunyuan（本地）"
+        )
     translation["model_profile"] = profile
+
+    if profile == "gemini":
+        translation.update(TRANSLATION_PROFILES["gemini"])
+        translation["model"] = translation.get(
+            "gemini_model", "gemini-3.5-flash"
+        )
+        translation["api_key"] = read_gemini_key(base_dir)
+        translation["proxy"] = translation.get(
+            "gemini_proxy", "http://127.0.0.1:7897"
+        )
+        try:
+            timeout = float(translation.get("timeout_seconds", 30))
+        except (TypeError, ValueError):
+            timeout = 30.0
+        translation["timeout_seconds"] = max(30.0, timeout)
+        return
+
     if profile != "hunyuan":
         return
 
@@ -545,8 +581,14 @@ def validate_config(cfg: dict) -> None:
             "max_wait_for_live_seconds", "必须是 60~86400 的整数秒"
         )
 
-    api_key = (cfg.get("translation") or {}).get("api_key") or ""
+    translation = cfg.get("translation") or {}
+    api_key = translation.get("api_key") or ""
     if not api_key:
+        if translation.get("model_profile") == "gemini":
+            raise ConfigError(
+                "translation.api_key",
+                "缺少 Gemini API Key：请在设置窗口选 Gemini 后填写",
+            )
         raise ConfigError(
             "translation.api_key",
             "缺少 API Key：请在 config.json 填 translation.api_key，或设置环境变量 DEEPSEEK_API_KEY",
@@ -606,11 +648,19 @@ def load_config(base_dir: Path) -> dict:
                 cfg.get("dry_run"),
             )
 
-    _apply_translation_profile(cfg)
+    _apply_translation_profile(cfg, base_dir)
 
     translation = cfg.setdefault("translation", {})
     if not translation.get("api_key"):
-        env_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+        if translation.get("model_profile") == "gemini":
+            env_key = (
+                os.environ.get("GEMINI_API_KEY", "")
+                or os.environ.get("GOOGLE_API_KEY", "")
+            ).strip()
+        elif translation.get("model_profile") == "deepseek":
+            env_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+        else:
+            env_key = ""
         if env_key:
             translation["api_key"] = env_key
 

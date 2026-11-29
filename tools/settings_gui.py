@@ -32,6 +32,7 @@ from src.room_history import (  # noqa: E402
     normalize_rooms,
     rooms_from_glossaries,
 )
+from src.secret_store import read_gemini_key, write_gemini_key  # noqa: E402
 from src.settings_store import (  # noqa: E402
     SettingsError,
     ensure_file,
@@ -60,9 +61,10 @@ _LABEL_MODES = {label: mode for mode, label in _MODE_LABELS.items()}
 _FIXED_MODE_TEXT = {"固定", "fixed", "百分比", "percent"}
 _PROFILE_LABELS = {
     "deepseek": "DeepSeek（云端）",
+    "gemini": "Gemini（云端）",
     "hunyuan": "Hunyuan-MT-7B（本地）",
 }
-_PROFILE_ORDER = ("deepseek", "hunyuan")
+_PROFILE_ORDER = ("deepseek", "gemini", "hunyuan")
 
 
 def _parse_bool(value, default: bool = True) -> bool:
@@ -195,7 +197,11 @@ class SettingsApp(ttk.Frame):
         self.var_silence = tk.StringVar(
             value=_fmt_number(DEFAULTS["vad"]["silence_seconds"])
         )
-        self.var_model = tk.StringVar(value=DEFAULTS["translation"]["model"])
+        self._deepseek_model = str(DEFAULTS["translation"]["model"])
+        self._gemini_model = str(DEFAULTS["translation"]["gemini_model"])
+        self._deepseek_key = ""
+        self._gemini_key = ""
+        self.var_model = tk.StringVar(value=self._deepseek_model)
         self.var_model_profile = tk.StringVar(
             value=_PROFILE_LABELS["deepseek"]
         )
@@ -1097,9 +1103,18 @@ class SettingsApp(ttk.Frame):
             )
         )
         self._active_profile = self._profile_value()
-        self.var_model.set(
-            str(translation.get("模型", DEFAULTS["translation"]["model"]))
+        self._deepseek_model = str(
+            translation.get("模型", DEFAULTS["translation"]["model"])
         )
+        self._gemini_model = str(
+            translation.get(
+                "Gemini模型", DEFAULTS["translation"]["gemini_model"]
+            )
+        )
+        if self._active_profile == "gemini":
+            self.var_model.set(self._gemini_model)
+        else:
+            self.var_model.set(self._deepseek_model)
         self._deepseek_context = str(
             translation.get(
                 "上下文轮数", DEFAULTS["translation"]["context_turns"]
@@ -1129,9 +1144,16 @@ class SettingsApp(ttk.Frame):
             ensure_file(
                 self.config_path, self.base_dir / "config.example.json"
             )
-            self.var_api_key.set(read_api_key(self.config_path))
+            self._deepseek_key = read_api_key(self.config_path)
         except SettingsError as exc:
             messagebox.showerror("读取 API Key 失败", str(exc), parent=self)
+            self._deepseek_key = ""
+        self._gemini_key = read_gemini_key(self.base_dir)
+        if self._active_profile == "gemini":
+            self.var_api_key.set(self._gemini_key)
+        elif self._active_profile == "deepseek":
+            self.var_api_key.set(self._deepseek_key)
+        else:
             self.var_api_key.set("")
 
         try:
@@ -1204,8 +1226,18 @@ class SettingsApp(ttk.Frame):
         else:
             self._deepseek_context = text
 
+    def _sync_profile_values(self) -> None:
+        profile = self._profile_value()
+        if profile == "deepseek":
+            self._deepseek_model = self.var_model.get().strip()
+            self._deepseek_key = self.var_api_key.get()
+        elif profile == "gemini":
+            self._gemini_model = self.var_model.get().strip()
+            self._gemini_key = self.var_api_key.get()
+
     def _collect(self) -> dict:
         self._sync_context_values()
+        self._sync_profile_values()
         return {
             "room_id": self.var_room.get().strip(),
             "dry_run": bool(self.var_dry.get()),
@@ -1271,17 +1303,20 @@ class SettingsApp(ttk.Frame):
 
     def _profile_value(self) -> str:
         text = self.var_model_profile.get().strip().lower()
-        if text == "hunyuan" or text.startswith("hunyuan") or text == "本地":
+        if text.startswith("hunyuan") or text == "本地":
             return "hunyuan"
+        if text.startswith("gemini") or text in {"谷歌", "google"}:
+            return "gemini"
         return "deepseek"
 
     def _set_model_profile(self, value: str) -> None:
-        key = "hunyuan" if str(value or "").strip().lower() in {
-            "hunyuan",
-            "local",
-            "本地",
-            "hunyuan-mt-7b",
-        } else "deepseek"
+        text = str(value or "").strip().lower()
+        if text in {"hunyuan", "local", "本地", "hunyuan-mt-7b"}:
+            key = "hunyuan"
+        elif text in {"gemini", "google", "谷歌"}:
+            key = "gemini"
+        else:
+            key = "deepseek"
         self.var_model_profile.set(_PROFILE_LABELS[key])
 
     def _on_model_profile_changed(self) -> None:
@@ -1290,6 +1325,13 @@ class SettingsApp(ttk.Frame):
         new_profile = self._profile_value()
         old_profile = getattr(self, "_active_profile", new_profile)
         if new_profile != old_profile:
+            if old_profile == "deepseek":
+                self._deepseek_model = self.var_model.get().strip()
+                self._deepseek_key = self.var_api_key.get()
+            elif old_profile == "gemini":
+                self._gemini_model = self.var_model.get().strip()
+                self._gemini_key = self.var_api_key.get()
+
             if old_profile == "hunyuan":
                 self._local_context = self.var_context.get().strip()
             else:
@@ -1299,6 +1341,16 @@ class SettingsApp(ttk.Frame):
                 if new_profile == "hunyuan"
                 else self._deepseek_context
             )
+
+            if new_profile == "gemini":
+                self.var_model.set(self._gemini_model)
+                self.var_api_key.set(self._gemini_key)
+            elif new_profile == "deepseek":
+                self.var_model.set(self._deepseek_model)
+                self.var_api_key.set(self._deepseek_key)
+            else:
+                self.var_model.set(self._deepseek_model)
+                self.var_api_key.set("")
             self._active_profile = new_profile
 
         local = new_profile == "hunyuan"
@@ -1316,7 +1368,15 @@ class SettingsApp(ttk.Frame):
                     "本地 Ollama：hunyuan-mt-7b:q5_k_m；"
                     "启动机器人时会自动启动 Ollama。"
                     "上下文轮数会分别记住，"
-                    "模型名称和 Key 仅供 DeepSeek 使用"
+                    "模型名称和 Key 仅供云端模型使用"
+                )
+            )
+        elif new_profile == "gemini":
+            self.profile_hint.configure(
+                text=(
+                    "云端 Gemini；只有这个模型会走代理"
+                    "（config.json 的 gemini_proxy）。"
+                    "温度仅本地模型可调"
                 )
             )
         else:
@@ -2024,6 +2084,7 @@ class SettingsApp(ttk.Frame):
             )
             return
         self._sync_context_values()
+        self._sync_profile_values()
         raw = {
             "room_id": self.var_room.get(),
             "dry_run": self.var_dry.get(),
@@ -2066,12 +2127,12 @@ class SettingsApp(ttk.Frame):
         ):
             return
         if (
-            parsed["model_profile"] == "deepseek"
+            parsed["model_profile"] in ("deepseek", "gemini")
             and not parsed["api_key"]
             and not messagebox.askyesno(
                 "API Key 为空",
                 "API Key 为空，机器人可能无法启动"
-                "（除非设置了环境变量 DEEPSEEK_API_KEY）。仍要保存吗？",
+                "（除非设置了对应的 API Key 环境变量）。仍要保存吗？",
                 parent=self,
             )
         ):
@@ -2131,7 +2192,8 @@ class SettingsApp(ttk.Frame):
             ),
             ("音频", "音量增益"): _fmt_number(parsed["gain_db"]),
             ("翻译", "翻译模型"): parsed["model_profile"],
-            ("翻译", "模型"): parsed["model"],
+            ("翻译", "模型"): self._deepseek_model,
+            ("翻译", "Gemini模型"): self._gemini_model,
             ("翻译", "提示词"): prompt_value(
                 self.prompt_path, self.base_dir
             ),
@@ -2149,7 +2211,8 @@ class SettingsApp(ttk.Frame):
                 parsed["poll_seconds"],
                 parsed["wait_minutes"] * 60,
             )
-            write_api_key(self.config_path, parsed["api_key"])
+            write_api_key(self.config_path, self._deepseek_key)
+            write_gemini_key(self.base_dir, self._gemini_key)
         except SettingsError as exc:
             messagebox.showerror("保存失败", str(exc), parent=self)
             return

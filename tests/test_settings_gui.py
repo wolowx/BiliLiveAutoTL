@@ -9,6 +9,7 @@ import pytest
 
 tkinter = pytest.importorskip("tkinter")
 
+from src.secret_store import read_gemini_key
 from tools import settings_gui as gui_mod
 from tools.settings_gui import SettingsApp
 
@@ -124,6 +125,36 @@ def test_settings_app_saves_local_profile_without_api_key(tmp_path, monkeypatch)
     assert "上下文轮数 = 3" in ini_text
     assert "本地上下文轮数 = 5" in ini_text
     assert "温度 = 0.2" in ini_text
+
+
+def test_settings_app_gemini_saves_key_encrypted(tmp_path, monkeypatch):
+    prepare(tmp_path)
+    monkeypatch.setattr(
+        "tools.settings_gui.messagebox.askyesno",
+        lambda *args, **kwargs: True,
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app.var_model_profile.set("Gemini（云端）")
+        assert app.var_model.get() == "gemini-3.5-flash"
+        app.var_api_key.set("gemini-test-key")
+        app.save(quiet=True)
+    finally:
+        root.destroy()
+
+    assert read_gemini_key(tmp_path) == "gemini-test-key"
+    config = json.loads(
+        (tmp_path / "config.json").read_text(encoding="utf-8")
+    )
+    assert config["translation"].get("api_key") != "gemini-test-key"
+    ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
+    assert "翻译模型 = gemini" in ini_text
+    assert "Gemini模型 = gemini-3.5-flash" in ini_text
 
 
 def test_settings_app_room_combo_lists_history_and_glossaries(tmp_path):

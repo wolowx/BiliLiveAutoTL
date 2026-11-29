@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from src.config import ConfigError, load_config, redact_config
+from src.secret_store import write_gemini_key
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -232,6 +233,35 @@ def test_user_ini_temperature_only_applies_to_local(tmp_path):
     cfg = load_config(prepare(tmp_path, ini))
     assert cfg["translation"]["local_temperature"] == pytest.approx(0.2)
     assert cfg["translation"]["temperature"] == pytest.approx(0.3)
+
+
+def test_user_ini_selects_gemini_profile(tmp_path):
+    ini = """
+[翻译]
+翻译模型 = gemini
+Gemini模型 = gemini-3.5-flash
+"""
+    base = prepare(tmp_path, ini)
+    write_gemini_key(base, "gemini-test-key")
+    cfg = load_config(base)
+    t = cfg["translation"]
+    assert t["model_profile"] == "gemini"
+    assert t["api_base"].endswith("/v1beta/openai/")
+    assert t["model"] == "gemini-3.5-flash"
+    assert t["api_key"] == "gemini-test-key"
+    assert t["proxy"] == "http://127.0.0.1:7897"
+    assert t["thinking_style"] == "openai"
+    assert t["timeout_seconds"] >= 30
+
+
+def test_gemini_profile_requires_key(tmp_path):
+    ini = """
+[翻译]
+翻译模型 = gemini
+"""
+    with pytest.raises(ConfigError) as exc:
+        load_config(prepare(tmp_path, ini))
+    assert exc.value.field == "translation.api_key"
 
 
 def test_user_ini_selects_hunyuan_profile(tmp_path):

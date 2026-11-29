@@ -283,6 +283,21 @@ def test_parse_settings_accepts_hunyuan_profile():
     assert parsed["model_profile"] == "hunyuan"
 
 
+def test_parse_settings_accepts_gemini_profile():
+    parsed = parse_settings(valid_raw(model_profile="gemini"))
+    assert parsed["model_profile"] == "gemini"
+
+
+def test_parse_settings_requires_model_for_gemini():
+    with pytest.raises(SettingsError, match="模型"):
+        parse_settings(valid_raw(model_profile="gemini", model=""))
+
+
+def test_read_ini_preserves_key_case(tmp_path):
+    path = write_ini(tmp_path, "[翻译]\nGemini模型 = gemini-3.5-flash\n")
+    assert read_ini(path)["翻译"]["Gemini模型"] == "gemini-3.5-flash"
+
+
 def test_parse_settings_rejects_unknown_profile():
     with pytest.raises(SettingsError, match="翻译模型"):
         parse_settings(valid_raw(model_profile="foo"))

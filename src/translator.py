@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
+import httpx
 from openai import AsyncOpenAI
 
 log = logging.getLogger(__name__)
@@ -51,12 +52,26 @@ class Translator:
         self.temperature = float(tcfg.get("temperature", 0.3))
         self.system_prompt = str(tcfg.get("system_prompt", "") or "")
         self.thinking_style = str(tcfg.get("thinking_style", "deepseek"))
+        self.profile = str(tcfg.get("model_profile", "deepseek"))
+        self.proxy = (
+            str(tcfg.get("proxy") or "")
+            if self.profile == "gemini"
+            else ""
+        )
         self.extra_body = _thinking_disable_body(self.thinking_style)
         log.info("翻译模型：%s（%s）", self.model, self.api_base)
-        self.client = client or AsyncOpenAI(
-            api_key=self.api_key,
-            base_url=self.api_base,
-        )
+        if client is not None:
+            self.client = client
+        else:
+            client_kwargs = {"timeout": self.timeout, "trust_env": False}
+            if self.proxy:
+                client_kwargs["proxy"] = self.proxy
+                log.info("Gemini 使用代理：%s", self.proxy)
+            self.client = AsyncOpenAI(
+                api_key=self.api_key,
+                base_url=self.api_base,
+                http_client=httpx.AsyncClient(**client_kwargs),
+            )
 
     def _build_messages(self, text: str, context: list[tuple[str, str]]) -> list[dict]:
         messages: list[dict] = []
