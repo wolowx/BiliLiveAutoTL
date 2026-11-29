@@ -738,7 +738,7 @@ def _classify_send_error(exc: Exception) -> Exception:
 
 
 async def start_local_model_service(cfg: dict) -> OllamaManager | None:
-    """本地模型模式：机器人负责启动 Ollama；DeepSeek 模式不启动。"""
+    """本地 Ollama 方案：机器人负责启动；云端方案不启动。"""
     translation = cfg.get("translation") or {}
     local = (
         translation.get("scheme_type") == "ollama"
