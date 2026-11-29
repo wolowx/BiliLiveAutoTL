@@ -157,6 +157,14 @@ def test_validate_scheme_rejects_duplicate_names():
     assert "重名" in str(exc.value)
 
 
+def test_validate_scheme_rejects_duplicate_ids():
+    one = normalize_scheme(openai_scheme(id="same", name="一"))
+    two = normalize_scheme(openai_scheme(id="same", name="二"))
+    with pytest.raises(SchemeError) as exc:
+        validate_scheme(two, existing=one)
+    assert "ID 不能重复" in str(exc.value)
+
+
 def test_load_store_rejects_duplicate_names(tmp_path):
     one = normalize_scheme(openai_scheme(id="one", name="重复"))
     two = normalize_scheme(openai_scheme(id="two", name="重复"))

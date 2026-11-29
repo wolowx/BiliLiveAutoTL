@@ -128,10 +128,9 @@ def validate_scheme(scheme: dict, existing=None) -> None:
     if len(name) > 60:
         raise SchemeError("方案名称不能超过 60 个字")
     for other in _existing_list(existing):
-        if (
-            _text(other.get("name")) == name
-            and _text(other.get("id")) != scheme_id
-        ):
+        if _text(other.get("id")) == scheme_id:
+            raise SchemeError(f"方案 ID 不能重复：{scheme_id}")
+        if _text(other.get("name")) == name:
             raise SchemeError(f"方案名称不能重名：{name}")
 
     kind = _text(scheme.get("type")).lower()
