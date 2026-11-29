@@ -9,7 +9,7 @@ import pytest
 
 tkinter = pytest.importorskip("tkinter")
 
-from src.secret_store import read_gemini_key
+from src.secret_store import read_custom_key, read_gemini_key
 from tools import settings_gui as gui_mod
 from tools.settings_gui import SettingsApp
 
@@ -106,9 +106,15 @@ def test_settings_app_model_profile_switch_keeps_context_editable(tmp_path):
         app.var_model_profile.set("hunyuan")
         assert app._profile_value() == "hunyuan"
         assert app.var_api_base.get() == "http://127.0.0.1:11434/v1"
+        app.var_model_profile.set("custom")
+        assert app._profile_value() == "custom"
+        assert app.var_model.get() == "gpt-4o-mini"
+        assert app.var_api_base.get() == "https://api.openai.com/v1"
+        assert "disabled" not in app.temperature_spin.state()
+        assert "disabled" not in app.proxy_entry.state()
         app.var_model_profile.set("不存在的模型")
         assert app._normalize_profile("不存在的模型") is None
-        assert app._profile_value() == "hunyuan"
+        assert app._profile_value() == "custom"
     finally:
         root.destroy()
 
@@ -172,6 +178,42 @@ def test_settings_app_gemini_saves_key_encrypted(tmp_path, monkeypatch):
     ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
     assert "翻译模型 = gemini" in ini_text
     assert "Gemini模型 = gemini-test-model" in ini_text
+
+
+def test_settings_app_custom_saves_key_encrypted(tmp_path, monkeypatch):
+    prepare(tmp_path)
+    monkeypatch.setattr(
+        "tools.settings_gui.messagebox.askyesno",
+        lambda *args, **kwargs: True,
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app.var_model_profile.set("custom")
+        app.var_model.set("my-model")
+        app.var_api_base.set("https://example.com/v1")
+        app.var_proxy.set("http://127.0.0.1:1080")
+        app.var_temperature.set("0.2")
+        app.var_api_key.set("custom-test-key")
+        app.save(quiet=True)
+    finally:
+        root.destroy()
+
+    assert read_custom_key(tmp_path) == "custom-test-key"
+    config = json.loads(
+        (tmp_path / "config.json").read_text(encoding="utf-8")
+    )
+    assert config["translation"].get("api_key") != "custom-test-key"
+    ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
+    assert "翻译模型 = custom" in ini_text
+    assert "自定义模型 = my-model" in ini_text
+    assert "自定义地址 = https://example.com/v1" in ini_text
+    assert "自定义代理 = http://127.0.0.1:1080" in ini_text
+    assert "自定义温度 = 0.2" in ini_text
 
 
 def test_settings_app_room_combo_lists_history_and_glossaries(tmp_path):

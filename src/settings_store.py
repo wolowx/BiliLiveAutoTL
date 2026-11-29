@@ -277,6 +277,7 @@ def _mode_value(
 _DEEPSEEK_PROFILES = {"", "deepseek", "云端", "deepseek-flash"}
 _HUNYUAN_PROFILES = {"hunyuan", "local", "本地", "hunyuan-mt-7b"}
 _GEMINI_PROFILES = {"gemini", "google", "谷歌"}
+_CUSTOM_PROFILES = {"custom", "openai", "自定义"}
 
 
 def _model_profile_value(
@@ -291,8 +292,10 @@ def _model_profile_value(
         return "hunyuan"
     if text in _GEMINI_PROFILES:
         return "gemini"
+    if text in _CUSTOM_PROFILES:
+        return "custom"
     raise SettingsError(
-        f"{label} 只能填 deepseek、gemini 或 hunyuan（本地）"
+        f"{label} 只能填 deepseek、gemini、custom 或 hunyuan（本地）"
     )
 
 
@@ -387,6 +390,12 @@ def parse_settings(raw: dict) -> dict:
     if not 0 <= temperature <= 2:
         raise SettingsError("温度 必须在 0~2 之间")
 
+    custom_temperature = _float_value(
+        raw, "custom_temperature", "自定义温度", 0.3
+    )
+    if not 0 <= custom_temperature <= 2:
+        raise SettingsError("自定义温度 必须在 0~2 之间")
+
     model_profile = _model_profile_value(raw, "model_profile", "翻译模型")
     model = _text(raw, "model")
     if not model and model_profile != "hunyuan":
@@ -396,9 +405,13 @@ def parse_settings(raw: dict) -> dict:
     gemini_api_base = _text(raw, "gemini_api_base") or (
         "https://generativelanguage.googleapis.com/v1beta/openai/"
     )
+    custom_api_base = _text(raw, "custom_api_base") or (
+        "https://api.openai.com/v1"
+    )
     for label, value in (
         ("DeepSeek 地址", api_base),
         ("Gemini 地址", gemini_api_base),
+        ("自定义地址", custom_api_base),
     ):
         if not value.startswith(("http://", "https://")):
             raise SettingsError(f"{label} 必须以 http:// 或 https:// 开头")
@@ -428,6 +441,8 @@ def parse_settings(raw: dict) -> dict:
         "model_profile": model_profile,
         "api_base": api_base,
         "gemini_api_base": gemini_api_base,
+        "custom_api_base": custom_api_base,
+        "custom_temperature": custom_temperature,
         "context_turns": context_turns,
         "local_context_turns": local_context_turns,
         "temperature": temperature,

@@ -16,7 +16,7 @@ import re
 import shutil
 from pathlib import Path
 
-from src.secret_store import read_gemini_key
+from src.secret_store import read_custom_key, read_gemini_key
 
 log = logging.getLogger(__name__)
 
@@ -88,6 +88,11 @@ DEFAULTS: dict = {
             "https://generativelanguage.googleapis.com/v1beta/openai/"
         ),
         "gemini_proxy": "http://127.0.0.1:7897",
+        "custom_model": "gpt-4o-mini",
+        "custom_api_base": "https://api.openai.com/v1",
+        "custom_proxy": "",
+        "custom_temperature": 0.3,
+        "custom_thinking_style": "off",
         "thinking_style": "deepseek",
         "auth_error_is_fatal": True,
         "failure_cooldown_seconds": 60,
@@ -177,6 +182,11 @@ USER_SETTING_MAP: dict[str, tuple[str, str, type]] = {
     "Gemini模型": ("translation", "gemini_model", str),
     "DeepSeek地址": ("translation", "api_base", str),
     "Gemini地址": ("translation", "gemini_api_base", str),
+    "Gemini代理": ("translation", "gemini_proxy", str),
+    "自定义模型": ("translation", "custom_model", str),
+    "自定义地址": ("translation", "custom_api_base", str),
+    "自定义代理": ("translation", "custom_proxy", str),
+    "自定义温度": ("translation", "custom_temperature", float),
     "翻译模型": ("translation", "model_profile", str),
 }
 
@@ -323,6 +333,9 @@ _PROFILE_ALIASES = {
     "gemini": "gemini",
     "谷歌": "gemini",
     "google": "gemini",
+    "custom": "custom",
+    "openai": "custom",
+    "自定义": "custom",
 }
 
 
@@ -333,7 +346,8 @@ def _apply_translation_profile(cfg: dict, base_dir: Path) -> None:
     profile = _PROFILE_ALIASES.get(raw)
     if profile is None:
         raise ConfigError(
-            "翻译模型", "只能填 deepseek、gemini 或 hunyuan（本地）"
+            "翻译模型",
+            "只能填 deepseek、gemini、custom 或 hunyuan（本地）",
         )
     translation["model_profile"] = profile
 
@@ -349,6 +363,25 @@ def _apply_translation_profile(cfg: dict, base_dir: Path) -> None:
         translation["api_key"] = read_gemini_key(base_dir)
         translation["proxy"] = translation.get(
             "gemini_proxy", "http://127.0.0.1:7897"
+        )
+        try:
+            timeout = float(translation.get("timeout_seconds", 30))
+        except (TypeError, ValueError):
+            timeout = 30.0
+        translation["timeout_seconds"] = max(30.0, timeout)
+        return
+
+    if profile == "custom":
+        translation["api_base"] = (
+            str(translation.get("custom_api_base") or "").strip()
+            or "https://api.openai.com/v1"
+        )
+        translation["model"] = translation.get("custom_model", "gpt-4o-mini")
+        translation["api_key"] = read_custom_key(base_dir)
+        translation["proxy"] = str(translation.get("custom_proxy") or "")
+        translation["temperature"] = translation.get("custom_temperature", 0.3)
+        translation["thinking_style"] = translation.get(
+            "custom_thinking_style", "off"
         )
         try:
             timeout = float(translation.get("timeout_seconds", 30))
@@ -510,6 +543,16 @@ def validate_config(cfg: dict) -> None:
     if not 0 <= float(local_temperature) <= 2:
         raise ConfigError("本地温度", "必须在 0~2 之间")
 
+    custom_temperature = (cfg.get("translation") or {}).get(
+        "custom_temperature", 0.3
+    )
+    if isinstance(custom_temperature, bool) or not isinstance(
+        custom_temperature, (int, float)
+    ):
+        raise ConfigError("自定义温度", "必须填数字")
+    if not 0 <= float(custom_temperature) <= 2:
+        raise ConfigError("自定义温度", "必须在 0~2 之间")
+
     energy_threshold = _require_number(
         cfg, "vad", "energy_threshold", "能量阈值百分比"
     )
@@ -598,6 +641,11 @@ def validate_config(cfg: dict) -> None:
                 "translation.api_key",
                 "缺少 Gemini API Key：请在设置窗口选 Gemini 后填写",
             )
+        if translation.get("model_profile") == "custom":
+            raise ConfigError(
+                "translation.api_key",
+                "缺少自定义模型 API Key：请在设置窗口选自定义后填写",
+            )
         raise ConfigError(
             "translation.api_key",
             "缺少 API Key：请在 config.json 填 translation.api_key，或设置环境变量 DEEPSEEK_API_KEY",
@@ -668,6 +716,8 @@ def load_config(base_dir: Path) -> dict:
             ).strip()
         elif translation.get("model_profile") == "deepseek":
             env_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+        elif translation.get("model_profile") == "custom":
+            env_key = os.environ.get("OPENAI_API_KEY", "").strip()
         else:
             env_key = ""
         if env_key:

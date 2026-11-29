@@ -244,9 +244,11 @@ def valid_raw(**overrides):
         "model_profile": "deepseek",
         "api_base": "https://api.deepseek.com",
         "gemini_api_base": "https://generativelanguage.googleapis.com/v1beta/openai/",
+        "custom_api_base": "https://api.openai.com/v1",
         "context_turns": "3",
         "local_context_turns": "4",
         "temperature": "0.3",
+        "custom_temperature": "0.3",
         "api_key": "sk-test",
     }
     raw.update(overrides)
@@ -280,6 +282,8 @@ def test_parse_settings_returns_typed_values():
     assert parsed["model_profile"] == "deepseek"
     assert parsed["api_base"] == "https://api.deepseek.com"
     assert parsed["gemini_api_base"].endswith("/v1beta/openai/")
+    assert parsed["custom_api_base"] == "https://api.openai.com/v1"
+    assert parsed["custom_temperature"] == pytest.approx(0.3)
 
 
 def test_parse_settings_rejects_bad_api_base():
@@ -297,6 +301,11 @@ def test_parse_settings_accepts_hunyuan_profile():
 def test_parse_settings_accepts_gemini_profile():
     parsed = parse_settings(valid_raw(model_profile="gemini"))
     assert parsed["model_profile"] == "gemini"
+
+
+def test_parse_settings_accepts_custom_profile():
+    parsed = parse_settings(valid_raw(model_profile="自定义"))
+    assert parsed["model_profile"] == "custom"
 
 
 def test_parse_settings_requires_model_for_gemini():

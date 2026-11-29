@@ -55,7 +55,7 @@ class Translator:
         self.profile = str(tcfg.get("model_profile", "deepseek"))
         self.proxy = (
             str(tcfg.get("proxy") or "")
-            if self.profile == "gemini"
+            if self.profile in ("gemini", "custom")
             else ""
         )
         self.extra_body = _thinking_disable_body(self.thinking_style)
@@ -66,7 +66,7 @@ class Translator:
             client_kwargs = {"timeout": self.timeout, "trust_env": False}
             if self.proxy:
                 client_kwargs["proxy"] = self.proxy
-                log.info("Gemini 使用代理：%s", self.proxy)
+                log.info("翻译请求使用代理：%s", self.proxy)
             self.client = AsyncOpenAI(
                 api_key=self.api_key,
                 base_url=self.api_base,

@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from src.config import ConfigError, load_config, redact_config
-from src.secret_store import write_gemini_key
+from src.secret_store import write_custom_key, write_gemini_key
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -253,6 +253,28 @@ Gemini地址 = https://example.com/v1/
     assert t["proxy"] == "http://127.0.0.1:7897"
     assert t["thinking_style"] == "openai"
     assert t["timeout_seconds"] >= 30
+
+
+def test_user_ini_selects_custom_profile(tmp_path):
+    ini = """
+[翻译]
+翻译模型 = custom
+自定义模型 = my-model
+自定义地址 = https://example.com/v1
+自定义代理 = http://127.0.0.1:1080
+自定义温度 = 0.2
+"""
+    base = prepare(tmp_path, ini)
+    write_custom_key(base, "custom-test-key")
+    cfg = load_config(base)
+    t = cfg["translation"]
+    assert t["model_profile"] == "custom"
+    assert t["api_base"] == "https://example.com/v1"
+    assert t["model"] == "my-model"
+    assert t["api_key"] == "custom-test-key"
+    assert t["proxy"] == "http://127.0.0.1:1080"
+    assert t["temperature"] == pytest.approx(0.2)
+    assert t["thinking_style"] == "off"
 
 
 def test_gemini_profile_requires_key(tmp_path):

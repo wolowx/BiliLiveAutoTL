@@ -32,7 +32,12 @@ from src.room_history import (  # noqa: E402
     normalize_rooms,
     rooms_from_glossaries,
 )
-from src.secret_store import read_gemini_key, write_gemini_key  # noqa: E402
+from src.secret_store import (  # noqa: E402
+    read_custom_key,
+    read_gemini_key,
+    write_custom_key,
+    write_gemini_key,
+)
 from src.settings_store import (  # noqa: E402
     SettingsError,
     ensure_file,
@@ -62,9 +67,10 @@ _FIXED_MODE_TEXT = {"固定", "fixed", "百分比", "percent"}
 _PROFILE_LABELS = {
     "deepseek": "DeepSeek（云端）",
     "gemini": "Gemini（云端）",
+    "custom": "自定义（OpenAI 兼容）",
     "hunyuan": "Hunyuan-MT-7B（本地）",
 }
-_PROFILE_ORDER = ("deepseek", "gemini", "hunyuan")
+_PROFILE_ORDER = ("deepseek", "gemini", "custom", "hunyuan")
 
 
 def _parse_bool(value, default: bool = True) -> bool:
@@ -203,10 +209,18 @@ class SettingsApp(ttk.Frame):
         self._gemini_api_base = str(
             DEFAULTS["translation"]["gemini_api_base"]
         )
+        self._custom_model = str(DEFAULTS["translation"]["custom_model"])
+        self._custom_api_base = str(
+            DEFAULTS["translation"]["custom_api_base"]
+        )
         self._deepseek_key = ""
         self._gemini_key = ""
+        self._custom_key = ""
+        self._gemini_proxy = str(DEFAULTS["translation"]["gemini_proxy"])
+        self._custom_proxy = str(DEFAULTS["translation"]["custom_proxy"])
         self.var_model = tk.StringVar(value=self._deepseek_model)
         self.var_api_base = tk.StringVar(value=self._deepseek_api_base)
+        self.var_proxy = tk.StringVar(value="")
         self.var_model_profile = tk.StringVar(
             value=_PROFILE_LABELS["deepseek"]
         )
@@ -220,9 +234,13 @@ class SettingsApp(ttk.Frame):
             DEFAULTS["translation"]["local_context_turns"]
         )
         self._active_profile = "deepseek"
-        self.var_temperature = tk.StringVar(
-            value=_fmt_number(DEFAULTS["translation"]["temperature"])
+        self._local_temperature = _fmt_number(
+            DEFAULTS["translation"]["local_temperature"]
         )
+        self._custom_temperature = _fmt_number(
+            DEFAULTS["translation"]["custom_temperature"]
+        )
+        self.var_temperature = tk.StringVar(value=self._local_temperature)
         self.var_api_key = tk.StringVar(value="")
         self.var_show_key = tk.BooleanVar(value=False)
         self.account_text = tk.StringVar(value="读取中…")
@@ -823,7 +841,7 @@ class SettingsApp(ttk.Frame):
     def _build_translation_tab(self) -> None:
         tab = self._new_tab("翻译")
         tab.columnconfigure(1, weight=1)
-        tab.rowconfigure(8, weight=1)
+        tab.rowconfigure(9, weight=1)
 
         ttk.Label(tab, text="翻译模型").grid(
             row=0, column=0, sticky="w", pady=4
@@ -860,11 +878,19 @@ class SettingsApp(ttk.Frame):
         )
         self.api_base_entry.grid(row=3, column=1, sticky="ew", pady=4)
 
-        ttk.Label(tab, text="上下文轮数").grid(
+        ttk.Label(tab, text="代理").grid(
             row=4, column=0, sticky="w", pady=4
         )
+        self.proxy_entry = ttk.Entry(
+            tab, textvariable=self.var_proxy, width=52
+        )
+        self.proxy_entry.grid(row=4, column=1, sticky="ew", pady=4)
+
+        ttk.Label(tab, text="上下文轮数").grid(
+            row=5, column=0, sticky="w", pady=4
+        )
         context = ttk.Frame(tab)
-        context.grid(row=4, column=1, sticky="w", pady=4)
+        context.grid(row=5, column=1, sticky="w", pady=4)
         self.context_spin = ttk.Spinbox(
             context, from_=0, to=20, textvariable=self.var_context, width=8
         )
@@ -874,10 +900,10 @@ class SettingsApp(ttk.Frame):
         ).pack(side="left", padx=6)
 
         ttk.Label(tab, text="温度").grid(
-            row=5, column=0, sticky="w", pady=4
+            row=6, column=0, sticky="w", pady=4
         )
         temp_frame = ttk.Frame(tab)
-        temp_frame.grid(row=5, column=1, sticky="w", pady=4)
+        temp_frame.grid(row=6, column=1, sticky="w", pady=4)
         self.temperature_spin = ttk.Spinbox(
             temp_frame,
             from_=0,
@@ -895,10 +921,10 @@ class SettingsApp(ttk.Frame):
         ).pack(side="left", padx=6)
 
         ttk.Label(tab, text="API Key").grid(
-            row=6, column=0, sticky="w", pady=4
+            row=7, column=0, sticky="w", pady=4
         )
         key_frame = ttk.Frame(tab)
-        key_frame.grid(row=6, column=1, sticky="ew", pady=4)
+        key_frame.grid(row=7, column=1, sticky="ew", pady=4)
         key_frame.columnconfigure(0, weight=1)
         self.key_entry = ttk.Entry(
             key_frame, textvariable=self.var_api_key, show="*"
@@ -918,17 +944,17 @@ class SettingsApp(ttk.Frame):
         ttk.Label(
             tab,
             text=(
-                "DeepSeek / Gemini 需要 API Key；Gemini Key 加密保存。"
-                "本地模型不需要 Key。"
+                "DeepSeek / Gemini / 自定义 需要 API Key；"
+                "Gemini 和自定义的 Key 加密保存。本地模型不需要 Key。"
             ),
             foreground="#666",
             font=_HINT_FONT,
             wraplength=620,
             justify="left",
-        ).grid(row=7, column=0, columnspan=2, sticky="w", pady=(0, 8))
+        ).grid(row=8, column=0, columnspan=2, sticky="w", pady=(0, 8))
 
         prompt_frame = ttk.LabelFrame(tab, text="提示词", padding=8)
-        prompt_frame.grid(row=8, column=0, columnspan=2, sticky="nsew")
+        prompt_frame.grid(row=9, column=0, columnspan=2, sticky="nsew")
         prompt_frame.columnconfigure(0, weight=1)
         prompt_frame.rowconfigure(1, weight=1)
         header = ttk.Frame(prompt_frame)
@@ -1124,6 +1150,11 @@ class SettingsApp(ttk.Frame):
                 "Gemini模型", DEFAULTS["translation"]["gemini_model"]
             )
         )
+        self._custom_model = str(
+            translation.get(
+                "自定义模型", DEFAULTS["translation"]["custom_model"]
+            )
+        )
         self._deepseek_api_base = str(
             translation.get(
                 "DeepSeek地址", DEFAULTS["translation"]["api_base"]
@@ -1134,15 +1165,37 @@ class SettingsApp(ttk.Frame):
                 "Gemini地址", DEFAULTS["translation"]["gemini_api_base"]
             )
         )
+        self._custom_api_base = str(
+            translation.get(
+                "自定义地址", DEFAULTS["translation"]["custom_api_base"]
+            )
+        )
+        self._gemini_proxy = str(
+            translation.get(
+                "Gemini代理", DEFAULTS["translation"]["gemini_proxy"]
+            )
+        )
+        self._custom_proxy = str(
+            translation.get(
+                "自定义代理", DEFAULTS["translation"]["custom_proxy"]
+            )
+        )
         if self._active_profile == "gemini":
             self.var_model.set(self._gemini_model)
             self.var_api_base.set(self._gemini_api_base)
+            self.var_proxy.set(self._gemini_proxy)
+        elif self._active_profile == "custom":
+            self.var_model.set(self._custom_model)
+            self.var_api_base.set(self._custom_api_base)
+            self.var_proxy.set(self._custom_proxy)
         elif self._active_profile == "deepseek":
             self.var_model.set(self._deepseek_model)
             self.var_api_base.set(self._deepseek_api_base)
+            self.var_proxy.set("")
         else:
             self.var_model.set(self._deepseek_model)
             self.var_api_base.set("http://127.0.0.1:11434/v1")
+            self.var_proxy.set("")
         self._deepseek_context = str(
             translation.get(
                 "上下文轮数", DEFAULTS["translation"]["context_turns"]
@@ -1159,13 +1212,22 @@ class SettingsApp(ttk.Frame):
             if self._active_profile == "hunyuan"
             else self._deepseek_context
         )
-        self.var_temperature.set(
-            _fmt_number(
-                _safe_float(
-                    translation.get("温度"),
-                    DEFAULTS["translation"]["temperature"],
-                )
+        self._local_temperature = _fmt_number(
+            _safe_float(
+                translation.get("温度"),
+                DEFAULTS["translation"]["local_temperature"],
             )
+        )
+        self._custom_temperature = _fmt_number(
+            _safe_float(
+                translation.get("自定义温度"),
+                DEFAULTS["translation"]["custom_temperature"],
+            )
+        )
+        self.var_temperature.set(
+            self._custom_temperature
+            if self._active_profile == "custom"
+            else self._local_temperature
         )
 
         try:
@@ -1177,8 +1239,11 @@ class SettingsApp(ttk.Frame):
             messagebox.showerror("读取 API Key 失败", str(exc), parent=self)
             self._deepseek_key = ""
         self._gemini_key = read_gemini_key(self.base_dir)
+        self._custom_key = read_custom_key(self.base_dir)
         if self._active_profile == "gemini":
             self.var_api_key.set(self._gemini_key)
+        elif self._active_profile == "custom":
+            self.var_api_key.set(self._custom_key)
         elif self._active_profile == "deepseek":
             self.var_api_key.set(self._deepseek_key)
         else:
@@ -1264,9 +1329,23 @@ class SettingsApp(ttk.Frame):
             self._gemini_model = self.var_model.get().strip()
             self._gemini_api_base = self.var_api_base.get().strip()
             self._gemini_key = self.var_api_key.get()
+            self._gemini_proxy = self.var_proxy.get().strip()
+        elif profile == "custom":
+            self._custom_model = self.var_model.get().strip()
+            self._custom_api_base = self.var_api_base.get().strip()
+            self._custom_key = self.var_api_key.get()
+            self._custom_proxy = self.var_proxy.get().strip()
+
+    def _sync_temperature_values(self) -> None:
+        profile = self._profile_value()
+        if profile == "hunyuan":
+            self._local_temperature = self.var_temperature.get().strip()
+        elif profile == "custom":
+            self._custom_temperature = self.var_temperature.get().strip()
 
     def _collect(self) -> dict:
         self._sync_context_values()
+        self._sync_temperature_values()
         self._sync_profile_values()
         return {
             "room_id": self.var_room.get().strip(),
@@ -1293,9 +1372,11 @@ class SettingsApp(ttk.Frame):
             "model_profile": self._profile_value(),
             "api_base": self._deepseek_api_base,
             "gemini_api_base": self._gemini_api_base,
+            "custom_api_base": self._custom_api_base,
             "context_turns": self._deepseek_context,
             "local_context_turns": self._local_context,
             "temperature": self.var_temperature.get().strip(),
+            "custom_temperature": self._custom_temperature,
             "api_key": self.var_api_key.get(),
             "prompt": self.prompt_text.get("1.0", "end-1c"),
             "glossary": self.glossary_text.get("1.0", "end-1c"),
@@ -1342,6 +1423,12 @@ class SettingsApp(ttk.Frame):
             return "deepseek"
         if text.startswith("gemini") or text in {"google", "谷歌"}:
             return "gemini"
+        if text.startswith("custom") or text in {
+            "openai",
+            "openai兼容",
+            "自定义",
+        } or text.startswith("自定义"):
+            return "custom"
         if text.startswith("hunyuan") or text in {
             "local",
             "本地",
@@ -1373,9 +1460,19 @@ class SettingsApp(ttk.Frame):
                 self._gemini_model = self.var_model.get().strip()
                 self._gemini_key = self.var_api_key.get()
                 self._gemini_api_base = self.var_api_base.get().strip()
+                self._gemini_proxy = self.var_proxy.get().strip()
+            elif old_profile == "custom":
+                self._custom_model = self.var_model.get().strip()
+                self._custom_key = self.var_api_key.get()
+                self._custom_api_base = self.var_api_base.get().strip()
+                self._custom_proxy = self.var_proxy.get().strip()
 
             if old_profile == "hunyuan":
                 self._local_context = self.var_context.get().strip()
+                self._local_temperature = self.var_temperature.get().strip()
+            elif old_profile == "custom":
+                self._deepseek_context = self.var_context.get().strip()
+                self._custom_temperature = self.var_temperature.get().strip()
             else:
                 self._deepseek_context = self.var_context.get().strip()
             self.var_context.set(
@@ -1388,14 +1485,26 @@ class SettingsApp(ttk.Frame):
                 self.var_model.set(self._gemini_model)
                 self.var_api_key.set(self._gemini_key)
                 self.var_api_base.set(self._gemini_api_base)
+                self.var_proxy.set(self._gemini_proxy)
+                self.var_temperature.set(self._local_temperature)
             elif new_profile == "deepseek":
                 self.var_model.set(self._deepseek_model)
                 self.var_api_key.set(self._deepseek_key)
                 self.var_api_base.set(self._deepseek_api_base)
+                self.var_proxy.set("")
+                self.var_temperature.set(self._local_temperature)
+            elif new_profile == "custom":
+                self.var_model.set(self._custom_model)
+                self.var_api_key.set(self._custom_key)
+                self.var_api_base.set(self._custom_api_base)
+                self.var_proxy.set(self._custom_proxy)
+                self.var_temperature.set(self._custom_temperature)
             else:
                 self.var_model.set(self._deepseek_model)
                 self.var_api_key.set("")
                 self.var_api_base.set("http://127.0.0.1:11434/v1")
+                self.var_proxy.set("")
+                self.var_temperature.set(self._local_temperature)
             self._active_profile = new_profile
 
         local = new_profile == "hunyuan"
@@ -1407,7 +1516,12 @@ class SettingsApp(ttk.Frame):
             self.clear_key_button,
         ):
             self._set_widget_enabled(widget, not local)
-        self._set_widget_enabled(self.temperature_spin, local)
+        self._set_widget_enabled(
+            self.temperature_spin, new_profile in ("hunyuan", "custom")
+        )
+        self._set_widget_enabled(
+            self.proxy_entry, new_profile in ("gemini", "custom")
+        )
         if local:
             self.profile_hint.configure(
                 text=(
@@ -1420,14 +1534,20 @@ class SettingsApp(ttk.Frame):
         elif new_profile == "gemini":
             self.profile_hint.configure(
                 text=(
-                    "云端 Gemini；只有这个模型会走代理"
-                    "（config.json 的 gemini_proxy）。"
-                    "温度仅本地模型可调"
+                    "云端 Gemini；Key 加密保存，代理可改。"
+                    "温度仅本地/自定义模型可调"
+                )
+            )
+        elif new_profile == "custom":
+            self.profile_hint.configure(
+                text=(
+                    "自定义 OpenAI 兼容接口；Key 加密保存。"
+                    "地址、模型、代理、温度都独立保存"
                 )
             )
         else:
             self.profile_hint.configure(
-                text="云端 DeepSeek，使用下面的模型名称和 API Key；温度仅本地模型可调"
+                text="云端 DeepSeek，使用下面的模型名称和 API Key；温度仅本地/自定义可调"
             )
 
     def _set_widget_enabled(self, widget, enabled: bool) -> None:
@@ -2124,7 +2244,7 @@ class SettingsApp(ttk.Frame):
         if self._normalize_profile(self.var_model_profile.get()) is None:
             messagebox.showerror(
                 "模型错误",
-                "翻译模型只能填 deepseek、gemini 或 hunyuan（本地）",
+                "翻译模型只能填 deepseek、gemini、custom 或 hunyuan（本地）",
                 parent=self,
             )
             return
@@ -2137,6 +2257,7 @@ class SettingsApp(ttk.Frame):
             )
             return
         self._sync_context_values()
+        self._sync_temperature_values()
         self._sync_profile_values()
         raw = {
             "room_id": self.var_room.get(),
@@ -2163,9 +2284,11 @@ class SettingsApp(ttk.Frame):
             "model_profile": self._profile_value(),
             "api_base": self._deepseek_api_base,
             "gemini_api_base": self._gemini_api_base,
+            "custom_api_base": self._custom_api_base,
             "context_turns": self._deepseek_context,
             "local_context_turns": self._local_context,
             "temperature": self.var_temperature.get().strip(),
+            "custom_temperature": self._custom_temperature,
             "api_key": self.var_api_key.get(),
         }
         try:
@@ -2182,7 +2305,7 @@ class SettingsApp(ttk.Frame):
         ):
             return
         if (
-            parsed["model_profile"] in ("deepseek", "gemini")
+            parsed["model_profile"] in ("deepseek", "gemini", "custom")
             and not parsed["api_key"]
             and not messagebox.askyesno(
                 "API Key 为空",
@@ -2249,14 +2372,19 @@ class SettingsApp(ttk.Frame):
             ("翻译", "翻译模型"): parsed["model_profile"],
             ("翻译", "模型"): self._deepseek_model,
             ("翻译", "Gemini模型"): self._gemini_model,
+            ("翻译", "自定义模型"): self._custom_model,
             ("翻译", "DeepSeek地址"): self._deepseek_api_base,
             ("翻译", "Gemini地址"): self._gemini_api_base,
+            ("翻译", "自定义地址"): self._custom_api_base,
+            ("翻译", "Gemini代理"): self._gemini_proxy,
+            ("翻译", "自定义代理"): self._custom_proxy,
             ("翻译", "提示词"): prompt_value(
                 self.prompt_path, self.base_dir
             ),
             ("翻译", "上下文轮数"): str(parsed["context_turns"]),
             ("翻译", "本地上下文轮数"): str(parsed["local_context_turns"]),
-            ("翻译", "温度"): _fmt_number(parsed["temperature"]),
+            ("翻译", "温度"): self._local_temperature,
+            ("翻译", "自定义温度"): self._custom_temperature,
         }
         try:
             update_ini(self.ini_path, updates)
@@ -2270,6 +2398,7 @@ class SettingsApp(ttk.Frame):
             )
             write_api_key(self.config_path, self._deepseek_key)
             write_gemini_key(self.base_dir, self._gemini_key)
+            write_custom_key(self.base_dir, self._custom_key)
         except SettingsError as exc:
             messagebox.showerror("保存失败", str(exc), parent=self)
             return
