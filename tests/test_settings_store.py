@@ -6,7 +6,6 @@ import pytest
 
 from src.settings_store import (
     SettingsError,
-    add_model_history,
     ensure_file,
     parse_settings,
     prompt_path,
@@ -14,7 +13,6 @@ from src.settings_store import (
     read_account,
     read_api_key,
     read_ini,
-    read_model_history,
     read_text,
     read_timeouts,
     update_ini,
@@ -309,21 +307,6 @@ def test_parse_settings_requires_model_for_gemini():
 def test_read_ini_preserves_key_case(tmp_path):
     path = write_ini(tmp_path, "[翻译]\nGemini模型 = gemini-3.5-flash\n")
     assert read_ini(path)["翻译"]["Gemini模型"] == "gemini-3.5-flash"
-
-
-def test_model_history_dedupes_and_keeps_recent_first(tmp_path):
-    add_model_history(tmp_path, "deepseek", "model-a")
-    add_model_history(tmp_path, "deepseek", "model-b")
-    add_model_history(tmp_path, "deepseek", "model-a")
-    assert read_model_history(tmp_path)["deepseek"] == ["model-a", "model-b"]
-
-
-def test_model_history_limits_entries(tmp_path):
-    for i in range(25):
-        add_model_history(tmp_path, "gemini", f"m{i}", limit=20)
-    values = read_model_history(tmp_path)["gemini"]
-    assert len(values) == 20
-    assert values[0] == "m24"
 
 
 def test_parse_settings_rejects_unknown_profile():

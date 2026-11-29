@@ -10,7 +10,6 @@ import pytest
 tkinter = pytest.importorskip("tkinter")
 
 from src.secret_store import read_gemini_key
-from src.settings_store import read_model_history
 from tools import settings_gui as gui_mod
 from tools.settings_gui import SettingsApp
 
@@ -64,7 +63,6 @@ def test_settings_app_loads_example_files(tmp_path):
         assert app.var_context.get() == "3"
         assert app.var_temperature.get() == "0.3"
         assert app.var_api_base.get() == "https://api.deepseek.com"
-        assert "deepseek-flash" in app.model_entry.cget("values")
         assert app._profile_value() == "deepseek"
         assert "日语直播同传翻译" in app.prompt_text.get("1.0", "end-1c")
         assert app.var_api_key.get() == ""
@@ -100,6 +98,17 @@ def test_settings_app_model_profile_switch_keeps_context_editable(tmp_path):
         assert "disabled" not in app.show_key_check.state()
         app.var_model_profile.set("Hunyuan-MT-7B（本地）")
         assert app.var_context.get() == "6"
+
+        app.var_model_profile.set("gemini")
+        assert app._profile_value() == "gemini"
+        assert app.var_model.get() == "gemini-3.5-flash"
+        assert app.var_api_base.get().endswith("/v1beta/openai/")
+        app.var_model_profile.set("hunyuan")
+        assert app._profile_value() == "hunyuan"
+        assert app.var_api_base.get() == "http://127.0.0.1:11434/v1"
+        app.var_model_profile.set("不存在的模型")
+        assert app._normalize_profile("不存在的模型") is None
+        assert app._profile_value() == "hunyuan"
     finally:
         root.destroy()
 
@@ -163,7 +172,6 @@ def test_settings_app_gemini_saves_key_encrypted(tmp_path, monkeypatch):
     ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
     assert "翻译模型 = gemini" in ini_text
     assert "Gemini模型 = gemini-test-model" in ini_text
-    assert read_model_history(tmp_path)["gemini"][0] == "gemini-test-model"
 
 
 def test_settings_app_room_combo_lists_history_and_glossaries(tmp_path):

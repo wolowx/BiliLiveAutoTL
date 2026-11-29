@@ -195,52 +195,6 @@ def write_api_key(path: Path, api_key: str) -> None:
     _write_json(path, data)
 
 
-MODEL_HISTORY_NAME = "模型历史.json"
-
-
-def model_history_path(base_dir: Path) -> Path:
-    return Path(base_dir) / "data" / MODEL_HISTORY_NAME
-
-
-def read_model_history(base_dir: Path) -> dict[str, list[str]]:
-    path = model_history_path(base_dir)
-    if not path.exists():
-        return {}
-    try:
-        data = _read_json(path)
-    except SettingsError:
-        return {}
-    result: dict[str, list[str]] = {}
-    for profile, values in data.items():
-        if not isinstance(values, list):
-            continue
-        items = []
-        for value in values:
-            text = str(value or "").strip()
-            if text and text not in items:
-                items.append(text)
-        if items:
-            result[str(profile)] = items
-    return result
-
-
-def add_model_history(
-    base_dir: Path, profile: str, model: str, limit: int = 20
-) -> list[str]:
-    text = str(model or "").strip()
-    data = read_model_history(base_dir)
-    values = data.get(profile, [])
-    if text:
-        values = [item for item in values if item != text]
-        values.insert(0, text)
-        values = values[:limit]
-        data[profile] = values
-        path = model_history_path(base_dir)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        _write_json(path, data)
-    return values
-
-
 def read_timeouts(path: Path) -> tuple[int, int]:
     """读取等待开播的轮询间隔和最长等待（秒）。"""
     data = _read_json(path)
