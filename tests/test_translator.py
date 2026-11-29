@@ -127,6 +127,28 @@ def test_empty_proxy_means_direct():
     assert translator.proxy == ""
 
 
+def test_proxy_is_passed_to_async_http_client(monkeypatch):
+    captured = {}
+
+    class FakeHTTPClient:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    class FakeOpenAI:
+        def __init__(self, **kwargs):
+            captured["http_client"] = kwargs["http_client"]
+
+    monkeypatch.setattr(
+        "src.translator.httpx.AsyncClient", FakeHTTPClient
+    )
+    monkeypatch.setattr("src.translator.AsyncOpenAI", FakeOpenAI)
+    Translator(
+        make_cfg(proxy="http://127.0.0.1:1080", model_profile="openai")
+    )
+    assert captured["proxy"] == "http://127.0.0.1:1080"
+    assert captured["trust_env"] is False
+
+
 def test_strips_trailing_period_only():
     assert strip_trailing_period("世界。好。") == "世界。好"
     assert strip_trailing_period("世界.") == "世界."
