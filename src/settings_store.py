@@ -392,6 +392,17 @@ def parse_settings(raw: dict) -> dict:
     if not model and model_profile != "hunyuan":
         raise SettingsError("模型 不能为空")
 
+    api_base = _text(raw, "api_base") or "https://api.deepseek.com"
+    gemini_api_base = _text(raw, "gemini_api_base") or (
+        "https://generativelanguage.googleapis.com/v1beta/openai/"
+    )
+    for label, value in (
+        ("DeepSeek 地址", api_base),
+        ("Gemini 地址", gemini_api_base),
+    ):
+        if not value.startswith(("http://", "https://")):
+            raise SettingsError(f"{label} 必须以 http:// 或 https:// 开头")
+
     return {
         "room_id": room_id,
         "wait_minutes": wait_minutes,
@@ -415,6 +426,8 @@ def parse_settings(raw: dict) -> dict:
         "silence_seconds": silence_seconds,
         "model": model,
         "model_profile": model_profile,
+        "api_base": api_base,
+        "gemini_api_base": gemini_api_base,
         "context_turns": context_turns,
         "local_context_turns": local_context_turns,
         "temperature": temperature,

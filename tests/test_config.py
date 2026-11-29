@@ -240,13 +240,14 @@ def test_user_ini_selects_gemini_profile(tmp_path):
 [翻译]
 翻译模型 = gemini
 Gemini模型 = gemini-3.5-flash
+Gemini地址 = https://example.com/v1/
 """
     base = prepare(tmp_path, ini)
     write_gemini_key(base, "gemini-test-key")
     cfg = load_config(base)
     t = cfg["translation"]
     assert t["model_profile"] == "gemini"
-    assert t["api_base"].endswith("/v1beta/openai/")
+    assert t["api_base"] == "https://example.com/v1/"
     assert t["model"] == "gemini-3.5-flash"
     assert t["api_key"] == "gemini-test-key"
     assert t["proxy"] == "http://127.0.0.1:7897"

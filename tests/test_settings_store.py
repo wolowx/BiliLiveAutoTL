@@ -242,6 +242,8 @@ def valid_raw(**overrides):
         "silence_seconds": "0.5",
         "model": "deepseek-flash",
         "model_profile": "deepseek",
+        "api_base": "https://api.deepseek.com",
+        "gemini_api_base": "https://generativelanguage.googleapis.com/v1beta/openai/",
         "context_turns": "3",
         "local_context_turns": "4",
         "temperature": "0.3",
@@ -276,6 +278,15 @@ def test_parse_settings_returns_typed_values():
     assert parsed["temperature"] == pytest.approx(0.3)
     assert parsed["api_key"] == "sk-test"
     assert parsed["model_profile"] == "deepseek"
+    assert parsed["api_base"] == "https://api.deepseek.com"
+    assert parsed["gemini_api_base"].endswith("/v1beta/openai/")
+
+
+def test_parse_settings_rejects_bad_api_base():
+    with pytest.raises(SettingsError, match="地址"):
+        parse_settings(valid_raw(api_base="api.deepseek.com"))
+    with pytest.raises(SettingsError, match="地址"):
+        parse_settings(valid_raw(gemini_api_base="ftp://example.com"))
 
 
 def test_parse_settings_accepts_hunyuan_profile():

@@ -62,6 +62,7 @@ def test_settings_app_loads_example_files(tmp_path):
         assert app.var_probe_seconds.get() == "60"
         assert app.var_context.get() == "3"
         assert app.var_temperature.get() == "0.3"
+        assert app.var_api_base.get() == "https://api.deepseek.com"
         assert app._profile_value() == "deepseek"
         assert "日语直播同传翻译" in app.prompt_text.get("1.0", "end-1c")
         assert app.var_api_key.get() == ""
@@ -84,6 +85,7 @@ def test_settings_app_model_profile_switch_keeps_context_editable(tmp_path):
         assert "disabled" not in app.show_key_check.state()
         app.var_model_profile.set("Hunyuan-MT-7B（本地）")
         assert app._profile_value() == "hunyuan"
+        assert app.var_api_base.get() == "http://127.0.0.1:11434/v1"
         assert app.var_context.get() == "3"
         assert "disabled" not in app.temperature_spin.state()
         assert "disabled" in app.show_key_check.state()
@@ -125,6 +127,8 @@ def test_settings_app_saves_local_profile_without_api_key(tmp_path, monkeypatch)
     assert "上下文轮数 = 3" in ini_text
     assert "本地上下文轮数 = 5" in ini_text
     assert "温度 = 0.2" in ini_text
+    assert "DeepSeek地址 = https://api.deepseek.com" in ini_text
+    assert "Gemini地址 = https://generativelanguage.googleapis.com/v1beta/openai/" in ini_text
 
 
 def test_settings_app_gemini_saves_key_encrypted(tmp_path, monkeypatch):
@@ -142,6 +146,7 @@ def test_settings_app_gemini_saves_key_encrypted(tmp_path, monkeypatch):
         app = SettingsApp(root, base_dir=tmp_path)
         app.var_model_profile.set("Gemini（云端）")
         assert app.var_model.get() == "gemini-3.5-flash"
+        assert app.var_api_base.get().endswith("/v1beta/openai/")
         app.var_api_key.set("gemini-test-key")
         app.save(quiet=True)
     finally:

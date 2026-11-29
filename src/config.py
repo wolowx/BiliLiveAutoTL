@@ -84,6 +84,9 @@ DEFAULTS: dict = {
         "temperature": 0.3,
         "local_temperature": 0.3,
         "gemini_model": "gemini-3.5-flash",
+        "gemini_api_base": (
+            "https://generativelanguage.googleapis.com/v1beta/openai/"
+        ),
         "gemini_proxy": "http://127.0.0.1:7897",
         "thinking_style": "deepseek",
         "auth_error_is_fatal": True,
@@ -172,6 +175,8 @@ USER_SETTING_MAP: dict[str, tuple[str, str, type]] = {
     "温度": ("translation", "local_temperature", float),
     "模型": ("translation", "model", str),
     "Gemini模型": ("translation", "gemini_model", str),
+    "DeepSeek地址": ("translation", "api_base", str),
+    "Gemini地址": ("translation", "gemini_api_base", str),
     "翻译模型": ("translation", "model_profile", str),
 }
 
@@ -334,6 +339,10 @@ def _apply_translation_profile(cfg: dict, base_dir: Path) -> None:
 
     if profile == "gemini":
         translation.update(TRANSLATION_PROFILES["gemini"])
+        translation["api_base"] = (
+            str(translation.get("gemini_api_base") or "").strip()
+            or TRANSLATION_PROFILES["gemini"]["api_base"]
+        )
         translation["model"] = translation.get(
             "gemini_model", "gemini-3.5-flash"
         )
