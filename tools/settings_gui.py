@@ -35,6 +35,7 @@ from src.room_history import (  # noqa: E402
 from src.secret_store import read_gemini_key, write_gemini_key  # noqa: E402
 from src.settings_store import (  # noqa: E402
     SettingsError,
+    add_model_history,
     ensure_file,
     parse_settings,
     prompt_path,
@@ -42,6 +43,7 @@ from src.settings_store import (  # noqa: E402
     read_account,
     read_api_key,
     read_ini,
+    read_model_history,
     read_text,
     read_timeouts,
     update_ini,
@@ -205,6 +207,7 @@ class SettingsApp(ttk.Frame):
         )
         self._deepseek_key = ""
         self._gemini_key = ""
+        self.model_history: dict[str, list[str]] = {}
         self.var_model = tk.StringVar(value=self._deepseek_model)
         self.var_api_base = tk.StringVar(value=self._deepseek_api_base)
         self.var_model_profile = tk.StringVar(
@@ -847,10 +850,13 @@ class SettingsApp(ttk.Frame):
         ttk.Label(tab, text="模型名称").grid(
             row=2, column=0, sticky="w", pady=4
         )
-        self.model_entry = ttk.Entry(
-            tab, textvariable=self.var_model, width=24
+        self.model_entry = ttk.Combobox(
+            tab,
+            textvariable=self.var_model,
+            width=52,
+            state="normal",
         )
-        self.model_entry.grid(row=2, column=1, sticky="w", pady=4)
+        self.model_entry.grid(row=2, column=1, sticky="ew", pady=4)
 
         ttk.Label(tab, text="API 地址").grid(
             row=3, column=0, sticky="w", pady=4
@@ -1124,6 +1130,14 @@ class SettingsApp(ttk.Frame):
                 "Gemini模型", DEFAULTS["translation"]["gemini_model"]
             )
         )
+        self.model_history = read_model_history(self.base_dir)
+        for profile, model in (
+            ("deepseek", self._deepseek_model),
+            ("gemini", self._gemini_model),
+        ):
+            values = self.model_history.setdefault(profile, [])
+            if model and model not in values:
+                values.insert(0, model)
         self._deepseek_api_base = str(
             translation.get(
                 "DeepSeek地址", DEFAULTS["translation"]["api_base"]
@@ -1390,6 +1404,7 @@ class SettingsApp(ttk.Frame):
                 self.var_api_base.set("http://127.0.0.1:11434/v1")
             self._active_profile = new_profile
 
+        self._update_model_history_values()
         local = new_profile == "hunyuan"
         for widget in (
             self.model_entry,
@@ -1421,6 +1436,12 @@ class SettingsApp(ttk.Frame):
             self.profile_hint.configure(
                 text="云端 DeepSeek，使用下面的模型名称和 API Key；温度仅本地模型可调"
             )
+
+    def _update_model_history_values(self) -> None:
+        profile = self._profile_value()
+        key = "deepseek" if profile == "hunyuan" else profile
+        values = self.model_history.get(key, [])
+        self.model_entry.configure(values=values)
 
     def _set_widget_enabled(self, widget, enabled: bool) -> None:
         widget.state(["!disabled"] if enabled else ["disabled"])
@@ -2260,6 +2281,17 @@ class SettingsApp(ttk.Frame):
             return
 
         notes = []
+        if parsed["model_profile"] != "hunyuan":
+            try:
+                self.model_history[parsed["model_profile"]] = (
+                    add_model_history(
+                        self.base_dir,
+                        parsed["model_profile"],
+                        self.var_model.get(),
+                    )
+                )
+            except SettingsError:
+                notes.append("模型历史写入失败")
         try:
             self.room_history = add_room(
                 self.history_path,
