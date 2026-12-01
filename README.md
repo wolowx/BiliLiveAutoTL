@@ -110,7 +110,7 @@
 **翻译方案**：设置窗口“翻译”页顶部是**方案下拉菜单**，下拉里只显示已经保存的方案。每个方案独立保存：方案名称、类型、模型名称、API 地址、代理、温度、上下文轮数、禁用思考方式、流式、结构化 JSON、无 system 角色；API Key 按方案用 Windows DPAPI 加密保存在 `data/keys/<方案id>.bin`，不会写进 JSON、INI、`config.json` 或日志。
 
 - **OpenAI 兼容（云端/自建）**：可填任意 OpenAI 兼容地址（DeepSeek、Gemini 的 OpenAI 兼容端点、SiliconFlow、OpenRouter、自建 vLLM 等）、模型名、Key、可选代理。代理**留空就是直连**，填了才走代理；不再强制某个模型必须走/不走代理。
-- **禁用思考**：思考模型默认会先烧 token 推理，可能返回空译文。方案里可选“自动识别供应商”，也可手动指定：DeepSeek/火山/GLM 用 `thinking.type=disabled`，百炼/硅基流动用 `enable_thinking=false`，vLLM/SGLang 用 `chat_template_kwargs.enable_thinking=false`，OpenAI/Grok 用 `reasoning_effort=none`；本身不思考的模型选“不发送”。自动模式优先按 API 地址判断，地址不认识再看模型名。
+- **禁用思考**：思考模型默认会先烧 token 推理，可能返回空译文。方案里可选“自动识别供应商”，也可手动指定：DeepSeek/火山/GLM 用 `thinking.type=disabled`，百炼/硅基流动/天翼AI 用 `enable_thinking=false`，vLLM/SGLang 用 `chat_template_kwargs.enable_thinking=false`，OpenAI/Grok 用 `reasoning_effort=none`；本身不思考的模型选“不发送”。自动模式优先按 API 地址判断，地址不认识再看模型名。天翼AI `Xing4.1-Preview` 实测默认会思考（不传参数时 completion 159 tokens、reasoning 371 字），传 `enable_thinking=false` 后 reasoning 为 0；天翼官方文档有一句“模型不支持关闭深度思考”，与实际接口不一致，以实测为准。
 - **模型行为**：`流式传输` 只改变请求方式，机器人仍会等完整译文再发弹幕；`结构化 JSON` 要求模型返回 `{"t":"译文"}`，减少解释性文字，开启时自动改为非流式；`无 system 角色` 适合不支持 system 消息的 API，会把提示词合并到最后一条 user 消息里，上下文仍保留。
 - **本地 Ollama**：特殊类型，启动机器人时自动启动/停止 Ollama；API 地址固定 `http://127.0.0.1:11434/v1`，不需要 Key 和代理；默认模型 `hunyuan-mt-7b:q5_k_m`，可在方案里改成本机其他模型；“禁用思考”固定为不发送。
 - **保存 / 另存为 / 删除**：改完点底部“保存”生效；“另存为新方案”会复制当前配置并让你起名；“删除方案”至少保留一个。保存后可在下拉里随时切换，整套地址/模型/Key/代理/温度/上下文/模型行为随之切换。
