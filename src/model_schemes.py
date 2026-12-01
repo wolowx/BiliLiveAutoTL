@@ -489,8 +489,18 @@ def ensure_scheme_store(
     base_dir: Path, ini: dict | None = None, config: dict | None = None
 ) -> dict:
     """读取方案文件；不存在时从旧配置迁移并写入（Key 加密）。"""
+    path = schemes_path(base_dir)
+    source_version = 1
+    if path.exists():
+        try:
+            source_version = int(_read_json(path).get("version") or 1)
+        except (SchemeError, TypeError, ValueError):
+            source_version = 1
     existing = load_scheme_store(base_dir)
     if existing is not None:
+        if source_version < SCHEME_STORE_VERSION:
+            # 把 v1 的 off→auto 迁移写回文件，避免每次打开都重新推断。
+            save_scheme_store(base_dir, existing)
         return existing
     base_dir = Path(base_dir)
     if ini is None:

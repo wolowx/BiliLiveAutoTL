@@ -288,6 +288,33 @@ def test_old_store_migrates_openai_off_thinking_to_auto(tmp_path):
     assert by_id["local"]["thinking_style"] == "off"
 
 
+def test_ensure_scheme_store_persists_v1_migration(tmp_path):
+    path = schemes_path(tmp_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "active": "remote",
+                "schemes": [
+                    openai_scheme(
+                        id="remote",
+                        name="云端",
+                        thinking_style="off",
+                    )
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    store = ensure_scheme_store(tmp_path)
+    assert store["schemes"][0]["thinking_style"] == "auto"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["version"] == 2
+    assert data["schemes"][0]["thinking_style"] == "auto"
+
+
 def test_validate_scheme_accepts_auto_thinking():
     scheme = normalize_scheme(openai_scheme(thinking_style="auto"))
     validate_scheme(scheme)
