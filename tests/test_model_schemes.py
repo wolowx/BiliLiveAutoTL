@@ -219,6 +219,86 @@ def test_build_legacy_store_keeps_all_four_profiles(tmp_path, monkeypatch):
     assert keys["hunyuan"] == ""
 
 
+def test_openai_scheme_defaults_to_auto_thinking_and_new_flags():
+    raw = openai_scheme()
+    raw.pop("thinking_style")
+    scheme = normalize_scheme(raw)
+    assert scheme["thinking_style"] == "auto"
+    assert scheme["streaming"] is True
+    assert scheme["json_response"] is False
+    assert scheme["no_system_role"] is False
+
+
+def test_scheme_roundtrip_preserves_new_flags(tmp_path):
+    scheme = normalize_scheme(
+        openai_scheme(
+            thinking_style="auto",
+            streaming=False,
+            json_response=True,
+            no_system_role=True,
+        )
+    )
+    save_scheme_store(
+        tmp_path,
+        {"version": 1, "active": scheme["id"], "schemes": [scheme]},
+    )
+    loaded = load_scheme_store(tmp_path)
+    saved = loaded["schemes"][0]
+    assert loaded["version"] == 2
+    assert saved["thinking_style"] == "auto"
+    assert saved["streaming"] is False
+    assert saved["json_response"] is True
+    assert saved["no_system_role"] is True
+    data = json.loads(
+        schemes_path(tmp_path).read_text(encoding="utf-8")
+    )
+    assert data["version"] == 2
+
+
+def test_old_store_migrates_openai_off_thinking_to_auto(tmp_path):
+    path = schemes_path(tmp_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "active": "remote",
+                "schemes": [
+                    openai_scheme(
+                        id="remote",
+                        name="云端",
+                        thinking_style="off",
+                    ),
+                    openai_scheme(
+                        id="local",
+                        name="本地",
+                        type="ollama",
+                        thinking_style="off",
+                    ),
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    loaded = load_scheme_store(tmp_path)
+    by_id = {item["id"]: item for item in loaded["schemes"]}
+    assert loaded["version"] == 2
+    assert by_id["remote"]["thinking_style"] == "auto"
+    assert by_id["local"]["thinking_style"] == "off"
+
+
+def test_validate_scheme_accepts_auto_thinking():
+    scheme = normalize_scheme(openai_scheme(thinking_style="auto"))
+    validate_scheme(scheme)
+
+
+def test_normalize_rejects_non_bool_flag():
+    with pytest.raises(SchemeError) as exc:
+        normalize_scheme(openai_scheme(streaming="maybe"))
+    assert "流式传输" in str(exc.value)
+
+
 def test_ensure_scheme_store_writes_keys_and_clears_plaintext(tmp_path):
     (tmp_path / "config.json").write_text(
         json.dumps(legacy_config(), ensure_ascii=False), encoding="utf-8"

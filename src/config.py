@@ -93,8 +93,11 @@ DEFAULTS: dict = {
         "custom_api_base": "https://api.openai.com/v1",
         "custom_proxy": "",
         "custom_temperature": 0.3,
-        "custom_thinking_style": "off",
+        "custom_thinking_style": "auto",
         "thinking_style": "deepseek",
+        "streaming": False,
+        "json_response": False,
+        "no_system_role": False,
         "auth_error_is_fatal": True,
         "failure_cooldown_seconds": 60,
         "max_cooldowns": 3,
@@ -381,7 +384,7 @@ def _apply_translation_profile(cfg: dict, base_dir: Path) -> None:
         translation["proxy"] = str(translation.get("custom_proxy") or "")
         translation["temperature"] = translation.get("custom_temperature", 0.3)
         translation["thinking_style"] = translation.get(
-            "custom_thinking_style", "off"
+            "custom_thinking_style", "auto"
         )
         try:
             timeout = float(translation.get("timeout_seconds", 30))
@@ -442,7 +445,12 @@ def _apply_scheme_profile(cfg: dict, base_dir: Path) -> bool:
     )
     translation["temperature"] = scheme.get("temperature", 0.3)
     translation["context_turns"] = scheme.get("context_turns", 3)
-    translation["thinking_style"] = scheme.get("thinking_style", "off")
+    translation["thinking_style"] = scheme.get(
+        "thinking_style", "auto" if kind == "openai" else "off"
+    )
+    translation["streaming"] = bool(scheme.get("streaming", True))
+    translation["json_response"] = bool(scheme.get("json_response", False))
+    translation["no_system_role"] = bool(scheme.get("no_system_role", False))
     translation["timeout_seconds"] = scheme.get("timeout_seconds", 30)
     if kind == "ollama":
         translation["api_key"] = "ollama"

@@ -78,6 +78,17 @@ _SCHEME_TYPE_LABELS = {
 _LABEL_SCHEME_TYPES = {
     label: kind for kind, label in _SCHEME_TYPE_LABELS.items()
 }
+_THINKING_LABELS = {
+    "auto": "自动识别供应商（推荐）",
+    "deepseek": "DeepSeek 风格（DeepSeek/火山/GLM）",
+    "qwen": "千问风格（百炼/硅基流动）",
+    "vllm": "vLLM 风格（自部署）",
+    "openai": "reasoning_effort=none（OpenAI/Grok）",
+    "off": "不发送（模型本身不思考）",
+}
+_LABEL_THINKING = {
+    label: style for style, label in _THINKING_LABELS.items()
+}
 
 
 def _parse_bool(value, default: bool = True) -> bool:
@@ -233,6 +244,10 @@ class SettingsApp(ttk.Frame):
         self.var_temperature = tk.StringVar(
             value=_fmt_number(DEFAULTS["translation"]["temperature"])
         )
+        self.var_thinking = tk.StringVar(value=_THINKING_LABELS["auto"])
+        self.var_streaming = tk.BooleanVar(value=True)
+        self.var_json_response = tk.BooleanVar(value=False)
+        self.var_no_system_role = tk.BooleanVar(value=False)
         self.var_api_key = tk.StringVar(value="")
         self.var_show_key = tk.BooleanVar(value=False)
         self.account_text = tk.StringVar(value="读取中…")
@@ -828,9 +843,8 @@ class SettingsApp(ttk.Frame):
         self._update_vad_controls()
 
     def _build_translation_tab(self) -> None:
-        tab = self._new_tab("翻译")
+        tab = self._new_tab("翻译", scrollable=True)
         tab.columnconfigure(1, weight=1)
-        tab.rowconfigure(11, weight=1)
 
         ttk.Label(tab, text="翻译方案").grid(
             row=0, column=0, sticky="w", pady=4
@@ -954,11 +968,54 @@ class SettingsApp(ttk.Frame):
             font=_HINT_FONT,
         ).pack(side="left", padx=6)
 
-        ttk.Label(tab, text="API Key").grid(
+        ttk.Label(tab, text="禁用思考").grid(
             row=9, column=0, sticky="w", pady=4
         )
+        thinking_frame = ttk.Frame(tab)
+        thinking_frame.grid(row=9, column=1, sticky="ew", pady=4)
+        thinking_frame.columnconfigure(0, weight=1)
+        self.thinking_combo = ttk.Combobox(
+            thinking_frame,
+            textvariable=self.var_thinking,
+            values=list(_LABEL_THINKING),
+            state="readonly",
+            width=38,
+        )
+        self.thinking_combo.grid(row=0, column=0, sticky="w")
+        ttk.Label(
+            thinking_frame,
+            text="选错可能被 API 忽略；自动按地址/模型识别",
+            foreground="#666",
+            font=_HINT_FONT,
+        ).grid(row=0, column=1, padx=(6, 0), sticky="w")
+
+        ttk.Label(tab, text="模型行为").grid(
+            row=10, column=0, sticky="nw", pady=4
+        )
+        behavior_frame = ttk.Frame(tab)
+        behavior_frame.grid(row=10, column=1, sticky="w", pady=4)
+        self.streaming_check = ttk.Checkbutton(
+            behavior_frame, text="流式传输", variable=self.var_streaming
+        )
+        self.streaming_check.pack(side="left")
+        self.json_response_check = ttk.Checkbutton(
+            behavior_frame,
+            text="结构化 JSON",
+            variable=self.var_json_response,
+        )
+        self.json_response_check.pack(side="left", padx=(12, 0))
+        self.no_system_role_check = ttk.Checkbutton(
+            behavior_frame,
+            text="无 system 角色",
+            variable=self.var_no_system_role,
+        )
+        self.no_system_role_check.pack(side="left", padx=(12, 0))
+
+        ttk.Label(tab, text="API Key").grid(
+            row=11, column=0, sticky="w", pady=4
+        )
         key_frame = ttk.Frame(tab)
-        key_frame.grid(row=9, column=1, sticky="ew", pady=4)
+        key_frame.grid(row=11, column=1, sticky="ew", pady=4)
         key_frame.columnconfigure(0, weight=1)
         self.key_entry = ttk.Entry(
             key_frame, textvariable=self.var_api_key, show="*"
@@ -985,10 +1042,10 @@ class SettingsApp(ttk.Frame):
             font=_HINT_FONT,
             wraplength=620,
             justify="left",
-        ).grid(row=10, column=0, columnspan=2, sticky="w", pady=(0, 8))
+        ).grid(row=12, column=0, columnspan=2, sticky="w", pady=(0, 8))
 
         prompt_frame = ttk.LabelFrame(tab, text="提示词", padding=8)
-        prompt_frame.grid(row=11, column=0, columnspan=2, sticky="nsew")
+        prompt_frame.grid(row=13, column=0, columnspan=2, sticky="nsew")
         prompt_frame.columnconfigure(0, weight=1)
         prompt_frame.rowconfigure(1, weight=1)
         header = ttk.Frame(prompt_frame)
@@ -1315,6 +1372,17 @@ class SettingsApp(ttk.Frame):
                     _safe_float(scheme.get("temperature"), 0.3)
                 )
             )
+            thinking = str(scheme.get("thinking_style") or "auto")
+            self.var_thinking.set(
+                _THINKING_LABELS.get(thinking, _THINKING_LABELS["auto"])
+            )
+            self.var_streaming.set(bool(scheme.get("streaming", True)))
+            self.var_json_response.set(
+                bool(scheme.get("json_response", False))
+            )
+            self.var_no_system_role.set(
+                bool(scheme.get("no_system_role", False))
+            )
             self.var_api_key.set(
                 self.scheme_keys.get(str(scheme["id"]), "")
             )
@@ -1344,6 +1412,14 @@ class SettingsApp(ttk.Frame):
             self.scheme_keys[str(scheme["id"])] = self.var_api_key.get()
         scheme["context_turns"] = self.var_context.get().strip()
         scheme["temperature"] = self.var_temperature.get().strip()
+        scheme["thinking_style"] = (
+            "off"
+            if kind == "ollama"
+            else _LABEL_THINKING.get(self.var_thinking.get(), "auto")
+        )
+        scheme["streaming"] = bool(self.var_streaming.get())
+        scheme["json_response"] = bool(self.var_json_response.get())
+        scheme["no_system_role"] = bool(self.var_no_system_role.get())
 
     def _on_scheme_selected(self) -> None:
         if self._switching_scheme or self.loading:
@@ -1366,8 +1442,11 @@ class SettingsApp(ttk.Frame):
         if self._scheme_type_value() == "ollama":
             self.var_api_base.set(LOCAL_API_BASE)
             self.var_proxy.set("")
+            self.var_thinking.set(_THINKING_LABELS["off"])
             if not self.var_model.get().strip():
                 self.var_model.set(DEFAULT_LOCAL_MODEL)
+        elif self.var_thinking.get() == _THINKING_LABELS["off"]:
+            self.var_thinking.set(_THINKING_LABELS["auto"])
         self._update_scheme_controls()
 
     def _update_scheme_controls(self) -> None:
@@ -1383,6 +1462,10 @@ class SettingsApp(ttk.Frame):
         self._set_widget_enabled(self.clear_key_button, not local)
         self._set_widget_enabled(self.context_spin, True)
         self._set_widget_enabled(self.temperature_spin, True)
+        if hasattr(self, "thinking_combo"):
+            self._set_widget_enabled(self.thinking_combo, not local)
+            if local:
+                self.var_thinking.set(_THINKING_LABELS["off"])
         if local:
             self.profile_hint.configure(
                 text=(
@@ -1430,6 +1513,10 @@ class SettingsApp(ttk.Frame):
             "proxy": self.var_proxy.get().strip(),
             "context_turns": self.var_context.get().strip(),
             "temperature": self.var_temperature.get().strip(),
+            "thinking": self.var_thinking.get(),
+            "streaming": bool(self.var_streaming.get()),
+            "json_response": bool(self.var_json_response.get()),
+            "no_system_role": bool(self.var_no_system_role.get()),
             "api_key": self.var_api_key.get(),
             "schemes_state": json.dumps(
                 self.schemes, ensure_ascii=False, sort_keys=True
@@ -2417,7 +2504,7 @@ class SettingsApp(ttk.Frame):
             save_scheme_store(
                 self.base_dir,
                 {
-                    "version": 1,
+                    "version": 2,
                     "active": active["id"],
                     "schemes": normalized,
                 },

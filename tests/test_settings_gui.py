@@ -123,6 +123,87 @@ def test_settings_app_switch_scheme_switches_all_fields(tmp_path):
         root.destroy()
 
 
+def test_settings_app_exposes_model_behavior_options(tmp_path):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        assert app.var_thinking.get() == gui_mod._THINKING_LABELS["deepseek"]
+        assert app.var_streaming.get() is True
+        assert app.var_json_response.get() is False
+        assert app.var_no_system_role.get() is False
+
+        app.var_scheme.set("自定义（OpenAI 兼容）")
+        app._on_scheme_selected()
+        assert app.var_thinking.get() == gui_mod._THINKING_LABELS["auto"]
+
+        app.var_scheme.set("本地 Hunyuan")
+        app._on_scheme_selected()
+        assert app.var_thinking.get() == gui_mod._THINKING_LABELS["off"]
+        assert "disabled" in app.thinking_combo.state()
+        assert "disabled" not in app.temperature_spin.state()
+    finally:
+        root.destroy()
+
+
+def test_settings_app_saves_model_behavior_fields(tmp_path, monkeypatch):
+    prepare(tmp_path)
+    monkeypatch.setattr(
+        "tools.settings_gui.messagebox.askyesno",
+        lambda *args, **kwargs: True,
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app.var_scheme.set("自定义（OpenAI 兼容）")
+        app._on_scheme_selected()
+        app.var_thinking.set(gui_mod._THINKING_LABELS["qwen"])
+        app.var_streaming.set(False)
+        app.var_json_response.set(True)
+        app.var_no_system_role.set(True)
+        app.save(quiet=True)
+    finally:
+        root.destroy()
+
+    store = load_scheme_store(tmp_path)
+    custom = next(
+        item for item in store["schemes"] if item["id"] == "custom"
+    )
+    assert custom["thinking_style"] == "qwen"
+    assert custom["streaming"] is False
+    assert custom["json_response"] is True
+    assert custom["no_system_role"] is True
+
+
+def test_settings_app_translation_tab_rows_do_not_overlap(tmp_path):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        root.update_idletasks()
+        translation_tab = app._scroll_targets[1][1]
+        prompt_frame = app.prompt_text.master
+        prompt_row = int(prompt_frame.grid_info()["row"])
+        for child in translation_tab.winfo_children():
+            if child is prompt_frame or not child.grid_info():
+                continue
+            assert int(child.grid_info()["row"]) != prompt_row
+    finally:
+        root.destroy()
+
+
 def test_settings_app_switch_back_without_edits_is_not_dirty(tmp_path):
     prepare(tmp_path)
     try:

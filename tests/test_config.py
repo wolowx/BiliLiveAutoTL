@@ -279,7 +279,7 @@ def test_user_ini_selects_custom_profile(tmp_path):
     assert t["api_key"] == "custom-test-key"
     assert t["proxy"] == "http://127.0.0.1:1080"
     assert t["temperature"] == pytest.approx(0.2)
-    assert t["thinking_style"] == "off"
+    assert t["thinking_style"] == "auto"
 
 
 def test_gemini_profile_requires_key(tmp_path):
@@ -601,6 +601,29 @@ def test_scheme_store_overrides_legacy_profile(tmp_path):
     assert t["temperature"] == pytest.approx(0.2)
     assert t["context_turns"] == 7
     assert t["timeout_seconds"] == pytest.approx(45)
+
+
+def test_scheme_passes_model_behavior_fields(tmp_path):
+    base = prepare(tmp_path, "# 空用户设置\n")
+    write_schemes(
+        base,
+        [
+            scheme(
+                thinking_style="auto",
+                streaming=False,
+                json_response=True,
+                no_system_role=True,
+            )
+        ],
+        "silicon",
+    )
+    write_scheme_key(base, "silicon", "sk-scheme")
+    cfg = load_config(base)
+    t = cfg["translation"]
+    assert t["thinking_style"] == "auto"
+    assert t["streaming"] is False
+    assert t["json_response"] is True
+    assert t["no_system_role"] is True
 
 
 def test_scheme_proxy_is_used_when_filled(tmp_path):

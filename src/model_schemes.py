@@ -26,10 +26,11 @@ from src.settings_store import read_ini, write_api_key
 log = logging.getLogger(__name__)
 
 SCHEMES_RELATIVE = Path("data") / "翻译方案.json"
+SCHEME_STORE_VERSION = 2
 LOCAL_API_BASE = "http://127.0.0.1:11434/v1"
 DEFAULT_LOCAL_MODEL = "hunyuan-mt-7b:q5_k_m"
 SCHEME_TYPES = ("openai", "ollama")
-THINKING_STYLES = ("off", "deepseek", "qwen", "vllm", "openai")
+THINKING_STYLES = ("auto", "off", "deepseek", "qwen", "vllm", "openai")
 _SCHEME_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _DEFAULT_OPENAI_BASE = "https://api.deepseek.com"
 
@@ -72,6 +73,25 @@ def _integer(value, default: int, label: str) -> int:
     return int(number)
 
 
+_TRUE_TEXT = {"1", "true", "yes", "on", "是", "开"}
+_FALSE_TEXT = {"0", "false", "no", "off", "否", "关"}
+
+
+def _flag(value, default: bool, label: str) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip().lower()
+    if not text:
+        return default
+    if text in _TRUE_TEXT:
+        return True
+    if text in _FALSE_TEXT:
+        return False
+    raise SchemeError(f"{label} 必须是是/否")
+
+
 def normalize_scheme(raw: dict) -> dict:
     """补齐默认值并转换成内部类型；范围/名称由 validate_scheme 检查。"""
     if not isinstance(raw, dict):
@@ -89,7 +109,7 @@ def normalize_scheme(raw: dict) -> dict:
         api_base = _text(raw.get("api_base"), "")
         model = _text(raw.get("model"), "")
         proxy = _text(raw.get("proxy"), "")
-        thinking_style = _text(raw.get("thinking_style"), "off").lower()
+        thinking_style = _text(raw.get("thinking_style"), "auto").lower()
         timeout_default = 30.0
     return {
         "id": _text(raw.get("id"), new_scheme_id()),
@@ -101,6 +121,11 @@ def normalize_scheme(raw: dict) -> dict:
         "temperature": _number(raw.get("temperature"), 0.3, "温度"),
         "context_turns": _integer(raw.get("context_turns"), 3, "上下文轮数"),
         "thinking_style": thinking_style,
+        "streaming": _flag(raw.get("streaming"), True, "流式传输"),
+        "json_response": _flag(raw.get("json_response"), False, "JSON 响应"),
+        "no_system_role": _flag(
+            raw.get("no_system_role"), False, "无 system 角色"
+        ),
         "timeout_seconds": _number(
             raw.get("timeout_seconds"), timeout_default, "超时时间"
         ),
@@ -158,10 +183,10 @@ def validate_scheme(scheme: dict, existing=None) -> None:
         raise SchemeError("上下文轮数必须填整数")
     if not 0 <= context <= 20:
         raise SchemeError("上下文轮数必须在 0~20 之间")
-    thinking = _text(scheme.get("thinking_style"), "off").lower()
+    thinking = _text(scheme.get("thinking_style"), "auto").lower()
     if thinking not in THINKING_STYLES:
         raise SchemeError(
-            "思考模式只能是 off、deepseek、qwen、vllm 或 openai"
+            "思考模式只能是 auto、off、deepseek、qwen、vllm 或 openai"
         )
     try:
         timeout = float(scheme.get("timeout_seconds", 30))
@@ -192,12 +217,24 @@ def load_scheme_store(base_dir: Path) -> dict | None:
     if not path.exists():
         return None
     data = _read_json(path)
+    try:
+        store_version = int(data.get("version") or 1)
+    except (TypeError, ValueError):
+        store_version = 1
     raw_schemes = data.get("schemes")
     if not isinstance(raw_schemes, list) or not raw_schemes:
         raise SchemeError(f"{path.name} 里没有任何翻译方案")
     schemes: list[dict] = []
     for raw in raw_schemes:
         scheme = normalize_scheme(raw)
+        # v1 的 openai 方案默认 off（“不发送”），思考其实没被禁用；
+        # 升级时把沿用旧默认值的云端方案改成 auto。本地 Ollama 保持不变。
+        if (
+            store_version < 2
+            and scheme["type"] == "openai"
+            and scheme["thinking_style"] == "off"
+        ):
+            scheme["thinking_style"] = "auto"
         validate_scheme(scheme, existing=schemes)
         schemes.append(scheme)
     ids = {scheme["id"] for scheme in schemes}
@@ -206,7 +243,11 @@ def load_scheme_store(base_dir: Path) -> dict | None:
         if active:
             log.warning("翻译方案：active=%s 不存在，改用第一个方案", active)
         active = schemes[0]["id"]
-    return {"version": 1, "active": active, "schemes": schemes}
+    return {
+        "version": SCHEME_STORE_VERSION,
+        "active": active,
+        "schemes": schemes,
+    }
 
 
 def save_scheme_store(base_dir: Path, store: dict) -> None:
@@ -228,7 +269,7 @@ def save_scheme_store(base_dir: Path, store: dict) -> None:
         tmp.write_text(
             json.dumps(
                 {
-                    "version": 1,
+                    "version": SCHEME_STORE_VERSION,
                     "active": active,
                     "schemes": normalized,
                 },
@@ -322,6 +363,12 @@ def build_legacy_store(
     deepseek_temperature = _safe_float(
         tr_cfg.get("temperature", 0.3), 0.3
     )
+    custom_thinking = _safe_text(
+        tr_cfg.get("custom_thinking_style"), "auto"
+    )
+    if custom_thinking == "off":
+        # 旧版默认 off 表示“不发送”，并没有真正禁用思考；迁移时改用 auto。
+        custom_thinking = "auto"
 
     raw_schemes = [
         {
@@ -391,9 +438,7 @@ def build_legacy_store(
             ),
             "temperature": custom_temperature,
             "context_turns": context,
-            "thinking_style": _safe_text(
-                tr_cfg.get("custom_thinking_style"), "off"
-            ),
+            "thinking_style": custom_thinking,
             "timeout_seconds": max(
                 30.0, _safe_float(tr_cfg.get("timeout_seconds"), 30.0)
             ),
@@ -433,7 +478,11 @@ def build_legacy_store(
         "custom": read_custom_key(base_dir),
         "hunyuan": "",
     }
-    return {"version": 1, "active": active, "schemes": schemes}, keys
+    return {
+        "version": SCHEME_STORE_VERSION,
+        "active": active,
+        "schemes": schemes,
+    }, keys
 
 
 def ensure_scheme_store(

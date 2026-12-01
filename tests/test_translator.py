@@ -20,11 +20,32 @@ class FakeAPIError(Exception):
             self.retry_after = retry_after
 
 
+class FakeStream:
+    def __init__(self, chunks):
+        self._chunks = list(chunks)
+        self._index = 0
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if self._index >= len(self._chunks):
+            raise StopAsyncIteration
+        content = self._chunks[self._index]
+        self._index += 1
+        return SimpleNamespace(
+            choices=[SimpleNamespace(delta=SimpleNamespace(content=content))]
+        )
+
+
 class FakeCompletions:
-    def __init__(self, content="", error=None, delay=0):
+    def __init__(
+        self, content="", error=None, delay=0, stream_chunks=None
+    ):
         self.content = content
         self.error = error
         self.delay = delay
+        self.stream_chunks = stream_chunks
         self.last_kwargs = None
 
     async def create(self, **kwargs):
@@ -33,6 +54,8 @@ class FakeCompletions:
             await asyncio.sleep(self.delay)
         if self.error:
             raise self.error
+        if kwargs.get("stream"):
+            return FakeStream(self.stream_chunks or [])
         return SimpleNamespace(
             choices=[
                 SimpleNamespace(message=SimpleNamespace(content=self.content))
@@ -41,9 +64,13 @@ class FakeCompletions:
 
 
 class FakeClient:
-    def __init__(self, content="", error=None, delay=0):
+    def __init__(
+        self, content="", error=None, delay=0, stream_chunks=None
+    ):
         self.chat = SimpleNamespace(
-            completions=FakeCompletions(content, error, delay)
+            completions=FakeCompletions(
+                content, error, delay, stream_chunks
+            )
         )
 
 
@@ -187,3 +214,92 @@ async def test_429_raises_transient_error():
     with pytest.raises(TranslationError) as exc:
         await translator.translate("テスト", [])
     assert exc.value.retry_after == 42
+
+
+async def test_auto_thinking_uses_qwen_style_for_siliconflow():
+    fake = FakeClient(content="你好")
+    translator = Translator(
+        make_cfg(
+            api_base="https://api.siliconflow.cn/v1",
+            model="deepseek-ai/DeepSeek-V4.1-Flash",
+            thinking_style="auto",
+        ),
+        client=fake,
+    )
+    await translator.translate("テスト", [])
+    assert fake.chat.completions.last_kwargs["extra_body"] == {
+        "enable_thinking": False
+    }
+
+
+async def test_auto_thinking_uses_deepseek_style_for_deepseek_endpoint():
+    fake = FakeClient(content="你好")
+    translator = Translator(
+        make_cfg(
+            api_base="https://api.deepseek.com",
+            model="deepseek-flash",
+            thinking_style="auto",
+        ),
+        client=fake,
+    )
+    await translator.translate("テスト", [])
+    assert fake.chat.completions.last_kwargs["extra_body"] == {
+        "thinking": {"type": "disabled"}
+    }
+
+
+async def test_auto_thinking_does_not_send_for_official_openai():
+    fake = FakeClient(content="你好")
+    translator = Translator(
+        make_cfg(
+            api_base="https://api.openai.com/v1",
+            model="gpt-4o-mini",
+            thinking_style="auto",
+        ),
+        client=fake,
+    )
+    await translator.translate("テスト", [])
+    assert "extra_body" not in fake.chat.completions.last_kwargs
+
+
+async def test_no_system_role_merges_prompt_into_user_message():
+    fake = FakeClient(content="你好")
+    translator = Translator(
+        make_cfg(
+            system_prompt="translate",
+            no_system_role=True,
+            context_turns=1,
+        ),
+        client=fake,
+    )
+    await translator.translate("e", [("a", "A")])
+    messages = fake.chat.completions.last_kwargs["messages"]
+    assert [item["role"] for item in messages] == ["user", "assistant", "user"]
+    assert messages[-1]["content"].startswith("translate")
+    assert messages[-1]["content"].endswith("e")
+
+
+async def test_json_response_requests_schema_and_extracts_t():
+    fake = FakeClient(content='{"t": "你好"}')
+    translator = Translator(
+        make_cfg(json_response=True, streaming=True), client=fake
+    )
+    assert await translator.translate("テスト", []) == "你好"
+    kwargs = fake.chat.completions.last_kwargs
+    assert kwargs["response_format"]["type"] == "json_schema"
+    assert "stream" not in kwargs
+    assert "JSON" in kwargs["messages"][0]["content"]
+
+
+async def test_streaming_accumulates_content_chunks():
+    fake = FakeClient(stream_chunks=["你", "好", "。"])
+    translator = Translator(make_cfg(streaming=True), client=fake)
+    assert await translator.translate("テスト", []) == "你好"
+    assert fake.chat.completions.last_kwargs["stream"] is True
+
+
+async def test_legacy_config_does_not_stream_by_default():
+    fake = FakeClient(content="你好")
+    translator = Translator(make_cfg(), client=fake)
+    await translator.translate("テスト", [])
+    assert "stream" not in fake.chat.completions.last_kwargs
