@@ -356,7 +356,14 @@ class SettingsApp(ttk.Frame):
                 canvas.yview_scroll(step, "units")
 
             def bind_tree(widget, handler=on_wheel):
-                widget.bind("<MouseWheel>", handler, add="+")
+                def on_widget_wheel(event, target=widget):
+                    handler(event)
+                    # ttk.Combobox/Spinbox 自带的滚轮绑定会静默改值；
+                    # 在可滚动页面上滚轮只应滚动页面，不能改配置。
+                    if isinstance(target, (ttk.Combobox, ttk.Spinbox)):
+                        return "break"
+
+                widget.bind("<MouseWheel>", on_widget_wheel, add="+")
                 for child in widget.winfo_children():
                     bind_tree(child, handler)
 

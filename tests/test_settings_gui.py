@@ -204,6 +204,34 @@ def test_settings_app_translation_tab_rows_do_not_overlap(tmp_path):
         root.destroy()
 
 
+def test_scroll_wheel_over_value_widgets_does_not_change_them(tmp_path):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app.var_scheme.set("自定义（OpenAI 兼容）")
+        app._on_scheme_selected()
+        type_before = app.var_scheme_type.get()
+        thinking_before = app.var_thinking.get()
+        context_before = app.var_context.get()
+        temperature_before = app.var_temperature.get()
+        app.scheme_type_combo.event_generate("<MouseWheel>", delta=-120)
+        app.thinking_combo.event_generate("<MouseWheel>", delta=-120)
+        app.context_spin.event_generate("<MouseWheel>", delta=-120)
+        app.temperature_spin.event_generate("<MouseWheel>", delta=-120)
+        root.update()
+        assert app.var_scheme_type.get() == type_before
+        assert app.var_thinking.get() == thinking_before
+        assert app.var_context.get() == context_before
+        assert app.var_temperature.get() == temperature_before
+    finally:
+        root.destroy()
+
+
 def test_settings_app_switch_back_without_edits_is_not_dirty(tmp_path):
     prepare(tmp_path)
     try:
