@@ -138,6 +138,26 @@ def test_max_audio_reconnect_attempts_defaults_to_8(tmp_path):
     assert cfg["max_audio_reconnect_attempts"] == 8
 
 
+def test_stream_quality_recheck_defaults_to_60(tmp_path):
+    cfg = load_config(prepare(tmp_path))
+    assert cfg["stream_quality_recheck_seconds"] == 60
+
+
+def test_stream_quality_recheck_allows_zero_to_disable(tmp_path):
+    prepare(tmp_path)
+    write_config(tmp_path, stream_quality_recheck_seconds=0)
+    cfg = load_config(tmp_path)
+    assert cfg["stream_quality_recheck_seconds"] == 0
+
+
+def test_rejects_negative_stream_quality_recheck(tmp_path):
+    prepare(tmp_path)
+    write_config(tmp_path, stream_quality_recheck_seconds=-1)
+    with pytest.raises(ConfigError) as exc:
+        load_config(tmp_path)
+    assert exc.value.field == "stream_quality_recheck_seconds"
+
+
 def test_rejects_invalid_poll_interval(tmp_path):
     prepare(tmp_path)
     write_config(tmp_path, poll_interval_seconds=4)

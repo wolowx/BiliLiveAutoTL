@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
 from typing import AsyncIterator
@@ -298,15 +299,18 @@ def format_stderr_tail(lines: list[str]) -> str:
     return " | ".join(str(line) for line in lines if line)
 
 
-async def get_audio_url(
+async def get_audio_stream(
     room,
     credential,
     *,
     sleep=asyncio.sleep,
     quality_retries: int = 30,
     quality_retry_delay: float = 2.0,
-) -> str:
-    """从 LiveRoom 的播放信息里取音频地址。
+) -> dict:
+    """从 LiveRoom 的播放信息里取音频地址和清晰度信息。
+
+    返回 dict：至少含 ``url``，FLV/HLS 流还会含 ``qn``/``accept_qn``/
+    ``width``/``height`` 等字段，供后续清晰度复查使用。
 
     优先新版 v2 接口：老接口 ``get_room_play_info`` 在部分房间只返回
     ``play_url=None``（2026-10-20 正式房间实测），v2 才会给出 playurl_info。
@@ -336,7 +340,18 @@ async def get_audio_url(
                 dash_url = _find_dash_url(info)
                 if dash_url:
                     log.info("拉流方式：DASH 音频")
-                    return dash_url
+                    return {
+                        "url": dash_url,
+                        "host": "",
+                        "hosts": [],
+                        "qn": None,
+                        "accept_qn": [],
+                        "width": None,
+                        "height": None,
+                        "protocol": "dash",
+                        "format": "",
+                        "codec": "",
+                    }
                 candidate = _find_stream(info)
                 if candidate is not None:
                     stream = candidate
@@ -384,7 +399,7 @@ async def get_audio_url(
                     "断线重连时会再试",
                     stream.get("qn"),
                 )
-            return stream["url"]
+            return stream
 
     try:
         info = await room.get_room_play_info()
@@ -397,4 +412,131 @@ async def get_audio_url(
     if not url:
         raise StreamError("没有找到可用的直播流地址（可能未开播或需要登录）")
     log.warning("使用旧接口播放地址，无法指定清晰度，带宽可能偏高")
-    return url
+    return {
+        "url": url,
+        "host": urlparse(url).hostname or "",
+        "hosts": [],
+        "qn": None,
+        "accept_qn": [],
+        "width": None,
+        "height": None,
+        "protocol": "",
+        "format": "",
+        "codec": "",
+    }
+
+
+async def get_audio_url(
+    room,
+    credential,
+    *,
+    sleep=asyncio.sleep,
+    quality_retries: int = 30,
+    quality_retry_delay: float = 2.0,
+) -> str:
+    stream = await get_audio_stream(
+        room,
+        credential,
+        sleep=sleep,
+        quality_retries=quality_retries,
+        quality_retry_delay=quality_retry_delay,
+    )
+    return stream["url"]
+
+
+def _can_watch_quality(qn) -> bool:
+    return (
+        isinstance(qn, int)
+        and not isinstance(qn, bool)
+        and qn >= 10000
+    )
+
+
+async def get_lower_quality_stream(
+    room, credential, current_qn
+) -> dict | None:
+    """复查一次是否有比 current_qn 更低的清晰度；失败/没有就返回 None。"""
+    if not _can_watch_quality(current_qn):
+        return None
+    v2 = getattr(room, "get_room_play_info_v2", None)
+    if not callable(v2):
+        return None
+    from bilibili_api.live import ScreenResolution
+
+    try:
+        try:
+            info = await v2(live_qn=ScreenResolution.FLUENCY)
+        except TypeError:
+            info = await v2()
+    except Exception as exc:
+        log.debug("清晰度复查失败：%s", exc)
+        return None
+    if not isinstance(info, dict) or _find_dash_url(info):
+        return None
+    candidate = _find_stream(info)
+    if candidate is None or not _stream_metadata_ready(candidate):
+        return None
+    qn = candidate.get("qn")
+    if not isinstance(qn, int) or isinstance(qn, bool):
+        return None
+    if qn >= current_qn:
+        return None
+    return candidate
+
+
+async def iter_audio_with_quality(
+    open_stream,
+    initial_stream: dict,
+    probe_lower,
+    *,
+    recheck_seconds: float,
+):
+    """边拉音频边复查清晰度；发现更低清晰度时主动切换 ffmpeg。"""
+    interval = float(recheck_seconds or 0)
+    current = dict(initial_stream)
+    while True:
+        iterator, stop = await open_stream(current["url"])
+        upgrade = None
+        watcher = None
+
+        if interval > 0 and _can_watch_quality(current.get("qn")):
+            async def watch(qn=current.get("qn")):
+                nonlocal upgrade
+                while True:
+                    await asyncio.sleep(interval)
+                    found = await probe_lower(qn)
+                    if found:
+                        upgrade = found
+                        stop()
+                        return
+
+            watcher = asyncio.create_task(watch())
+
+        try:
+            try:
+                async for chunk in iterator:
+                    yield chunk
+            except Exception:
+                if upgrade is None:
+                    raise
+        finally:
+            if watcher is not None:
+                watcher.cancel()
+                with contextlib.suppress(
+                    asyncio.CancelledError, Exception
+                ):
+                    await watcher
+            aclose = getattr(iterator, "aclose", None)
+            if aclose is not None:
+                with contextlib.suppress(Exception):
+                    await aclose()
+
+        if upgrade is None:
+            return
+        old_qn = current.get("qn")
+        current = dict(upgrade)
+        log.info(
+            "检测到更低清晰度 qn=%s，从 qn=%s 切换",
+            current.get("qn"),
+            old_qn,
+        )

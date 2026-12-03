@@ -40,7 +40,9 @@ from src.stream_source import (  # noqa: E402
     build_ffmpeg_cmd,
     collect_stderr_tail,
     format_stderr_tail,
-    get_audio_url,
+    get_audio_stream,
+    get_lower_quality_stream,
+    iter_audio_with_quality,
     iter_pcm_chunks,
     resolve_ffmpeg,
 )
@@ -832,72 +834,105 @@ async def async_main() -> int:
         )
 
         async def audio_source():
-            url = await get_audio_url(room, cred)
+            initial = await get_audio_stream(room, cred)
             ffmpeg = resolve_ffmpeg(cfg)
-            cmd = build_ffmpeg_cmd(ffmpeg, url, audio_cfg)
-            stderr_tail: list[str] = []
-            stderr_task = None
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
+            recheck_seconds = float(
+                cfg.get("stream_quality_recheck_seconds", 60) or 0
             )
-            if proc.stderr is not None:
-                stderr_task = asyncio.create_task(
-                    collect_stderr_tail(proc.stderr, stderr_tail)
+
+            async def open_stream(url: str):
+                cmd = build_ffmpeg_cmd(ffmpeg, url, audio_cfg)
+                stderr_tail: list[str] = []
+                stderr_task = None
+                proc = await asyncio.create_subprocess_exec(
+                    *cmd,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
                 )
-            try:
-                async for chunk in iter_pcm_chunks(proc, chunk_bytes):
-                    yield chunk
-            finally:
-                if proc.returncode is None:
-                    with contextlib.suppress(Exception):
-                        proc.terminate()
-                        await asyncio.wait_for(proc.wait(), timeout=5)
-                if proc.returncode is None:
-                    with contextlib.suppress(Exception):
-                        proc.kill()
-                        await proc.wait()
-                if stderr_task is not None:
-                    with contextlib.suppress(Exception):
-                        await asyncio.wait_for(stderr_task, timeout=1)
-                    if not stderr_task.done():
-                        stderr_task.cancel()
-                detail = format_stderr_tail(stderr_tail)
-                if detail:
-                    bad = any(
-                        marker in detail.lower()
-                        for marker in (
-                            "error",
-                            "failed",
-                            "403",
-                            "404",
-                            "500",
-                            "502",
-                            "503",
-                            "timeout",
-                            "unavailable",
-                            "refused",
-                            "reset by peer",
-                        )
+                if proc.stderr is not None:
+                    stderr_task = asyncio.create_task(
+                        collect_stderr_tail(proc.stderr, stderr_tail)
                     )
-                    if bad:
-                        log.warning(
-                            "ffmpeg 退出（rc=%s），最后输出：%s",
-                            proc.returncode,
-                            detail,
-                        )
-                    else:
-                        log.info(
-                            "ffmpeg 退出（rc=%s），最后输出：%s",
-                            proc.returncode,
-                            detail,
-                        )
-                else:
-                    log.info(
-                        "ffmpeg 退出（rc=%s），无 stderr 输出",
-                        proc.returncode,
-                    )
+
+                async def chunks():
+                    try:
+                        async for chunk in iter_pcm_chunks(
+                            proc, chunk_bytes
+                        ):
+                            yield chunk
+                    finally:
+                        if proc.returncode is None:
+                            with contextlib.suppress(Exception):
+                                proc.terminate()
+                                await asyncio.wait_for(
+                                    proc.wait(), timeout=5
+                                )
+                        if proc.returncode is None:
+                            with contextlib.suppress(Exception):
+                                proc.kill()
+                                await proc.wait()
+                        if stderr_task is not None:
+                            with contextlib.suppress(Exception):
+                                await asyncio.wait_for(
+                                    stderr_task, timeout=1
+                                )
+                            if not stderr_task.done():
+                                stderr_task.cancel()
+                        detail = format_stderr_tail(stderr_tail)
+                        if detail:
+                            bad = any(
+                                marker in detail.lower()
+                                for marker in (
+                                    "error",
+                                    "failed",
+                                    "403",
+                                    "404",
+                                    "500",
+                                    "502",
+                                    "503",
+                                    "timeout",
+                                    "unavailable",
+                                    "refused",
+                                    "reset by peer",
+                                )
+                            )
+                            if bad:
+                                log.warning(
+                                    "ffmpeg 退出（rc=%s），最后输出：%s",
+                                    proc.returncode,
+                                    detail,
+                                )
+                            else:
+                                log.info(
+                                    "ffmpeg 退出（rc=%s），最后输出：%s",
+                                    proc.returncode,
+                                    detail,
+                                )
+                        else:
+                            log.info(
+                                "ffmpeg 退出（rc=%s），无 stderr 输出",
+                                proc.returncode,
+                            )
+
+                def stop():
+                    if proc.returncode is None:
+                        with contextlib.suppress(Exception):
+                            proc.terminate()
+
+                return chunks(), stop
+
+            async def probe_lower(current_qn):
+                return await get_lower_quality_stream(
+                    room, cred, current_qn
+                )
+
+            async for chunk in iter_audio_with_quality(
+                open_stream,
+                initial,
+                probe_lower,
+                recheck_seconds=recheck_seconds,
+            ):
+                yield chunk
 
         watchdog = Watchdog(notifier)
         deps = Deps(

@@ -10,7 +10,10 @@ from src.stream_source import (
     build_ffmpeg_cmd,
     collect_stderr_tail,
     format_stderr_tail,
+    get_audio_stream,
     get_audio_url,
+    get_lower_quality_stream,
+    iter_audio_with_quality,
     iter_pcm_chunks,
     resolve_ffmpeg,
 )
@@ -454,6 +457,178 @@ async def test_get_audio_url_falls_back_to_v1_when_v2_fails():
         v1_info={"play_url": "https://old.example/old.flv"},
     )
     assert await get_audio_url(room, None) == "https://old.example/old.flv"
+
+
+async def test_get_audio_stream_returns_quality_metadata():
+    info = v2_stream(
+        "https://host/low.flv", 250, accept=[10000, 250], size=(1280, 720)
+    )
+    room = FakeRoomV2(v2_info=info)
+    stream = await get_audio_stream(room, None, quality_retries=0)
+    assert stream["url"] == "https://host/low.flv"
+    assert stream["qn"] == 250
+    assert stream["width"] == 1280
+
+
+async def test_get_lower_quality_stream_finds_720_after_1080():
+    info = v2_stream(
+        "https://host/low.flv", 250, accept=[10000, 250], size=(1280, 720)
+    )
+    room = FakeRoomV2(v2_info=info)
+    lower = await get_lower_quality_stream(room, None, 10000)
+    assert lower is not None
+    assert lower["url"] == "https://host/low.flv"
+    assert lower["qn"] == 250
+
+
+async def test_get_lower_quality_stream_returns_none_when_same_quality():
+    info = v2_stream(
+        "https://host/high.flv", 10000, accept=[10000], size=(1920, 1080)
+    )
+    room = FakeRoomV2(v2_info=info)
+    assert await get_lower_quality_stream(room, None, 10000) is None
+
+
+async def test_get_lower_quality_stream_ignores_probe_errors():
+    room = FakeRoomV2(v2_error=RuntimeError("temporary"))
+    assert await get_lower_quality_stream(room, None, 10000) is None
+
+
+async def test_get_lower_quality_stream_skips_when_already_low():
+    room = FakeRoomV2(v2_info=v2_stream("https://host/low.flv", 250))
+    assert await get_lower_quality_stream(room, None, 250) is None
+    assert room.v2_calls == 0
+
+
+class StoppableStream:
+    def __init__(self, chunks, wait_event=None):
+        self._chunks = list(chunks)
+        self._wait_event = wait_event
+        self.stop_event = asyncio.Event()
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if self._chunks:
+            return self._chunks.pop(0)
+        if self._wait_event is not None:
+            await self._wait_event.wait()
+        raise StopAsyncIteration
+
+
+async def test_iter_audio_switches_to_lower_quality_without_reconnect():
+    opened = []
+    probe_calls = []
+
+    async def open_stream(url):
+        opened.append(url)
+        if url == "high":
+            wait_event = asyncio.Event()
+            stream = StoppableStream([b"a"], wait_event=wait_event)
+            return stream, wait_event.set
+        return StoppableStream([b"b"]), lambda: None
+
+    async def probe(current_qn):
+        probe_calls.append(current_qn)
+        if len(probe_calls) == 1:
+            return {"url": "low", "qn": 250}
+        return None
+
+    chunks = []
+    async for chunk in iter_audio_with_quality(
+        open_stream,
+        {"url": "high", "qn": 10000},
+        probe,
+        recheck_seconds=0.01,
+    ):
+        chunks.append(chunk)
+
+    assert chunks == [b"a", b"b"]
+    assert opened == ["high", "low"]
+    assert probe_calls == [10000]
+
+
+async def test_iter_audio_retries_probe_until_lower_quality_appears():
+    opened = []
+    probe_calls = []
+
+    async def open_stream(url):
+        opened.append(url)
+        if url == "high":
+            wait_event = asyncio.Event()
+            stream = StoppableStream([b"a"], wait_event=wait_event)
+            return stream, wait_event.set
+        return StoppableStream([b"b"]), lambda: None
+
+    async def probe(current_qn):
+        probe_calls.append(current_qn)
+        if len(probe_calls) < 3:
+            return None
+        return {"url": "low", "qn": 250}
+
+    async for _chunk in iter_audio_with_quality(
+        open_stream,
+        {"url": "high", "qn": 10000},
+        probe,
+        recheck_seconds=0.01,
+    ):
+        pass
+
+    assert opened == ["high", "low"]
+    assert probe_calls == [10000, 10000, 10000]
+
+
+async def test_iter_audio_does_not_probe_already_low_quality():
+    opened = []
+    probe_calls = []
+
+    async def open_stream(url):
+        opened.append(url)
+        return StoppableStream([b"a"]), lambda: None
+
+    async def probe(current_qn):
+        probe_calls.append(current_qn)
+        return {"url": "even_lower", "qn": 150}
+
+    chunks = []
+    async for chunk in iter_audio_with_quality(
+        open_stream,
+        {"url": "low", "qn": 250},
+        probe,
+        recheck_seconds=0.01,
+    ):
+        chunks.append(chunk)
+
+    assert chunks == [b"a"]
+    assert opened == ["low"]
+    assert probe_calls == []
+
+
+async def test_iter_audio_quality_recheck_can_be_disabled():
+    opened = []
+    probe_calls = []
+
+    async def open_stream(url):
+        opened.append(url)
+        return StoppableStream([b"a"]), lambda: None
+
+    async def probe(current_qn):
+        probe_calls.append(current_qn)
+        return {"url": "low", "qn": 250}
+
+    chunks = []
+    async for chunk in iter_audio_with_quality(
+        open_stream,
+        {"url": "high", "qn": 10000},
+        probe,
+        recheck_seconds=0,
+    ):
+        chunks.append(chunk)
+
+    assert chunks == [b"a"]
+    assert opened == ["high"]
+    assert probe_calls == []
 
 
 class FakeStdout:

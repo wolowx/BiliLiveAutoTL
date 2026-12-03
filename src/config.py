@@ -38,6 +38,7 @@ DEFAULTS: dict = {
     "max_wait_for_live_seconds": 7200,
     "offline_exit_seconds": 600,
     "max_audio_reconnect_attempts": 8,
+    "stream_quality_recheck_seconds": 60,
     "keep_waiting": False,
     "dry_run": True,
     "preload_asr": False,
@@ -674,6 +675,17 @@ def validate_config(cfg: dict) -> None:
     ):
         raise ConfigError(
             "max_audio_reconnect_attempts", "必须是 1~20 的整数"
+        )
+
+    recheck = cfg.get("stream_quality_recheck_seconds", 60)
+    if (
+        isinstance(recheck, bool)
+        or not isinstance(recheck, int)
+        or not 0 <= recheck <= 3600
+    ):
+        raise ConfigError(
+            "stream_quality_recheck_seconds",
+            "必须是 0~3600 的整数秒（0 = 关闭清晰度复查）",
         )
 
     poll_interval = cfg.get("poll_interval_seconds", 30)
