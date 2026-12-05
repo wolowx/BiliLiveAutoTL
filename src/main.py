@@ -883,6 +883,75 @@ async def start_local_model_service(cfg: dict) -> OllamaManager | None:
     return manager
 
 
+_RUNNING_DANMAKU_KEYS = (
+    "send_interval_min_seconds",
+    "send_interval_max_seconds",
+    "prefix",
+    "suffix",
+    "max_length",
+    "min_length",
+    "strip_period",
+    "repeat_guard_enabled",
+    "repeat_guard_min_length",
+    "repeat_guard_max_consecutive",
+    "repeat_guard_reset_after",
+)
+_RUNNING_VAD_KEYS = (
+    "mode",
+    "energy_threshold",
+    "noise_margin_db",
+    "absolute_floor_dbfs",
+    "max_speech_seconds",
+    "silence_seconds",
+)
+_RUNNING_TRANSLATION_KEYS = (
+    "scheme_id",
+    "scheme_name",
+    "scheme_type",
+    "model",
+    "api_base",
+    "proxy",
+    "temperature",
+    "context_turns",
+    "thinking_style",
+    "streaming",
+    "json_response",
+    "no_system_role",
+)
+
+
+def running_state_values(cfg: dict) -> dict:
+    """把机器人生效中的设置整理成快照；不含任何 Key 或凭据。"""
+    danmaku = cfg.get("danmaku") or {}
+    vad = cfg.get("vad") or {}
+    translation = cfg.get("translation") or {}
+    return {
+        "room_id": int(cfg.get("room_id") or 0),
+        "dry_run": bool(cfg.get("dry_run", True)),
+        "preload_asr": bool(cfg.get("preload_asr", False)),
+        "keep_waiting": bool(cfg.get("keep_waiting", False)),
+        "poll_interval_seconds": int(cfg.get("poll_interval_seconds", 30)),
+        "max_wait_for_live_seconds": int(
+            cfg.get("max_wait_for_live_seconds", 7200)
+        ),
+        "gain_db": float((cfg.get("audio") or {}).get("gain_db", 0.0)),
+        "danmaku": {
+            key: danmaku[key]
+            for key in _RUNNING_DANMAKU_KEYS
+            if key in danmaku
+        },
+        "vad": {
+            key: vad[key] for key in _RUNNING_VAD_KEYS if key in vad
+        },
+        "translation": {
+            key: translation.get(key)
+            for key in _RUNNING_TRANSLATION_KEYS
+        },
+        "prompt": str(translation.get("raw_prompt") or ""),
+        "glossary": str(translation.get("raw_glossary") or ""),
+    }
+
+
 async def async_main() -> int:
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -908,13 +977,10 @@ async def async_main() -> int:
         print("[lock] 已经有一个实例在运行", flush=True)
         return 4
 
-    # 记录本次启动实际使用的重启项，设置窗口据此显示「运行中的值」。
+    # 记录本次启动实际使用的设置，设置窗口据此显示「运行中的值」。
     try:
         write_running_state(
-            ROOT,
-            room_id=int(cfg.get("room_id") or 0),
-            gain_db=float((cfg.get("audio") or {}).get("gain_db", 0.0)),
-            pid=os.getpid(),
+            ROOT, running_state_values(cfg), pid=os.getpid()
         )
     except OSError as exc:
         log.warning("写入运行中设置失败: %s", exc)

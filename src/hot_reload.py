@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 from src.config import build_system_prompt
+from src.running_state import update_running_state
 
 log = logging.getLogger("autotl.hot_reload")
 
@@ -257,11 +258,13 @@ class HotReloader:
 
     def _apply_values(self, values: dict) -> None:
         applied: list[str] = []
+        state_updates: dict = {}
         old = self._last_values if isinstance(self._last_values, dict) else {}
         try:
             dry_run = values.get("dry_run")
             if isinstance(dry_run, bool) and self.sender is not None:
                 self.sender.apply_hot({"dry_run": dry_run})
+                state_updates["dry_run"] = dry_run
                 applied += self._diff(
                     None, {"dry_run": "试运行"}, values, old
                 )
@@ -269,6 +272,7 @@ class HotReloader:
             keep_waiting = values.get("keep_waiting")
             if isinstance(keep_waiting, bool):
                 self.keep_waiting = keep_waiting
+                state_updates["keep_waiting"] = keep_waiting
                 applied += self._diff(
                     None, {"keep_waiting": "结束后继续等待"}, values, old
                 )
@@ -278,6 +282,7 @@ class HotReloader:
                 self.room_monitor.apply_hot(
                     {"poll_interval_seconds": poll}
                 )
+                state_updates["poll_interval_seconds"] = poll
                 applied += self._diff(
                     None,
                     {"poll_interval_seconds": "轮询间隔"},
@@ -292,6 +297,7 @@ class HotReloader:
                     self.room_monitor.apply_hot(
                         {"max_wait_for_live_seconds": wait}
                     )
+                state_updates["max_wait_for_live_seconds"] = int(wait)
                 applied += self._diff(
                     None,
                     {"max_wait_for_live_seconds": "最长等待"},
@@ -305,6 +311,7 @@ class HotReloader:
                     self.sender.apply_hot(danmaku)
                 if self.pipeline is not None:
                     self.pipeline.apply_hot_danmaku(danmaku)
+                state_updates["danmaku"] = dict(danmaku)
                 applied += self._diff(
                     "danmaku", _DANMAKU_LABELS, danmaku, old
                 )
@@ -315,6 +322,7 @@ class HotReloader:
                 pipeline_config = getattr(self.pipeline, "config", None)
                 if isinstance(pipeline_config, dict):
                     pipeline_config.setdefault("vad", {}).update(vad)
+                state_updates["vad"] = dict(vad)
                 applied += self._diff("vad", _VAD_LABELS, vad, old)
 
             translation = values.get("translation")
@@ -352,6 +360,15 @@ class HotReloader:
                                     else "",
                                 )
                             )
+                    state_updates["translation"] = {
+                        key: value
+                        for key, value in translation.items()
+                        if key not in ("prompt", "glossary")
+                    }
+                    if isinstance(prompt, str):
+                        state_updates["prompt"] = prompt
+                    if isinstance(glossary, str) and room_matches:
+                        state_updates["glossary"] = glossary
                     labels = dict(_TRANSLATION_LABELS)
                     if not room_matches:
                         labels.pop("glossary", None)
@@ -361,6 +378,11 @@ class HotReloader:
         except Exception as exc:
             log.warning("热更新应用失败: %s", exc, exc_info=True)
             return
+        if state_updates:
+            try:
+                update_running_state(self.path.parents[1], state_updates)
+            except OSError as exc:
+                log.warning("更新运行中设置失败: %s", exc)
         self._last_values = json.loads(
             json.dumps(values, ensure_ascii=False)
         )

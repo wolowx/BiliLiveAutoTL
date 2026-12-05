@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import os
@@ -216,10 +217,16 @@ class SettingsApp(ttk.Frame):
         self.probe_seconds = 0
         self._change_hint_job = None
         self._change_hint_active = False
-        # 机器人运行时显示实际增益；文件里的待重启值先记下，未改增益就继续保留。
-        self._pending_gain: str | None = None
-        self._gain_edited = False
-        self._applying_audio = False
+        # 机器人运行时显示实际生效的值；保存时未改动的字段仍保留文件里的目标值。
+        self._running_view = False
+        self._applying_running = False
+        self._pending_view: dict | None = None
+        self._displayed_view: dict | None = None
+        self._overridden_keys: set[str] = set()
+        self._running_translation = False
+        self._pending_schemes: list | None = None
+        self._pending_keys: dict | None = None
+        self._pending_active = ""
 
         try:
             self.option_add("*Font", _FONT)
@@ -1679,6 +1686,7 @@ class SettingsApp(ttk.Frame):
 
     def _load(self) -> None:
         self.load_ok = False
+        self._reset_running_state()
         try:
             ensure_file(
                 self.ini_path, self.base_dir / "用户设置.example.ini"
@@ -1881,7 +1889,6 @@ class SettingsApp(ttk.Frame):
             "absolute_floor_dbfs": self.var_floor_dbfs.get(),
         }
         self._apply_audio_profile(room_id)
-        self._apply_running_audio(room_id)
         self._refresh_room_history(room_id)
         self.glossary_room_id = room_id
         self.glossary_path = self.base_dir / f"{room_id}术语表.txt"
@@ -1894,6 +1901,7 @@ class SettingsApp(ttk.Frame):
         self.glossary_text.insert("1.0", glossary_content)
         self._update_glossary_label()
         self._update_glossary_hint()
+        self._apply_running_settings(room_id)
 
         self._update_banner()
         self._update_energy_label()
@@ -1967,7 +1975,7 @@ class SettingsApp(ttk.Frame):
         self._update_scheme_controls()
 
     def _sync_current_scheme(self) -> None:
-        if self.loading or self._switching_scheme:
+        if self.loading or self._switching_scheme or self._running_view:
             return
         scheme = self._find_scheme()
         if scheme is None:
@@ -2005,6 +2013,20 @@ class SettingsApp(ttk.Frame):
                 break
         if target is None or target.get("id") == self._active_scheme_id:
             return
+        if self._running_translation:
+            self._leave_running_view(
+                restore_audio=True, restore_glossary=True
+            )
+            target = next(
+                (
+                    item
+                    for item in self.schemes
+                    if str(item.get("name") or "") == chosen
+                ),
+                None,
+            )
+            if target is None or target.get("id") == self._active_scheme_id:
+                return
         self._sync_current_scheme()
         self._load_scheme_into_ui(str(target["id"]))
         self.profile_hint.configure(text=f"已切换到方案：{target['name']}")
@@ -2244,7 +2266,7 @@ class SettingsApp(ttk.Frame):
         self._load_glossary_room(room)
         if self._apply_audio_profile(room):
             self.status.configure(text=f"已载入 {room} 的音频配置")
-        self._apply_running_audio(room)
+        self._apply_running_settings(room)
         self._update_glossary_hint()
 
     def _load_glossary_room(self, room: int) -> None:
@@ -2318,39 +2340,27 @@ class SettingsApp(ttk.Frame):
         self._update_vad_controls()
         return True
 
-    def _apply_running_audio(self, room: int) -> None:
-        """机器人运行时，音量增益显示当前实际使用的值。
+    # ------------------------------------------------------- 运行中的设置
+    def _reset_running_state(self) -> None:
+        self._running_view = False
+        self._applying_running = False
+        self._pending_view = None
+        self._displayed_view = None
+        self._overridden_keys = set()
+        self._running_translation = False
+        self._pending_schemes = None
+        self._pending_keys = None
+        self._pending_active = ""
 
-        增益属于重启项：保存后文件里是待生效值，正在运行的机器人仍用旧值。
-        重新打开窗口时显示运行值；只要用户没改增益，保存时继续保留文件里的
-        待生效值，避免把之前保存的改动悄悄覆盖掉。
-        """
-        self._pending_gain = None
-        self._gain_edited = False
-        if room <= 0 or not self._bot_running():
-            return
-        value = self._running_gain(room)
-        if value is None:
-            return
-        running = _fmt_number(value)
-        saved = self.var_gain_db.get().strip()
-        if running == saved:
-            return
-        self._pending_gain = saved
-        self._applying_audio = True
-        try:
-            self.var_gain_db.set(running)
-        finally:
-            self._applying_audio = False
-
-    def _running_gain(self, room: int) -> float | None:
-        """优先读启动快照；旧版本机器人还没写快照时读实时音频状态。"""
+    def _running_values(self, room: int) -> dict | None:
+        """优先读启动快照；旧版本机器人没有快照时读实时音频状态。"""
         data = read_running_state(self.base_dir)
-        if isinstance(data, dict):
+        values = data.get("values") if isinstance(data, dict) else None
+        if isinstance(values, dict):
             try:
-                if int(data.get("room_id") or 0) == int(room):
-                    return float(data["gain_db"])
-            except (KeyError, TypeError, ValueError):
+                if int(values.get("room_id") or 0) == int(room):
+                    return values
+            except (TypeError, ValueError):
                 pass
         try:
             status = json.loads(
@@ -2365,14 +2375,224 @@ class SettingsApp(ttk.Frame):
                 return None
             if time.time() - float(status.get("timestamp", 0)) > 15:
                 return None
-            return float(status["current"]["gain_db"])
+            gain = float(status["current"]["gain_db"])
         except (KeyError, TypeError, ValueError):
             return None
+        return {"room_id": int(room), "gain_db": gain}
 
-    def _on_gain_changed(self, *_args) -> None:
-        if self.loading or self._applying_audio:
+    def _apply_running_settings(self, room: int) -> None:
+        """机器人运行时，显示当前实际生效的值。
+
+        热更新项在保存后约 1 秒内应用，窗口直接显示已保存的文件值。重启项
+        （预加载、音量增益、翻译方案/类型/模型/API/代理）显示机器人本次启动
+        （或最近一次热更新后）实际使用的值；文件里待重启的目标值先记下，
+        保存时没有改动就继续保留，避免悄悄覆盖之前的改动。
+        """
+        self._leave_running_view(restore_audio=False, restore_glossary=False)
+        self._reset_running_state()
+        if room <= 0 or not self._bot_running():
             return
-        self._gain_edited = True
+        values = self._running_values(room)
+        if not isinstance(values, dict):
+            return
+
+        self._pending_view = self._collect()
+        self._pending_schemes = copy.deepcopy(self.schemes)
+        self._pending_keys = dict(self.scheme_keys)
+        self._pending_active = self._active_scheme_id
+
+        self._applying_running = True
+        try:
+            self._apply_running_restart_values(values)
+        finally:
+            self._applying_running = False
+        if not self._overridden_keys and not self._running_translation:
+            self._reset_running_state()
+            return
+        self._update_banner()
+        self._update_energy_label()
+        self._update_vad_controls()
+        self._update_glossary_hint()
+        self._running_view = self._running_translation
+        self._displayed_view = self._collect()
+
+    def _apply_running_restart_values(self, values: dict) -> None:
+        preload = values.get("preload_asr")
+        if isinstance(preload, bool) and preload != bool(
+            self.var_preload_asr.get()
+        ):
+            self.var_preload_asr.set(preload)
+            self._overridden_keys.add("preload_asr")
+
+        gain = values.get("gain_db")
+        if isinstance(gain, (int, float)) and not isinstance(gain, bool):
+            text = _fmt_number(float(gain))
+            if text != self.var_gain_db.get().strip():
+                self.var_gain_db.set(text)
+                self._overridden_keys.add("gain_db")
+
+        translation = values.get("translation")
+        if isinstance(translation, dict):
+            self._apply_running_translation(values, translation)
+
+    def _apply_running_translation(
+        self, values: dict, translation: dict
+    ) -> None:
+        saved_scheme = str(self._active_scheme_id or "")
+        saved_model = self.var_model.get().strip()
+        saved_api = self.var_api_base.get().strip()
+        run_scheme = str(translation.get("scheme_id") or "")
+        run_model = str(translation.get("model") or "")
+        run_api = str(translation.get("api_base") or "")
+        scheme_match = (
+            (not run_scheme or not saved_scheme or run_scheme == saved_scheme)
+            and (not run_model or run_model == saved_model)
+            and (not run_api or run_api == saved_api)
+        )
+        if scheme_match:
+            # 翻译热更新已经生效：只需处理不会热更新的类型和代理。
+            changed = False
+            run_type = str(translation.get("scheme_type") or "")
+            if run_type and run_type != self._scheme_type_value():
+                self.var_scheme_type.set(self._scheme_type_label(run_type))
+                changed = True
+            run_proxy = str(translation.get("proxy") or "")
+            if run_proxy != self.var_proxy.get().strip():
+                self.var_proxy.set(run_proxy)
+                changed = True
+            if changed:
+                self._running_translation = True
+                self._update_scheme_controls()
+            return
+
+        # 方案、模型或 API 不一致：翻译热更新被跳过，整个翻译块都按运行值显示。
+        if not run_scheme or self._find_scheme(run_scheme) is None:
+            return
+        self._apply_running_translation_block(translation, run_scheme)
+        self._running_translation = True
+        prompt = values.get("prompt")
+        if isinstance(prompt, str):
+            current = self.prompt_text.get("1.0", "end-1c")
+            if prompt != current:
+                self.prompt_text.delete("1.0", "end")
+                self.prompt_text.insert("1.0", prompt)
+                self.prompt_text.edit_modified(False)
+                self._overridden_keys.add("prompt")
+        glossary = values.get("glossary")
+        if isinstance(glossary, str):
+            current = self.glossary_text.get("1.0", "end-1c")
+            if glossary != current:
+                self.glossary_text.delete("1.0", "end")
+                self.glossary_text.insert("1.0", glossary)
+                self.glossary_text.edit_modified(False)
+                self._overridden_keys.add("glossary")
+
+    def _apply_running_translation_block(
+        self, translation: dict, scheme_id: str
+    ) -> None:
+        self._load_scheme_into_ui(scheme_id)
+        kind = str(translation.get("scheme_type") or "openai")
+        self.var_scheme_type.set(self._scheme_type_label(kind))
+        self.var_model.set(str(translation.get("model") or ""))
+        if kind == "ollama":
+            self.var_api_base.set(LOCAL_API_BASE)
+            self.var_proxy.set("")
+        else:
+            self.var_api_base.set(str(translation.get("api_base") or ""))
+            self.var_proxy.set(str(translation.get("proxy") or ""))
+        context = translation.get("context_turns")
+        if isinstance(context, (int, float)) and not isinstance(context, bool):
+            self.var_context.set(str(int(context)))
+        self.var_temperature.set(
+            _fmt_number(_safe_float(translation.get("temperature"), 0.3))
+        )
+        thinking = str(translation.get("thinking_style") or "auto")
+        self.var_thinking.set(
+            _THINKING_LABELS.get(thinking, _THINKING_LABELS["auto"])
+        )
+        self.var_streaming.set(bool(translation.get("streaming", True)))
+        self.var_json_response.set(
+            bool(translation.get("json_response", False))
+        )
+        self.var_no_system_role.set(
+            bool(translation.get("no_system_role", False))
+        )
+        self._update_scheme_controls()
+
+    def _leave_running_view(
+        self, *, restore_audio: bool, restore_glossary: bool
+    ) -> None:
+        """离开运行视图，恢复文件里的目标值（换房间或换方案时）。
+
+        用户还没保存的改动优先保留；只有没改过的字段才回到文件里的目标值。
+        """
+        if not self._running_translation and not self._overridden_keys:
+            self._reset_running_state()
+            return
+        pending = self._pending_view if isinstance(self._pending_view, dict) else {}
+        displayed = (
+            self._displayed_view
+            if isinstance(self._displayed_view, dict)
+            else {}
+        )
+        current = self._collect()
+        translation_edited = any(
+            current.get(key) != displayed.get(key)
+            for key in self._TRANSLATION_VIEW_KEYS
+        )
+        self._applying_running = True
+        try:
+            if (
+                "preload_asr" in self._overridden_keys
+                and current.get("preload_asr")
+                == displayed.get("preload_asr")
+                and "preload_asr" in pending
+            ):
+                self.var_preload_asr.set(bool(pending["preload_asr"]))
+            if (
+                restore_audio
+                and "gain_db" in self._overridden_keys
+                and current.get("gain_db") == displayed.get("gain_db")
+                and "gain_db" in pending
+            ):
+                self.var_gain_db.set(str(pending["gain_db"]))
+            if self._running_translation and not translation_edited:
+                if (
+                    isinstance(pending.get("prompt"), str)
+                    and current.get("prompt") == displayed.get("prompt")
+                ):
+                    self.prompt_text.delete("1.0", "end")
+                    self.prompt_text.insert("1.0", pending["prompt"])
+                    self.prompt_text.edit_modified(False)
+                if (
+                    restore_glossary
+                    and isinstance(pending.get("glossary"), str)
+                    and current.get("glossary") == displayed.get("glossary")
+                ):
+                    self.glossary_text.delete("1.0", "end")
+                    self.glossary_text.insert("1.0", pending["glossary"])
+                    self.glossary_text.edit_modified(False)
+        finally:
+            self._applying_running = False
+        if (
+            self._running_translation
+            and self._pending_schemes is not None
+            and not translation_edited
+        ):
+            self.schemes = copy.deepcopy(self._pending_schemes)
+            self.scheme_keys = dict(self._pending_keys or {})
+            self._active_scheme_id = self._pending_active
+            self._switching_scheme = True
+            try:
+                self._load_scheme_into_ui(self._pending_active)
+            finally:
+                self._switching_scheme = False
+        self._reset_running_state()
+
+    def _on_scheme_view_edited(self, *_args) -> None:
+        if self.loading or self._switching_scheme or self._applying_running:
+            return
+        self._running_view = False
 
     def _update_glossary_hint(self) -> None:
         try:
@@ -3055,6 +3275,21 @@ class SettingsApp(ttk.Frame):
         "prompt",
         "glossary",
     )
+    _TRANSLATION_VIEW_KEYS = (
+        "scheme_id",
+        "scheme_name",
+        "scheme_type",
+        "model",
+        "api_base",
+        "proxy",
+        "context_turns",
+        "temperature",
+        "thinking",
+        "streaming",
+        "json_response",
+        "no_system_role",
+        "api_key",
+    )
 
     def _bind_change_hints(self) -> None:
         variables = (
@@ -3098,7 +3333,21 @@ class SettingsApp(ttk.Frame):
             variable.trace_add(
                 "write", lambda *_args: self._schedule_change_hint()
             )
-        self.var_gain_db.trace_add("write", self._on_gain_changed)
+        for variable in (
+            self.var_scheme_name,
+            self.var_scheme_type,
+            self.var_model,
+            self.var_api_base,
+            self.var_proxy,
+            self.var_context,
+            self.var_temperature,
+            self.var_thinking,
+            self.var_streaming,
+            self.var_json_response,
+            self.var_no_system_role,
+            self.var_api_key,
+        ):
+            variable.trace_add("write", self._on_scheme_view_edited)
         for widget in (self.prompt_text, self.glossary_text):
             widget.bind(
                 "<<Modified>>", self._on_change_text_modified, add="+"
@@ -3178,6 +3427,30 @@ class SettingsApp(ttk.Frame):
             )
             return
         self._sync_current_scheme()
+        current_view = self._collect()
+        running_target = (
+            isinstance(self._pending_view, dict)
+            and isinstance(self._displayed_view, dict)
+        )
+        if (
+            self._running_translation
+            and running_target
+            and self._pending_schemes is not None
+        ):
+            translation_changed = any(
+                current_view.get(key) != self._displayed_view.get(key)
+                for key in self._TRANSLATION_VIEW_KEYS
+            )
+            if translation_changed:
+                # 用户改了翻译设置：以窗口显示为准。
+                self._running_view = False
+                self._sync_current_scheme()
+            else:
+                # 没改翻译：保留文件里待重启的翻译目标。
+                self.schemes = copy.deepcopy(self._pending_schemes)
+                self.scheme_keys = dict(self._pending_keys or {})
+                self._active_scheme_id = self._pending_active
+                self._running_view = True
         kind = self._scheme_type_value()
         api_base = (
             LOCAL_API_BASE
@@ -3204,11 +3477,7 @@ class SettingsApp(ttk.Frame):
             "repeat_guard_max_consecutive": self.var_repeat_max.get(),
             "repeat_guard_reset_after": self.var_repeat_reset.get(),
             "energy_percent": self._energy_text(),
-            "gain_db": (
-                self._pending_gain
-                if self._pending_gain is not None and not self._gain_edited
-                else self.var_gain_db.get()
-            ),
+            "gain_db": self.var_gain_db.get(),
             "vad_mode": self._vad_mode_value(),
             "noise_margin_db": self.var_margin_db.get(),
             "absolute_floor_dbfs": self.var_floor_dbfs.get(),
@@ -3227,6 +3496,14 @@ class SettingsApp(ttk.Frame):
             "custom_temperature": temperature,
             "api_key": self.var_api_key.get(),
         }
+        if running_target:
+            for key in self._overridden_keys:
+                if (
+                    key in raw
+                    and current_view.get(key)
+                    == self._displayed_view.get(key)
+                ):
+                    raw[key] = self._pending_view.get(key)
         try:
             parsed = parse_settings(raw)
         except SettingsError as exc:
@@ -3252,6 +3529,14 @@ class SettingsApp(ttk.Frame):
         )
 
         prompt_content = self.prompt_text.get("1.0", "end-1c")
+        if (
+            running_target
+            and "prompt" in self._overridden_keys
+            and current_view.get("prompt")
+            == self._displayed_view.get("prompt")
+            and isinstance(self._pending_view.get("prompt"), str)
+        ):
+            prompt_content = self._pending_view["prompt"]
         if not prompt_content.strip() and not messagebox.askyesno(
             "提示词为空",
             "提示词为空，机器人将不使用系统提示词。仍要保存吗？",
@@ -3281,6 +3566,16 @@ class SettingsApp(ttk.Frame):
         if parsed["room_id"] != self.glossary_room_id:
             self._load_glossary_room(parsed["room_id"])
             self._stash_glossary()
+        if (
+            running_target
+            and "glossary" in self._overridden_keys
+            and current_view.get("glossary")
+            == self._displayed_view.get("glossary")
+            and isinstance(self._pending_view.get("glossary"), str)
+        ):
+            self.glossary_drafts[self.glossary_room_id] = self._pending_view[
+                "glossary"
+            ]
 
         glossary_writes = []
         for room_id, content in self.glossary_drafts.items():

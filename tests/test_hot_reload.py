@@ -202,3 +202,51 @@ def test_prime_does_not_apply_old_file(tmp_path):
     )
     assert reloader.poll() is True
     assert sender.dry_run is False
+
+
+def test_applied_hot_values_update_running_state(tmp_path):
+    reloader, _, _, _, _ = make_reloader(tmp_path)
+    write_hot(
+        reloader.path,
+        {
+            "dry_run": False,
+            "danmaku": {"prefix": "["},
+            "vad": {"mode": "fixed"},
+            "translation": {
+                "temperature": 0.8,
+                "prompt": "新提示",
+                "glossary": "a b",
+            },
+        },
+        scheme_id="scheme-1",
+        room_id=1,
+    )
+    reloader.poll()
+
+    from src.running_state import read_running_state
+
+    values = read_running_state(tmp_path)["values"]
+    assert values["dry_run"] is False
+    assert values["danmaku"]["prefix"] == "["
+    assert values["vad"]["mode"] == "fixed"
+    assert values["translation"]["temperature"] == 0.8
+    assert values["prompt"] == "新提示"
+    assert values["glossary"] == "a b"
+
+
+def test_skipped_translation_is_not_written_to_running_state(tmp_path):
+    reloader, _, _, _, _ = make_reloader(tmp_path)
+    write_hot(
+        reloader.path,
+        {"translation": {"temperature": 0.8, "prompt": "新提示"}},
+        scheme_id="scheme-2",
+        room_id=1,
+    )
+    reloader.poll()
+
+    from src.running_state import read_running_state
+
+    data = read_running_state(tmp_path)
+    values = (data or {}).get("values") or {}
+    assert "translation" not in values
+    assert "prompt" not in values

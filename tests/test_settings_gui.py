@@ -1480,7 +1480,10 @@ def test_open_while_bot_running_shows_effective_gain(
     (tmp_path / "data").mkdir()
     (tmp_path / "data" / "运行中设置.json").write_text(
         json.dumps(
-            {"version": 1, "room_id": 21399689, "gain_db": 2},
+            {
+                "version": 2,
+                "values": {"room_id": 21399689, "gain_db": 2},
+            },
             ensure_ascii=False,
         ),
         encoding="utf-8",
@@ -1528,7 +1531,10 @@ def test_running_gain_ignored_for_other_room(monkeypatch, tmp_path):
     (tmp_path / "data").mkdir()
     (tmp_path / "data" / "运行中设置.json").write_text(
         json.dumps(
-            {"version": 1, "room_id": 999, "gain_db": 2},
+            {
+                "version": 2,
+                "values": {"room_id": 999, "gain_db": 2},
+            },
             ensure_ascii=False,
         ),
         encoding="utf-8",
@@ -1599,5 +1605,162 @@ def test_running_gain_falls_back_to_live_audio_status(
     try:
         app = SettingsApp(root, base_dir=tmp_path)
         assert app.var_gain_db.get() == "0"
+    finally:
+        root.destroy()
+
+
+def test_running_snapshot_shows_effective_values_and_preserves_pending(
+    monkeypatch, tmp_path
+):
+    prepare(tmp_path)
+    shutil.copy(ROOT / "config.example.json", tmp_path / "config.json")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "运行中设置.json").write_text(
+        json.dumps(
+            {
+                "version": 2,
+                "values": {
+                    "room_id": 21399689,
+                    "preload_asr": True,
+                    "gain_db": 2,
+                    "translation": {
+                        "scheme_id": "deepseek",
+                        "scheme_name": "DeepSeek",
+                        "scheme_type": "openai",
+                        "model": "old-model",
+                        "api_base": "https://api.deepseek.com",
+                        "proxy": "",
+                        "temperature": 0.7,
+                        "context_turns": 5,
+                        "thinking_style": "auto",
+                        "streaming": True,
+                        "json_response": False,
+                        "no_system_role": False,
+                    },
+                    "prompt": "旧提示词",
+                    "glossary": "ミラ Milu",
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(SettingsApp, "_bot_running", lambda self: True)
+    monkeypatch.setattr(
+        gui_mod.messagebox, "askyesno", lambda *a, **k: True
+    )
+    monkeypatch.setattr(
+        gui_mod.messagebox, "showinfo", lambda *a, **k: None
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        # 显示的都是在机器人里真正生效的值。
+        assert app.var_gain_db.get() == "2"
+        assert app.var_preload_asr.get() is True
+        assert app.var_model.get() == "old-model"
+        assert app.var_temperature.get() == "0.7"
+        assert app.var_context.get() == "5"
+        assert app.prompt_text.get("1.0", "end-1c") == "旧提示词"
+        assert app.glossary_text.get("1.0", "end-1c") == "ミラ Milu"
+
+        # 不改这些字段直接保存：文件里待重启的目标值保持不变。
+        app.save(quiet=True)
+        ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
+        assert "音量增益 = 0" in ini_text
+        assert "提前预加载模型 = 否" in ini_text
+        assert "翻译方案 = DeepSeek" in ini_text
+        prompt_file = tmp_path / "提示词.txt"
+        assert "日语直播同传翻译" in prompt_file.read_text(encoding="utf-8")
+        assert not (tmp_path / "21399689术语表.txt").exists()
+        store = load_scheme_store(tmp_path)
+        deepseek = next(
+            item for item in store["schemes"] if item["id"] == "deepseek"
+        )
+        assert deepseek["model"] == "deepseek-flash"
+        assert float(deepseek["temperature"]) == 0.3
+        # 保存并重新加载后仍显示运行值。
+        assert app.var_gain_db.get() == "2"
+        assert app.var_model.get() == "old-model"
+
+        # 明确改模型：以窗口为准写入目标值。
+        app.var_model.set("new-model")
+        app.save(quiet=True)
+        store = load_scheme_store(tmp_path)
+        deepseek = next(
+            item for item in store["schemes"] if item["id"] == "deepseek"
+        )
+        assert deepseek["model"] == "new-model"
+    finally:
+        root.destroy()
+
+
+def test_switching_scheme_leaves_running_view(monkeypatch, tmp_path):
+    prepare(tmp_path)
+    shutil.copy(ROOT / "config.example.json", tmp_path / "config.json")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "运行中设置.json").write_text(
+        json.dumps(
+            {
+                "version": 2,
+                "values": {
+                    "room_id": 21399689,
+                    "preload_asr": True,
+                    "gain_db": 2,
+                    "translation": {
+                        "scheme_id": "deepseek",
+                        "scheme_name": "DeepSeek",
+                        "scheme_type": "openai",
+                        "model": "old-model",
+                        "api_base": "https://api.deepseek.com",
+                        "proxy": "",
+                        "temperature": 0.7,
+                        "context_turns": 5,
+                        "thinking_style": "auto",
+                        "streaming": True,
+                        "json_response": False,
+                        "no_system_role": False,
+                    },
+                    "prompt": "旧提示词",
+                    "glossary": "ミラ Milu",
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(SettingsApp, "_bot_running", lambda self: True)
+    monkeypatch.setattr(
+        gui_mod.messagebox, "askyesno", lambda *a, **k: True
+    )
+    monkeypatch.setattr(
+        gui_mod.messagebox, "showinfo", lambda *a, **k: None
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        assert app.var_model.get() == "old-model"
+        app.var_scheme.set("Gemini")
+        app._on_scheme_selected()
+        # 换方案时回到文件里的目标值，而不是运行值。
+        assert app.var_gain_db.get() == "0"
+        assert app.var_preload_asr.get() is False
+        assert app.var_model.get() == "gemini-3.5-flash"
+        app.save(quiet=True)
+        store = load_scheme_store(tmp_path)
+        assert store["active"] == "gemini"
+        deepseek = next(
+            item for item in store["schemes"] if item["id"] == "deepseek"
+        )
+        # 运行值没有写回 DeepSeek 方案的目标值。
+        assert deepseek["model"] == "deepseek-flash"
     finally:
         root.destroy()

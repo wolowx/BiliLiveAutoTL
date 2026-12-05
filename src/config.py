@@ -548,15 +548,22 @@ def _apply_prompt_and_glossary(cfg: dict, base_dir: Path) -> None:
     text = raw_prompt.strip()
     if text.startswith("@"):
         path = _resolve_prompt_path(base_dir, text[1:])
-        text = _read_utf8(path, "提示词").strip()
+        text = _read_utf8(path, "提示词")
+        translation["raw_prompt"] = text
+        text = text.strip()
+    else:
+        translation["raw_prompt"] = raw_prompt
     text = _fill_prompt_placeholders(text)
 
+    glossary_raw = ""
     glossary_path = base_dir / f"{cfg.get('room_id')}术语表.txt"
     if glossary_path.exists():
-        glossary = _format_glossary(_read_utf8(glossary_path, "术语表"))
+        glossary_raw = _read_utf8(glossary_path, "术语表")
+        glossary = _format_glossary(glossary_raw)
         if glossary:
             text = f"{text}\n\n{glossary}" if text else glossary
             log.info("已加载术语表：%s", glossary_path.name)
+    translation["raw_glossary"] = glossary_raw
     translation["system_prompt"] = text
 
 
