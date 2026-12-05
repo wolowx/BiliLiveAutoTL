@@ -43,6 +43,7 @@ from src.ollama_setup import (  # noqa: E402
     installed_models,
     load_model_catalog,
     ollama_running,
+    ollama_version,
     recommend_models,
     update_config_ollama,
 )
@@ -113,6 +114,33 @@ _THINKING_LABELS = {
 _LABEL_THINKING = {
     label: style for style, label in _THINKING_LABELS.items()
 }
+
+
+def _hint_label(
+    parent: tk.Misc,
+    text: str = "",
+    *,
+    color: str = "#666",
+    pad: int = 26,
+    **kwargs,
+) -> ttk.Label:
+    """统一说明文字：灰色 9pt，宽度跟随父容器，够宽不换行。"""
+    label = ttk.Label(
+        parent,
+        text=text,
+        foreground=color,
+        font=_HINT_FONT,
+        justify="left",
+        anchor="w",
+        wraplength=4000,
+        **kwargs,
+    )
+
+    def on_configure(event, lbl=label) -> None:
+        lbl.configure(wraplength=max(240, int(event.width) - pad))
+
+    parent.bind("<Configure>", on_configure, add="+")
+    return label
 
 
 def _parse_bool(value, default: bool = True) -> bool:
@@ -471,18 +499,12 @@ class SettingsApp(ttk.Frame):
             ),
             variable=self.var_stay_after_live,
         ).grid(row=3, column=0, columnspan=4, sticky="w", pady=(6, 0))
-        ttk.Label(
+        _hint_label(
             wait_frame,
-            text=(
-                "最长等待从点击“启动机器人”或上一场结束后开始算；"
-                "默认 120 分钟。轮询间隔默认 30 秒。"
-                "不勾选预加载时，开播后才加载模型，等待期间更省显存。"
-            ),
-            foreground="#666",
-            font=_HINT_FONT,
-            wraplength=600,
-            justify="left",
-        ).grid(row=4, column=0, columnspan=4, sticky="w", pady=(4, 0))
+            "最长等待从点击“启动机器人”或上一场结束后开始算。"
+            "默认 120 分钟。轮询间隔默认 30 秒。"
+            "不勾选预加载时，开播后才加载模型，等待期间更省显存。",
+        ).grid(row=4, column=0, columnspan=4, sticky="ew", pady=(4, 0))
 
         account = ttk.LabelFrame(tab, text="发送账号", padding=8)
         account.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(12, 0))
@@ -502,29 +524,17 @@ class SettingsApp(ttk.Frame):
             text="刷新",
             command=self.refresh_account,
         ).pack(side="left")
-        ttk.Label(
+        _hint_label(
             account,
-            text=(
-                "更换账号会删除当前凭据并打开扫码窗口；"
-                "请先关闭正在运行的 DanmakuBot.bat。"
-            ),
-            foreground="#666",
-            font=_HINT_FONT,
-            wraplength=620,
-            justify="left",
-        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 0))
+            "更换账号会删除当前凭据并打开扫码窗口。"
+            "请先关闭正在运行的 DanmakuBot.bat。",
+        ).grid(row=1, column=0, columnspan=2, sticky="ew", pady=(6, 0))
 
-        ttk.Label(
+        _hint_label(
             tab,
-            text=(
-                "真实发送前建议先用试运行确认译文。"
-                "保存后点击底部“启动机器人”即可运行。"
-            ),
-            foreground="#666",
-            font=_HINT_FONT,
-            wraplength=620,
-            justify="left",
-        ).grid(row=4, column=0, columnspan=2, sticky="w", pady=(12, 0))
+            "真实发送前建议先用试运行确认译文。"
+            "保存后点击底部“启动机器人”即可运行。",
+        ).grid(row=4, column=0, columnspan=2, sticky="ew", pady=(12, 0))
 
     def _build_danmaku_tab(self) -> None:
         tab = self._new_tab("弹幕")
@@ -545,17 +555,11 @@ class SettingsApp(ttk.Frame):
         ttk.Label(interval, text="（随机）", foreground="#666", font=_HINT_FONT).pack(
             side="left", padx=6
         )
-        ttk.Label(
+        _hint_label(
             tab,
-            text=(
-                "这是相邻两条弹幕的最小间隔，不是译文产生频率；"
-                "译文快慢主要看下方“断句速度”的“最长一句/句末停顿”。"
-            ),
-            foreground="#666",
-            font=_HINT_FONT,
-            wraplength=600,
-            justify="left",
-        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, 4))
+            "这是相邻两条弹幕的最小间隔，不是译文产生频率。"
+            "译文快慢主要看下方“断句速度”的“最长一句/句末停顿”。",
+        ).grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 4))
 
         cut_frame = ttk.LabelFrame(
             tab, text="断句速度（影响译文快慢）", padding=8
@@ -590,28 +594,16 @@ class SettingsApp(ttk.Frame):
         ttk.Label(cut_frame, text="秒").grid(
             row=1, column=2, sticky="w", pady=(4, 0)
         )
-        ttk.Label(
+        _hint_label(
             cut_frame,
-            text=(
-                "连续说话时最多攒这么久就切句；越小译文越快，但断句越多"
-                "（默认 9 秒，想更快可试 5~6 秒）。"
-            ),
-            foreground="#666",
-            font=_HINT_FONT,
-            wraplength=600,
-            justify="left",
-        ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(4, 0))
-        ttk.Label(
+            "连续说话时最多攒这么久就切句。越小译文越快，但断句越多"
+            "（默认 9 秒，想更快可试 5~6 秒）。",
+        ).grid(row=2, column=0, columnspan=3, sticky="ew", pady=(4, 0))
+        _hint_label(
             cut_frame,
-            text=(
-                "说完后停顿多久算一句结束；越小越快，但太短容易把一句话切开"
-                "（默认 0.8 秒，可试 0.5~0.6 秒）。"
-            ),
-            foreground="#666",
-            font=_HINT_FONT,
-            wraplength=600,
-            justify="left",
-        ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(4, 0))
+            "说完后停顿多久算一句结束。越小越快，但太短容易把一句话切开"
+            "（默认 0.8 秒，可试 0.5~0.6 秒）。",
+        ).grid(row=3, column=0, columnspan=3, sticky="ew", pady=(4, 0))
 
         ttk.Label(tab, text="弹幕前后符号").grid(
             row=3, column=0, sticky="w", pady=6
@@ -677,17 +669,11 @@ class SettingsApp(ttk.Frame):
             width=8,
         ).grid(row=0, column=1, padx=(8, 4))
         ttk.Label(audio_frame, text="dB").grid(row=0, column=2, sticky="w")
-        ttk.Label(
+        _hint_label(
             audio_frame,
-            text=(
-                "原始流通常比播放器听到的声音小；可试 10（约 3 倍），"
-                "自带限幅防削波。0 = 不放大。"
-            ),
-            foreground="#666",
-            font=_HINT_FONT,
-            wraplength=600,
-            justify="left",
-        ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 0))
+            "原始流通常比播放器听到的声音小。可试 10（约 3 倍），"
+            "自带限幅防削波。0 = 不放大。",
+        ).grid(row=1, column=0, columnspan=3, sticky="ew", pady=(4, 0))
         measure_frame = ttk.Frame(audio_frame)
         measure_frame.grid(
             row=2, column=0, columnspan=3, sticky="w", pady=(6, 0)
@@ -708,18 +694,12 @@ class SettingsApp(ttk.Frame):
             command=self.measure_audio,
         )
         self.measure_button.pack(side="left", padx=(12, 0))
-        ttk.Label(
+        _hint_label(
             audio_frame,
-            text=(
-                "机器人未运行时默认录 60 秒，可改 10~300 秒；时间越长越稳。\n"
-                "机器人正在运行时直接读取最近 60 秒实时统计，立即出结果，"
-                "不重新录制，也不会中断翻译。"
-            ),
-            foreground="#666",
-            font=_HINT_FONT,
-            wraplength=600,
-            justify="left",
-        ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(4, 0))
+            "机器人未运行时默认录 60 秒，可改 10~300 秒。时间越长越稳。\n"
+            "机器人正在运行时直接读取最近 60 秒实时统计，立即出结果，"
+            "不重新录制，也不会中断翻译。",
+        ).grid(row=3, column=0, columnspan=3, sticky="ew", pady=(4, 0))
 
         result_frame = ttk.LabelFrame(tab, text="测量结果", padding=8)
         result_frame.grid(row=2, column=0, sticky="ew", pady=(0, 8))
@@ -819,17 +799,11 @@ class SettingsApp(ttk.Frame):
         ttk.Label(self.adaptive_frame, text="dBFS").grid(
             row=1, column=2, sticky="w", pady=(4, 0)
         )
-        ttk.Label(
+        _hint_label(
             self.adaptive_frame,
-            text=(
-                "5 = 高于底噪 5 dB 触发；越大越不灵敏。"
-                "换直播间通常不用重调；BGM 和人声一样响时能量检测无解。"
-            ),
-            foreground="#666",
-            font=_HINT_FONT,
-            wraplength=600,
-            justify="left",
-        ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(4, 0))
+            "5 = 高于底噪 5 dB 触发。越大越不灵敏。"
+            "换直播间通常不用重调。BGM 和人声一样响时能量检测无解。",
+        ).grid(row=2, column=0, columnspan=3, sticky="ew", pady=(4, 0))
 
         self.fixed_frame = ttk.LabelFrame(
             tab, text="固定百分比（旧模式）", padding=8
@@ -861,17 +835,11 @@ class SettingsApp(ttk.Frame):
         ttk.Label(self.fixed_frame, textvariable=self.var_energy_text).grid(
             row=1, column=0, sticky="w", pady=(4, 0)
         )
-        ttk.Label(
+        _hint_label(
             self.fixed_frame,
-            text=(
-                "5 = 5%（整数）；越大越不灵敏。"
-                "固定模式跨直播间可能需要重新调，建议优先用自适应。"
-            ),
-            foreground="#666",
-            font=_HINT_FONT,
-            wraplength=600,
-            justify="left",
-        ).grid(row=2, column=0, sticky="w", pady=(4, 0))
+            "5 = 5%（整数）。越大越不灵敏。"
+            "固定模式跨直播间可能需要重新调，建议优先用自适应。",
+        ).grid(row=2, column=0, sticky="ew", pady=(4, 0))
         self._update_vad_controls()
 
     def _build_translation_tab(self) -> None:
@@ -901,12 +869,9 @@ class SettingsApp(ttk.Frame):
         ttk.Button(
             scheme_frame, text="删除方案", command=self.delete_scheme
         ).grid(row=0, column=2, padx=(6, 0))
-        self.profile_hint = ttk.Label(
-            tab, text="", foreground="#666", wraplength=620, justify="left",
-            font=_HINT_FONT,
-        )
+        self.profile_hint = _hint_label(tab)
         self.profile_hint.grid(
-            row=1, column=0, columnspan=2, sticky="w", pady=(0, 4)
+            row=1, column=0, columnspan=2, sticky="ew", pady=(0, 4)
         )
 
         ttk.Label(tab, text="方案名称").grid(
@@ -961,7 +926,7 @@ class SettingsApp(ttk.Frame):
         self.proxy_entry.grid(row=0, column=0, sticky="ew")
         ttk.Label(
             proxy_frame,
-            text="留空 = 直连；填了才走代理",
+            text="留空 = 直连，填了才走代理",
             foreground="#666",
             font=_HINT_FONT,
         ).grid(row=0, column=1, padx=(6, 0))
@@ -995,7 +960,7 @@ class SettingsApp(ttk.Frame):
         self.temperature_spin.pack(side="left")
         ttk.Label(
             temp_frame,
-            text="（0~2，所有方案都可调；越低越稳定）",
+            text="（0~2，所有方案都可调，越低越稳定）",
             foreground="#666",
             font=_HINT_FONT,
         ).pack(side="left", padx=6)
@@ -1016,7 +981,7 @@ class SettingsApp(ttk.Frame):
         self.thinking_combo.grid(row=0, column=0, sticky="w")
         ttk.Label(
             thinking_frame,
-            text="选错可能被 API 忽略；自动按地址/模型识别",
+            text="选错可能被 API 忽略，自动按地址/模型识别",
             foreground="#666",
             font=_HINT_FONT,
         ).grid(row=0, column=1, padx=(6, 0), sticky="w")
@@ -1064,17 +1029,11 @@ class SettingsApp(ttk.Frame):
             key_frame, text="清除", command=self._clear_key
         )
         self.clear_key_button.grid(row=0, column=2)
-        ttk.Label(
+        _hint_label(
             tab,
-            text=(
-                "所有云端方案的 API Key 都用 Windows 加密保存；"
-                "本地 Ollama 不需要 Key。"
-            ),
-            foreground="#666",
-            font=_HINT_FONT,
-            wraplength=620,
-            justify="left",
-        ).grid(row=12, column=0, columnspan=2, sticky="w", pady=(0, 8))
+            "所有云端方案的 API Key 都用 Windows 加密保存。"
+            "本地 Ollama 不需要 Key。",
+        ).grid(row=12, column=0, columnspan=2, sticky="ew", pady=(0, 8))
 
         prompt_frame = ttk.LabelFrame(tab, text="提示词", padding=8)
         prompt_frame.grid(row=13, column=0, columnspan=2, sticky="nsew")
@@ -1108,15 +1067,11 @@ class SettingsApp(ttk.Frame):
             text="组件管理",
             font=("Microsoft YaHei UI", 11, "bold"),
         ).grid(row=0, column=0, sticky="w")
-        ttk.Label(
+        _hint_label(
             tab,
-            text=(
-                "ffmpeg、Python、ASR 运行时/模型、Ollama 都可以在这里查看和安装。"
-                "安装或下载会打开一个命令行窗口显示进度；完成后回到这里点“刷新状态”。"
-            ),
-            wraplength=760,
-            justify="left",
-        ).grid(row=1, column=0, sticky="w", pady=(4, 8))
+            "ffmpeg、Python、ASR 运行时/模型、Ollama 本体和模型都可以在这里查看和安装。"
+            "安装或下载会在新窗口显示进度。",
+        ).grid(row=1, column=0, sticky="ew", pady=(4, 8))
 
         status_frame = ttk.LabelFrame(tab, text="当前状态", padding=8)
         status_frame.grid(row=2, column=0, sticky="ew")
@@ -1148,89 +1103,124 @@ class SettingsApp(ttk.Frame):
             status_frame, text="刷新状态", command=self._refresh_components
         ).grid(row=1, column=0, sticky="w", pady=(6, 0))
 
-        ffmpeg_frame = ttk.LabelFrame(tab, text="ffmpeg", padding=8)
+        ffmpeg_frame = ttk.LabelFrame(tab, text="ffmpeg（必须）", padding=8)
         ffmpeg_frame.grid(row=3, column=0, sticky="ew", pady=(8, 0))
+        ffmpeg_frame.columnconfigure(0, weight=1)
         ttk.Button(
             ffmpeg_frame,
             text="检查 ffmpeg 更新",
             command=self._check_ffmpeg,
         ).grid(row=0, column=0, sticky="w")
-        ttk.Label(
+        _hint_label(
             ffmpeg_frame,
-            text="检查只提示，不会自动更新；下载地址在 components.json 里配置。",
-        ).grid(row=0, column=1, sticky="w", padx=(10, 0))
+            "检查只提示，不会自动更新。下载地址在 components.json 里配置。",
+        ).grid(row=1, column=0, sticky="ew", pady=(6, 0))
 
-        asr_frame = ttk.LabelFrame(tab, text="语音识别（ASR）", padding=8)
+        asr_frame = ttk.LabelFrame(
+            tab, text="语音识别 ASR（必须）", padding=8
+        )
         asr_frame.grid(row=4, column=0, sticky="ew", pady=(8, 0))
+        asr_frame.columnconfigure(0, weight=1)
+        asr_buttons = ttk.Frame(asr_frame)
+        asr_buttons.grid(row=0, column=0, sticky="w")
         ttk.Button(
-            asr_frame,
+            asr_buttons,
             text="安装 ASR 运行时（CUDA）",
             command=lambda: self._install_asr("cuda"),
-        ).grid(row=0, column=0, sticky="w")
+        ).pack(side="left")
         ttk.Button(
-            asr_frame,
+            asr_buttons,
             text="安装 ASR 运行时（CPU）",
             command=lambda: self._install_asr("cpu"),
-        ).grid(row=0, column=1, sticky="w", padx=(8, 0))
+        ).pack(side="left", padx=(8, 0))
         ttk.Button(
-            asr_frame,
+            asr_buttons,
             text="使用现有 ASR 环境...",
             command=self._use_existing_asr,
-        ).grid(row=0, column=2, sticky="w", padx=(8, 0))
+        ).pack(side="left", padx=(8, 0))
         ttk.Button(
             asr_frame,
             text="下载 ASR 模型",
             command=self._download_asr_model,
         ).grid(row=1, column=0, sticky="w", pady=(6, 0))
-        ttk.Label(
+        _hint_label(
             asr_frame,
-            text="CUDA 约 5GB，CPU 约 1GB；模型约 897MB。",
-        ).grid(row=1, column=1, columnspan=2, sticky="w", padx=(8, 0))
+            "运行环境 CUDA 约 5GB、CPU 约 1GB。语音模型约 897MB。",
+        ).grid(row=2, column=0, sticky="ew", pady=(6, 0))
 
-        python_frame = ttk.LabelFrame(tab, text="Python 3.12", padding=8)
+        python_frame = ttk.LabelFrame(
+            tab, text="Python 3.12（必须）", padding=8
+        )
         python_frame.grid(row=5, column=0, sticky="ew", pady=(8, 0))
+        python_frame.columnconfigure(0, weight=1)
         ttk.Button(
             python_frame,
             text="安装 Python 3.12",
             command=self._install_python,
         ).grid(row=0, column=0, sticky="w")
-        ttk.Label(
+        _hint_label(
             python_frame,
-            text="只在系统没有 Python 3.12 时需要；安装到 data/runtime/python312。",
-        ).grid(row=0, column=1, sticky="w", padx=(10, 0))
+            "只在系统没有 Python 3.12 时需要。安装到 data/runtime/python312。",
+        ).grid(row=1, column=0, sticky="ew", pady=(6, 0))
 
         ollama_frame = ttk.LabelFrame(
             tab, text="本地翻译 Ollama（可选）", padding=8
         )
         ollama_frame.grid(row=6, column=0, sticky="ew", pady=(8, 0))
-        ollama_frame.columnconfigure(1, weight=1)
+        ollama_frame.columnconfigure(0, weight=1)
+
+        self.comp_ollama = ttk.Label(
+            ollama_frame, text="Ollama 本体：点击“刷新状态”查看"
+        )
+        self.comp_ollama.grid(row=0, column=0, sticky="w")
+        ollama_buttons = ttk.Frame(ollama_frame)
+        ollama_buttons.grid(row=1, column=0, sticky="w", pady=(6, 0))
+        ttk.Button(
+            ollama_buttons,
+            text="安装 Ollama 本体",
+            command=self._install_ollama,
+        ).pack(side="left")
+        ttk.Button(
+            ollama_buttons,
+            text="使用现有 Ollama...",
+            command=self._use_existing_ollama,
+        ).pack(side="left", padx=(8, 0))
+        _hint_label(
+            ollama_frame,
+            "可选组件。绿色版解压到 data/runtime/ollama，不写注册表、不需要管理员。"
+            "不装也能用云端翻译。",
+        ).grid(row=2, column=0, sticky="ew", pady=(6, 0))
+
+        model_row = ttk.Frame(ollama_frame)
+        model_row.grid(row=3, column=0, sticky="ew", pady=(10, 0))
+        model_row.columnconfigure(1, weight=1)
+        ttk.Label(model_row, text="推荐模型").grid(
+            row=0, column=0, sticky="w", padx=(0, 8)
+        )
         self.comp_model = tk.StringVar(value="")
         self.comp_model_box = ttk.Combobox(
-            ollama_frame,
+            model_row,
             textvariable=self.comp_model,
             state="readonly",
             width=44,
         )
-        self.comp_model_box.grid(row=0, column=0, columnspan=3, sticky="ew")
+        self.comp_model_box.grid(row=0, column=1, sticky="ew")
+        model_buttons = ttk.Frame(ollama_frame)
+        model_buttons.grid(row=4, column=0, sticky="w", pady=(6, 0))
         ttk.Button(
-            ollama_frame,
+            model_buttons,
             text="刷新推荐模型",
             command=self._refresh_component_models,
-        ).grid(row=1, column=0, sticky="w", pady=(6, 0))
+        ).pack(side="left")
         ttk.Button(
-            ollama_frame,
+            model_buttons,
             text="下载所选本地模型",
             command=self._download_selected_model,
-        ).grid(row=1, column=1, sticky="w", padx=(8, 0))
-        ttk.Button(
+        ).pack(side="left", padx=(8, 0))
+        _hint_label(
             ollama_frame,
-            text="使用现有 Ollama...",
-            command=self._use_existing_ollama,
-        ).grid(row=1, column=2, sticky="w", padx=(8, 0))
-        ttk.Label(
-            ollama_frame,
-            text="按本机显存/内存推荐；不装也能用云端翻译。",
-        ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
+            "按本机显存和内存推荐。模型下载到 data/ollama/models。",
+        ).grid(row=5, column=0, sticky="ew", pady=(6, 0))
 
     def _component_cfg(self) -> dict:
         try:
@@ -1302,10 +1292,22 @@ class SettingsApp(ttk.Frame):
 
         gpus = detect_nvidia_gpus()
         lines.append("")
-        lines.append("显卡：" + ("；".join(gpus) if gpus else "未检测到 NVIDIA 显卡"))
+        lines.append("显卡：" + ("、".join(gpus) if gpus else "未检测到 NVIDIA 显卡"))
 
         exe = find_ollama(cfg, self.base_dir)
-        lines.append("Ollama：" + (exe or "未安装（可选）"))
+        if exe:
+            try:
+                version = ollama_version(exe) or "版本未知"
+            except Exception:
+                version = "版本未知"
+            body = f"Ollama 本体：已找到（{version}）"
+            lines.append("")
+            lines.append(body)
+            lines.append(f"  {exe}")
+        else:
+            body = "Ollama 本体：未安装（可选）"
+            lines.append("")
+            lines.append(body)
         if exe:
             if ollama_running():
                 models = installed_models(exe)
@@ -1316,6 +1318,10 @@ class SettingsApp(ttk.Frame):
                 lines.append("  未运行（启动后可查看模型）")
         lines.append(f"  模型目录：{DEFAULT_MODELS_DIR}")
 
+        try:
+            self.comp_ollama.configure(text=body)
+        except Exception:
+            pass
         self._set_component_text("\n".join(lines))
 
     def _check_ffmpeg(self) -> None:
@@ -1432,6 +1438,28 @@ class SettingsApp(ttk.Frame):
             return
         self._run_component_cli("python_setup.py", "install")
 
+    def _install_ollama(self) -> None:
+        cfg = self._component_cfg()
+        exe = find_ollama(cfg, self.base_dir)
+        if exe:
+            if not messagebox.askyesno(
+                "Ollama 已存在",
+                f"已找到 Ollama：\n{exe}\n\n"
+                "仍要下载绿色版到项目目录（约 1.7GB）吗？",
+                parent=self,
+                default=messagebox.NO,
+            ):
+                return
+        elif not messagebox.askyesno(
+            "安装 Ollama 本体",
+            "将下载官方绿色版（约 1.7GB），解压到 data/runtime/ollama。\n"
+            "不需要管理员权限，继续吗？",
+            parent=self,
+            default=messagebox.NO,
+        ):
+            return
+        self._run_component_cli("ollama_setup.py", "install")
+
     def _refresh_component_models(self) -> None:
         try:
             catalog = load_model_catalog(ROOT / "models.json")
@@ -1541,17 +1569,11 @@ class SettingsApp(ttk.Frame):
 
         self.glossary_label = ttk.Label(tab, text="")
         self.glossary_label.grid(row=0, column=0, sticky="w")
-        ttk.Label(
+        _hint_label(
             tab,
-            text=(
-                "每行“日文 中文”或“日文 => 中文”；# 开头的行是注释。"
-                "换房间号后保存时会询问写到哪个文件。"
-            ),
-            foreground="#666",
-            font=_HINT_FONT,
-            wraplength=620,
-            justify="left",
-        ).grid(row=1, column=0, sticky="w", pady=(4, 6))
+            "每行“日文 中文”或“日文 => 中文”。# 开头的行是注释。"
+            "换房间号后保存时会询问写到哪个文件。",
+        ).grid(row=1, column=0, sticky="ew", pady=(4, 6))
 
         text_frame = ttk.Frame(tab)
         text_frame.grid(row=2, column=0, sticky="nsew")
@@ -1567,11 +1589,10 @@ class SettingsApp(ttk.Frame):
         scroll.grid(row=0, column=1, sticky="ns")
         self.glossary_text.configure(yscrollcommand=scroll.set)
 
-        self.glossary_hint = ttk.Label(
-            tab, text="", foreground="#b26a00", wraplength=620, justify="left",
-            font=_HINT_FONT,
+        self.glossary_hint = _hint_label(tab, color="#b26a00")
+        self.glossary_hint.grid(
+            row=3, column=0, sticky="ew", pady=(6, 0)
         )
-        self.glossary_hint.grid(row=3, column=0, sticky="w", pady=(6, 0))
 
     # ---------------------------------------------------------------- 读取
     def load(self) -> None:
@@ -1937,14 +1958,14 @@ class SettingsApp(ttk.Frame):
         if local:
             self.profile_hint.configure(
                 text=(
-                    "本地 Ollama：启动机器人时自动启动/停止 Ollama；"
+                    "本地 Ollama：启动机器人时自动启动/停止 Ollama。"
                     "API 地址固定 127.0.0.1:11434，不需要 Key 和代理。"
                 )
             )
         else:
             self.profile_hint.configure(
                 text=(
-                    "OpenAI 兼容方案：地址、模型、Key、温度、上下文都独立保存；"
+                    "OpenAI 兼容方案：地址、模型、Key、温度、上下文都独立保存。"
                     "代理留空就是直连。"
                 )
             )
@@ -2216,7 +2237,7 @@ class SettingsApp(ttk.Frame):
         if room > 0 and room != self.glossary_room_id:
             self.glossary_hint.configure(
                 text=(
-                    f"正在切换到 {room}术语表.txt；"
+                    f"正在切换到 {room}术语表.txt。"
                     "不同房间的术语互不影响。"
                 )
             )
@@ -2253,7 +2274,7 @@ class SettingsApp(ttk.Frame):
         if not messagebox.askyesno(
             "更换发送账号",
             "会删除当前登录凭据，并打开扫码窗口。\n"
-            "请先关闭正在运行的 DanmakuBot.bat；如果刚改过 API Key，请先保存。\n\n"
+            "请先关闭正在运行的 DanmakuBot.bat。如果刚改过 API Key，请先保存。\n\n"
             "如果扫码取消，需要重新登录才能使用。确定继续吗？",
             parent=self,
         ):
@@ -2276,7 +2297,7 @@ class SettingsApp(ttk.Frame):
             messagebox.showerror("启动失败", str(exc), parent=self)
             return
         self.status.configure(
-            text="扫码窗口已打开；扫码完成后会自动刷新账号。"
+            text="扫码窗口已打开。扫码完成后会自动刷新账号。"
         )
         self.after(1000, self._poll_login)
 
@@ -2428,8 +2449,8 @@ class SettingsApp(ttk.Frame):
         lines += [
             "",
             (
-                f"建议：音量增益 {_fmt_number(gain)} dB；阈值模式 自适应；"
-                f"灵敏度 {_fmt_number(margin)} dB；"
+                f"建议：音量增益 {_fmt_number(gain)} dB，阈值模式 自适应，"
+                f"灵敏度 {_fmt_number(margin)} dB，"
                 f"绝对静音门限 {_fmt_number(floor)} dBFS"
             ),
         ]
@@ -2446,7 +2467,7 @@ class SettingsApp(ttk.Frame):
             self._finish_probe(
                 "\n".join(lines),
                 label="测量完成",
-                status="测量完成；房间已改变，未自动填入",
+                status="测量完成，房间已改变，未自动填入",
                 ok=True,
             )
             return
@@ -2574,7 +2595,7 @@ class SettingsApp(ttk.Frame):
         if stats_seconds < 10:
             messagebox.showinfo(
                 "音频统计还不够",
-                f"机器人刚启动，最近只有 {stats_seconds:.1f} 秒音频；"
+                f"机器人刚启动，最近只有 {stats_seconds:.1f} 秒音频。"
                 "请等 10 秒后再测。",
                 parent=self,
             )
@@ -2731,7 +2752,7 @@ class SettingsApp(ttk.Frame):
         self._refresh_scheme_choices()
         self._load_scheme_into_ui(str(new["id"]))
         self.status.configure(
-            text="已新增方案；点击底部“保存”后生效"
+            text="已新增方案。点击底部“保存”后生效"
         )
 
     def delete_scheme(self) -> None:
@@ -2763,7 +2784,7 @@ class SettingsApp(ttk.Frame):
         self._refresh_scheme_choices()
         self._load_scheme_into_ui(str(target["id"]))
         self.status.configure(
-            text=f"已删除方案“{current.get('name')}”；点击底部“保存”后生效"
+            text=f"已删除方案“{current.get('name')}”。点击底部“保存”后生效"
         )
 
     def _restore_prompt(self) -> None:
@@ -3010,7 +3031,7 @@ class SettingsApp(ttk.Frame):
             )
         except OSError:
             notes.append("音频配置写入失败")
-        note = "".join(f"；{item}" for item in notes)
+        note = "".join(f"，{item}" for item in notes)
 
         self.load()
         self.status.configure(
@@ -3064,7 +3085,7 @@ class SettingsApp(ttk.Frame):
         if self._bot_running():
             messagebox.showinfo(
                 "机器人已在运行",
-                "检测到机器人已经在运行；请先关闭它的黑色窗口，再启动新实例。",
+                "检测到机器人已经在运行。请先关闭它的黑色窗口，再启动新实例。",
                 parent=self,
             )
             return
@@ -3106,7 +3127,7 @@ class SettingsApp(ttk.Frame):
             messagebox.showerror("启动失败", str(exc), parent=self)
             return
         self.status.configure(
-            text="机器人已启动（新窗口）；关闭设置窗口不会停止它。"
+            text="机器人已启动（新窗口）。关闭设置窗口不会停止它。"
         )
 
     def on_close(self) -> None:

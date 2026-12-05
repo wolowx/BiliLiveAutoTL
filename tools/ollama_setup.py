@@ -4,6 +4,7 @@
 用法：
   python tools/ollama_setup.py status
   python tools/ollama_setup.py models
+  python tools/ollama_setup.py install
   python tools/ollama_setup.py pull --model hunyuan-mt-7b:q5_k_m
   python tools/ollama_setup.py use-existing --exe E:\\Ollama\\ollama.exe
 """
@@ -19,14 +20,22 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from src.components import (  # noqa: E402
+    ComponentError,
+    download_to_file,
+    load_manifest,
+)
 from src.ollama_setup import (  # noqa: E402
     DEFAULT_MODELS_DIR,
     OllamaSetupError,
     find_ollama,
     hardware_info,
+    install_ollama,
     installed_models,
     load_model_catalog,
+    managed_ollama,
     ollama_running,
+    ollama_version,
     pull_model,
     recommend_models,
     update_config_ollama,
@@ -53,7 +62,14 @@ def cmd_status(args) -> int:
     print(f"显存：{hardware['vram_gb']:.0f} GB")
     print(f"内存：{hardware['ram_gb']:.0f} GB")
     print(f"磁盘剩余：{hardware['disk_free_gb']:.0f} GB")
+    managed = managed_ollama(ROOT)
+    if managed:
+        print("项目托管的绿色版：", managed)
     if exe:
+        try:
+            print("版本：", ollama_version(exe) or "未知")
+        except OllamaSetupError:
+            pass
         if ollama_running():
             models = installed_models(exe)
             print("已安装模型：", "、".join(models) if models else "无")
@@ -99,6 +115,74 @@ def cmd_pull(args) -> int:
     return 0
 
 
+def _ollama_manifest() -> dict:
+    path = ROOT / "components.json"
+    data = {}
+    if path.is_file():
+        try:
+            data = load_manifest(path)
+        except ComponentError:
+            data = {}
+    entry = data.get("ollama")
+    if not isinstance(entry, dict):
+        try:
+            entry = load_manifest(
+                ROOT / "components.example.json"
+            ).get("ollama")
+        except ComponentError as exc:
+            raise OllamaSetupError(f"读取组件清单失败: {exc}") from exc
+    if not isinstance(entry, dict):
+        raise OllamaSetupError("组件清单里没有 ollama 配置")
+    return entry
+
+
+def cmd_install(args) -> int:
+    entry = _ollama_manifest()
+    version = str(entry.get("latest") or "").strip()
+    url = str(entry.get("url") or entry.get("mirror") or "").strip()
+    if not version:
+        raise OllamaSetupError("components.json 缺少 ollama.latest")
+    if not url:
+        raise OllamaSetupError(
+            "components.json 里 ollama.url 为空，无法自动下载"
+        )
+    size = int(entry.get("size") or 0)
+    archive = (
+        ROOT
+        / "data"
+        / "runtime"
+        / "downloads"
+        / f"ollama-{version}-windows-amd64.zip"
+    )
+    print(f"下载 Ollama {version} 绿色版……")
+    print(f"地址：{url}")
+    last = [-1]
+
+    def progress(done: int) -> None:
+        if size <= 0:
+            return
+        pct = min(100, int(done * 100 / size))
+        if pct != last[0]:
+            last[0] = pct
+            print(f"\r下载进度：{pct}%", end="", flush=True)
+
+    download_to_file(
+        url,
+        archive,
+        expected_sha256=str(entry.get("sha256") or ""),
+        expected_size=size or None,
+        progress=progress,
+    )
+    if size > 0:
+        print()
+    print("解压并安装到 data/runtime/ollama ……")
+    exe = install_ollama(archive, version)
+    update_config_ollama(ROOT / "config.json", exe=exe)
+    print(f"完成：{exe}")
+    print("已写入 config.json 的 ollama_exe")
+    return 0
+
+
 def cmd_use_existing(args) -> int:
     exe = Path(args.exe)
     if not exe.is_file():
@@ -122,6 +206,9 @@ def main() -> int:
 
     models = sub.add_parser("models", help="按本机硬件推荐本地模型")
     models.set_defaults(func=cmd_models)
+
+    install = sub.add_parser("install", help="下载并安装 Ollama 绿色版")
+    install.set_defaults(func=cmd_install)
 
     pull = sub.add_parser("pull", help="下载一个本地模型")
     pull.add_argument("--model", required=True)

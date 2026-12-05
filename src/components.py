@@ -77,28 +77,31 @@ def validate_manifest(data: dict) -> dict:
     if isinstance(size, bool) or not isinstance(size, int) or size < 0:
         raise ComponentError("ffmpeg.size 必须是非负整数")
 
-    python = data.get("python")
-    if python is not None:
-        if not isinstance(python, dict):
-            raise ComponentError("组件清单的 python 必须是对象")
-        python_latest = str(python.get("latest") or "").strip()
-        if not python_latest:
-            raise ComponentError("组件清单缺少 python.latest")
-        parse_version(python_latest)
-        if python.get("url"):
-            python["url"] = _check_url(python["url"], "python.url")
-        python_sha = str(python.get("sha256") or "").strip()
-        if python_sha and not _SHA256_RE.match(python_sha):
-            raise ComponentError("python.sha256 必须是 64 位十六进制")
-        python_size = python.get("size", 0)
-        if (
-            isinstance(python_size, bool)
-            or not isinstance(python_size, int)
-            or python_size < 0
-        ):
-            raise ComponentError("python.size 必须是非负整数")
+    for name in ("python", "ollama"):
+        _validate_optional_component(data, name)
 
     return data
+
+
+def _validate_optional_component(data: dict, name: str) -> None:
+    component = data.get(name)
+    if component is None:
+        return
+    if not isinstance(component, dict):
+        raise ComponentError(f"组件清单的 {name} 必须是对象")
+    latest = str(component.get("latest") or "").strip()
+    if not latest:
+        raise ComponentError(f"组件清单缺少 {name}.latest")
+    parse_version(latest)
+    for key in ("url", "mirror"):
+        if key in component:
+            component[key] = _check_url(component[key], f"{name}.{key}")
+    sha256 = str(component.get("sha256") or "").strip()
+    if sha256 and not _SHA256_RE.match(sha256):
+        raise ComponentError(f"{name}.sha256 必须是 64 位十六进制")
+    size = component.get("size", 0)
+    if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+        raise ComponentError(f"{name}.size 必须是非负整数")
 
 
 def load_manifest(path: Path) -> dict:

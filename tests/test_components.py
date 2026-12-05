@@ -70,6 +70,22 @@ def test_load_manifest_requires_latest(tmp_path):
         load_manifest(write_manifest(tmp_path, data))
 
 
+def test_load_manifest_validates_ollama(tmp_path):
+    data = manifest_data()
+    data["ollama"] = {
+        "latest": "0.40.21",
+        "url": "https://example.com/ollama.zip",
+        "sha256": "",
+        "size": 10,
+    }
+    loaded = load_manifest(write_manifest(tmp_path, data))
+    assert loaded["ollama"]["latest"] == "0.40.21"
+
+    data["ollama"]["sha256"] = "xyz"
+    with pytest.raises(ComponentError):
+        load_manifest(write_manifest(tmp_path, data))
+
+
 def test_load_manifest_rejects_bad_sha256(tmp_path):
     data = manifest_data()
     data["ffmpeg"]["sha256"] = "xyz"

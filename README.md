@@ -78,27 +78,30 @@ python tools/asr_setup.py use-existing --python E:\LiveTranslate\.venv\Scripts\p
 ```text
 python tools/ollama_setup.py status
 python tools/ollama_setup.py models
+python tools/ollama_setup.py install
 python tools/ollama_setup.py pull --model hunyuan-mt-7b:q5_k_m
 python tools/ollama_setup.py use-existing --exe E:\Ollama\ollama.exe
 ```
 
-- `status`：显示 Ollama 路径、显卡/显存/内存/磁盘、已安装模型。
+- `status`：显示 Ollama 路径、版本、显卡/显存/内存/磁盘、已安装模型。
 - `models`：读取 `models.json`，按当前显存/内存给每个模型标“推荐 / 可尝试（显存不足会变慢）/ 不适合”。
+- `install`：从 `components.json` 的 `ollama` 段下载官方 Windows 绿色版 zip（约 1.7GB），解压到 `data/runtime/ollama/<版本>/` 并写回 `config.json`。绿色版不写注册表、不需要管理员权限。
 - `pull`：用 `OLLAMA_MODELS=data/ollama/models` 下载指定模型，并写回配置；不装不影响云端翻译。
 - `use-existing`：复用已经安装的 Ollama。
-- Ollama 自身没装时，按提示访问 `https://ollama.com/download` 安装；本项目不自动执行第三方安装包。
+- Ollama 查找顺序：`config.json` 的 `ollama_exe` → PATH → `data/runtime/ollama/current.json` → 常见安装位置。
 
 ### 设置窗口“组件”页
 
 `DanmakuBot.bat` 打开的设置窗口新增 **“组件”** 页：
 
-- 当前状态：ffmpeg 路径/版本、Python 3.12、ASR 运行时/模型、显卡、Ollama 和已安装模型。
-- ffmpeg：检查更新（只提示，不自动更新）。
-- ASR：安装 CUDA/CPU 运行时、使用现有环境、下载模型；点击后会打开一个新的命令行窗口显示进度。
-- Python：安装项目自带 Python 3.12。
-- Ollama：按本机显存/内存刷新推荐模型，选择后下载；也可指定已有 Ollama。
+- 当前状态：ffmpeg 路径/版本、Python 3.12、ASR 运行时/模型、显卡、Ollama 本体/版本和已安装模型。
+- ffmpeg（必须）：检查更新（只提示，不自动更新）。
+- 语音识别 ASR（必须）：安装 CUDA/CPU 运行时、使用现有环境、下载模型；点击后会打开一个新的命令行窗口显示进度。
+- Python 3.12（必须）：安装项目自带 Python 3.12。
+- 本地翻译 Ollama（可选）：安装 Ollama 本体（绿色版）或指定已有 Ollama；按本机显存/内存刷新推荐模型，选择后下载。
+- 说明文字统一为灰色 9pt，放在控件下方；窗口够宽时单行显示，变窄时才自动换行。
 
-安装/下载完成后回到“组件”页点“刷新状态”即可看到结果。状态框带独立滚动条；如果检测到已经有 ASR 环境/模型、系统 Python 3.12 或已安装的 Ollama 模型，会先弹确认框，默认选“否”，不会重复下载。
+安装/下载完成后回到“组件”页点“刷新状态”即可看到结果。状态框带独立滚动条；如果检测到已经有 ASR 环境/模型、系统 Python 3.12、已有 Ollama 或已安装的 Ollama 模型，会先弹确认框，默认选“否”，不会重复下载。
 
 ---
 
@@ -332,6 +335,7 @@ nicemenber 感谢舰长
 - 2026-11-28 翻译前跳过纯标点/无有效字符的 ASR 片段；译文命中 `（无内容）`、`（沉默）`、提示词泄漏等固定说明时也不发送，避免无效弹幕
 - 2026-11-28 提示词要求人名、昵称、地名必须写成中文汉字音译，禁止保留日文假名或英文原文
 - 2026-11-28 发送弹幕前自动去掉译文首尾引号（`“”`、`「」`、`『』`、半角引号等），句中的引号保留；同时兼容“引号包着末尾句号”的情况
+- 2026-12-05 组件页新增 Ollama 本体安装：读取 `components.json` 的 `ollama` 段下载官方 Windows 绿色版 zip（约 1.7GB），解压到 `data/runtime/ollama/<版本>/` 并写回 `ollama_exe`；`find_ollama` 优先使用项目托管版本。ffmpeg、Python、ASR 标题标注“必须”，Ollama 标注“可选”。设置窗口所有页签的说明文字统一为灰色 9pt、控件下方、按窗口宽度自动换行，并去掉说明文字里的分号
 - 2026-12-05 修复“组件”页：状态框增加独立滚动条；安装 ASR、下载 ASR 模型、安装 Python、下载 Ollama 模型前先检查本机是否已有，已有时弹确认框且默认“否”，避免重复下载
 - 2026-12-05 新增首次安装入口 `install.bat` + `tools/bootstrap.py`：检查 Python 3.12、创建机器人 `.venv`、安装 `requirements.txt`（约 260MB）、调用 `init_config.py` 生成配置；然后可在设置窗口“组件”页继续安装 ASR/Ollama
 - 2026-12-05 组件管理第五阶段：设置窗口新增“组件”页，集中显示 ffmpeg/Python/ASR/Ollama 状态；安装/下载按钮会打开命令行窗口显示进度。新增 `tools/python_setup.py`，可下载官方 Python 3.12 并静默安装到 `data/runtime/python312`

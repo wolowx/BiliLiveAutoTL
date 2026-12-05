@@ -9,6 +9,8 @@ import os
 import re
 import shutil
 import subprocess
+import zipfile
+from datetime import datetime
 from pathlib import Path
 
 from src.asr_setup import detect_nvidia_gpus
@@ -17,8 +19,10 @@ log = logging.getLogger("autotl.ollama_setup")
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MODELS_DIR = ROOT / "data" / "ollama" / "models"
+DEFAULT_RUNTIME_DIR = ROOT / "data" / "runtime" / "ollama"
 
 _VRAM_RE = re.compile(r"(\d+)\s*MiB", re.IGNORECASE)
+_VERSION_RE = re.compile(r"(\d+(?:\.\d+)+)")
 
 
 class OllamaSetupError(Exception):
@@ -32,6 +36,30 @@ def parse_vram_gb(text: str) -> float:
     return round(max(values) / 1024.0, 1)
 
 
+def runtime_dir(root: Path | None = None) -> Path:
+    return Path(root or ROOT) / "data" / "runtime" / "ollama"
+
+
+def managed_ollama(root: Path | None = None) -> str | None:
+    """返回项目托管的绿色版 ollama.exe；没有或失效返回 None。"""
+    base = runtime_dir(root)
+    try:
+        data = json.loads((base / "current.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    value = data.get("path")
+    if not isinstance(value, str) or not value:
+        return None
+    path = Path(value)
+    if not path.is_absolute():
+        path = base / path
+    if path.is_file():
+        return str(path.resolve())
+    return None
+
+
 def find_ollama(cfg: dict | None = None, root: Path | None = None) -> str | None:
     configured = str(
         ((cfg or {}).get("translation") or {}).get("ollama_exe") or ""
@@ -43,6 +71,9 @@ def find_ollama(cfg: dict | None = None, root: Path | None = None) -> str | None
     which = shutil.which("ollama")
     if which:
         candidates.append(which)
+    managed = managed_ollama(root)
+    if managed:
+        candidates.append(managed)
     candidates.append(r"E:\Ollama\ollama.exe")
     local_appdata = os.environ.get("LOCALAPPDATA")
     if local_appdata:
@@ -55,6 +86,120 @@ def find_ollama(cfg: dict | None = None, root: Path | None = None) -> str | None
         if Path(item).is_file():
             return item
     return None
+
+
+def ollama_version(exe: str, runner=subprocess.run) -> str:
+    kwargs = {}
+    if os.name == "nt":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        proc = runner(
+            [str(exe), "--version"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            **kwargs,
+        )
+    except Exception as exc:
+        raise OllamaSetupError(f"无法运行 Ollama: {exc}") from exc
+    text = f"{getattr(proc, 'stdout', '') or ''}\n{getattr(proc, 'stderr', '') or ''}"
+    match = _VERSION_RE.search(text)
+    return match.group(1) if match else ""
+
+
+def _safe_extract(archive: Path, dest: Path) -> None:
+    with zipfile.ZipFile(archive) as bundle:
+        for member in bundle.infolist():
+            name = member.filename.replace("\\", "/")
+            parts = Path(name).parts
+            if name.startswith("/") or ".." in parts:
+                raise OllamaSetupError(f"压缩包里有不安全路径: {member.filename}")
+        bundle.extractall(dest)
+
+
+def install_ollama(
+    archive: Path,
+    version: str,
+    runtime_root: Path | None = None,
+    *,
+    verify=None,
+) -> Path:
+    """解压官方绿色版 zip，安装到 data/runtime/ollama/<version>/。"""
+    archive = Path(archive)
+    if not archive.is_file():
+        raise OllamaSetupError(f"找不到 Ollama 压缩包: {archive}")
+    if archive.suffix.lower() != ".zip":
+        raise OllamaSetupError("只支持官方绿色版 zip，不支持安装程序 exe")
+
+    match = _VERSION_RE.search(str(version))
+    if match is None:
+        raise OllamaSetupError(f"无法识别 Ollama 版本: {version!r}")
+    canonical = match.group(1)
+    base = Path(runtime_root or runtime_dir())
+    base.mkdir(parents=True, exist_ok=True)
+
+    extract_dir = base / f".extract-{os.getpid()}"
+    staging = base / f"{canonical}.part"
+    try:
+        if extract_dir.exists():
+            shutil.rmtree(extract_dir)
+        extract_dir.mkdir(parents=True)
+        try:
+            _safe_extract(archive, extract_dir)
+        except zipfile.BadZipFile as exc:
+            raise OllamaSetupError(f"Ollama 压缩包损坏: {exc}") from exc
+
+        candidates = sorted(
+            extract_dir.rglob("ollama.exe"), key=lambda path: len(path.parts)
+        )
+        if not candidates:
+            raise OllamaSetupError("压缩包里没有 ollama.exe")
+        source_root = candidates[0].parent
+
+        if staging.exists():
+            shutil.rmtree(staging)
+        shutil.copytree(source_root, staging)
+        staged_exe = staging / candidates[0].name
+
+        checker = verify or ollama_version
+        try:
+            reported = checker(str(staged_exe))
+        except Exception as exc:
+            raise OllamaSetupError(f"Ollama 校验失败: {exc}") from exc
+        if not reported:
+            raise OllamaSetupError("Ollama 校验失败：无法读取版本号")
+        reported_match = _VERSION_RE.search(str(reported))
+        if reported_match is None:
+            raise OllamaSetupError(f"Ollama 版本号无法识别: {reported}")
+        if reported_match.group(1) != canonical:
+            raise OllamaSetupError(
+                f"Ollama 版本不符：期望 {canonical}，实际 {reported}"
+            )
+
+        target_dir = base / canonical
+        if target_dir.exists():
+            shutil.rmtree(target_dir)
+        staging.replace(target_dir)
+        target = target_dir / staged_exe.name
+
+        current = {
+            "version": canonical,
+            "path": f"{canonical}/{target.name}",
+            "installed_at": datetime.now().isoformat(timespec="seconds"),
+        }
+        temp = base / "current.json.part"
+        temp.write_text(
+            json.dumps(current, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        temp.replace(base / "current.json")
+        log.info("Ollama 已安装：%s", target)
+        return target
+    finally:
+        if extract_dir.exists():
+            shutil.rmtree(extract_dir, ignore_errors=True)
+        if staging.exists() and not (base / canonical).exists():
+            shutil.rmtree(staging, ignore_errors=True)
 
 
 def load_model_catalog(path: Path) -> list[dict]:

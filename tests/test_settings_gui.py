@@ -96,10 +96,18 @@ def test_components_tab_has_buttons(tmp_path):
             "安装 ASR 运行时（CPU）",
             "下载 ASR 模型",
             "安装 Python 3.12",
+            "安装 Ollama 本体",
             "刷新推荐模型",
             "下载所选本地模型",
         ):
             assert label in texts
+        for title in (
+            "ffmpeg（必须）",
+            "语音识别 ASR（必须）",
+            "Python 3.12（必须）",
+        ):
+            assert title in texts
+        assert not any("；" in text for text in texts)
     finally:
         root.destroy()
 
@@ -146,6 +154,29 @@ def test_install_asr_skips_existing_external_environment(
         calls = []
         app._run_component_cli = lambda *a: calls.append(a)
         app._install_asr("cuda")
+        assert calls == []
+    finally:
+        root.destroy()
+
+
+def test_install_ollama_skips_existing(monkeypatch, tmp_path):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        monkeypatch.setattr(
+            gui_mod, "find_ollama", lambda *_args: r"E:\Ollama\ollama.exe"
+        )
+        monkeypatch.setattr(
+            gui_mod.messagebox, "askyesno", lambda *a, **k: False
+        )
+        calls = []
+        app._run_component_cli = lambda *a: calls.append(a)
+        app._install_ollama()
         assert calls == []
     finally:
         root.destroy()

@@ -1,13 +1,20 @@
 # -*- coding: utf-8 -*-
 import json
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from src.ollama_setup import (
+    OllamaSetupError,
     find_ollama,
+    install_ollama,
     installed_models,
     load_model_catalog,
+    managed_ollama,
     ollama_running,
+    ollama_version,
     parse_vram_gb,
     pull_model,
     recommend_models,
@@ -27,6 +34,77 @@ def test_find_ollama_prefers_configured_path(tmp_path):
     exe.write_bytes(b"")
     cfg = {"translation": {"ollama_exe": str(exe)}}
     assert find_ollama(cfg, root=tmp_path) == str(exe)
+
+
+def _make_zip(path: Path, files: dict[str, bytes]) -> Path:
+    with zipfile.ZipFile(path, "w") as bundle:
+        for name, data in files.items():
+            bundle.writestr(name, data)
+    return path
+
+
+def test_install_ollama_extracts_and_writes_current(tmp_path):
+    archive = _make_zip(
+        tmp_path / "ollama.zip",
+        {"ollama.exe": b"exe", "lib/ggml.dll": b"dll"},
+    )
+    runtime = tmp_path / "data" / "runtime" / "ollama"
+    target = install_ollama(
+        archive,
+        "0.40.21",
+        runtime,
+        verify=lambda _exe: "ollama version is 0.40.21",
+    )
+
+    assert target == runtime / "0.40.21" / "ollama.exe"
+    assert target.is_file()
+    assert (runtime / "0.40.21" / "lib" / "ggml.dll").is_file()
+    assert managed_ollama(tmp_path) == str(target.resolve())
+    data = json.loads((runtime / "current.json").read_text("utf-8"))
+    assert data["version"] == "0.40.21"
+
+
+def test_install_ollama_rejects_wrong_version(tmp_path):
+    archive = _make_zip(tmp_path / "ollama.zip", {"ollama.exe": b"exe"})
+    runtime = tmp_path / "runtime"
+    with pytest.raises(OllamaSetupError):
+        install_ollama(
+            archive, "0.40.21", runtime, verify=lambda _exe: "0.39.0"
+        )
+    assert not (runtime / "0.40.21").exists()
+
+
+def test_install_ollama_rejects_unsafe_zip(tmp_path):
+    archive = _make_zip(tmp_path / "ollama.zip", {"../evil.exe": b"exe"})
+    with pytest.raises(OllamaSetupError):
+        install_ollama(
+            archive, "0.40.21", tmp_path / "runtime", verify=lambda _exe: "0.40.21"
+        )
+
+
+def test_find_ollama_uses_managed_copy(monkeypatch, tmp_path):
+    monkeypatch.setattr("shutil.which", lambda _name: None)
+    runtime = tmp_path / "data" / "runtime" / "ollama"
+    exe = runtime / "0.40.21" / "ollama.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"")
+    (runtime / "current.json").write_text(
+        json.dumps({"version": "0.40.21", "path": "0.40.21/ollama.exe"}),
+        encoding="utf-8",
+    )
+
+    assert find_ollama(None, root=tmp_path) == str(exe.resolve())
+
+
+def test_ollama_version_reads_output():
+    def runner(cmd, **kwargs):
+        return SimpleNamespace(
+            returncode=0,
+            stdout="ollama version is 0.40.21\n",
+            stderr="",
+        )
+
+    assert ollama_version("ollama.exe", runner=runner) == "0.40.21"
 
 
 def test_load_model_catalog():

@@ -14,5 +14,13 @@
     "url": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe",
     "sha256": "",
     "size": 0
+  },
+  "ollama": {
+    "latest": "0.40.21",
+    "released": "2026-12-04",
+    "url": "https://github.com/ollama/ollama/releases/download/v0.40.21/ollama-windows-amd64.zip",
+    "mirror": "",
+    "sha256": "",
+    "size": 1742541101
   }
 }
