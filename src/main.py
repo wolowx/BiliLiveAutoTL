@@ -36,6 +36,7 @@ from src.login import ensure_login  # noqa: E402
 from src.notifier import Notifier  # noqa: E402
 from src.ollama_manager import OllamaManager, OllamaStartError  # noqa: E402
 from src.room_monitor import RoomMonitor  # noqa: E402
+from src.running_state import write_running_state  # noqa: E402
 from src.sleep_guard import SleepGuard  # noqa: E402
 from src.stream_source import (  # noqa: E402
     build_ffmpeg_cmd,
@@ -906,6 +907,17 @@ async def async_main() -> int:
     if not lock.acquire():
         print("[lock] 已经有一个实例在运行", flush=True)
         return 4
+
+    # 记录本次启动实际使用的重启项，设置窗口据此显示「运行中的值」。
+    try:
+        write_running_state(
+            ROOT,
+            room_id=int(cfg.get("room_id") or 0),
+            gain_db=float((cfg.get("audio") or {}).get("gain_db", 0.0)),
+            pid=os.getpid(),
+        )
+    except OSError as exc:
+        log.warning("写入运行中设置失败: %s", exc)
 
     notifier = Notifier(cfg)
     asr_service = None

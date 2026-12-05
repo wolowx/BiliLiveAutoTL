@@ -70,6 +70,7 @@ from src.room_history import (  # noqa: E402
     normalize_rooms,
     rooms_from_glossaries,
 )
+from src.running_state import read_running_state  # noqa: E402
 from src.secret_store import write_scheme_key  # noqa: E402
 from src.settings_store import (  # noqa: E402
     SettingsError,
@@ -215,6 +216,10 @@ class SettingsApp(ttk.Frame):
         self.probe_seconds = 0
         self._change_hint_job = None
         self._change_hint_active = False
+        # 机器人运行时显示实际增益；文件里的待重启值先记下，未改增益就继续保留。
+        self._pending_gain: str | None = None
+        self._gain_edited = False
+        self._applying_audio = False
 
         try:
             self.option_add("*Font", _FONT)
@@ -1876,6 +1881,7 @@ class SettingsApp(ttk.Frame):
             "absolute_floor_dbfs": self.var_floor_dbfs.get(),
         }
         self._apply_audio_profile(room_id)
+        self._apply_running_audio(room_id)
         self._refresh_room_history(room_id)
         self.glossary_room_id = room_id
         self.glossary_path = self.base_dir / f"{room_id}术语表.txt"
@@ -2238,6 +2244,7 @@ class SettingsApp(ttk.Frame):
         self._load_glossary_room(room)
         if self._apply_audio_profile(room):
             self.status.configure(text=f"已载入 {room} 的音频配置")
+        self._apply_running_audio(room)
         self._update_glossary_hint()
 
     def _load_glossary_room(self, room: int) -> None:
@@ -2310,6 +2317,62 @@ class SettingsApp(ttk.Frame):
             )
         self._update_vad_controls()
         return True
+
+    def _apply_running_audio(self, room: int) -> None:
+        """机器人运行时，音量增益显示当前实际使用的值。
+
+        增益属于重启项：保存后文件里是待生效值，正在运行的机器人仍用旧值。
+        重新打开窗口时显示运行值；只要用户没改增益，保存时继续保留文件里的
+        待生效值，避免把之前保存的改动悄悄覆盖掉。
+        """
+        self._pending_gain = None
+        self._gain_edited = False
+        if room <= 0 or not self._bot_running():
+            return
+        value = self._running_gain(room)
+        if value is None:
+            return
+        running = _fmt_number(value)
+        saved = self.var_gain_db.get().strip()
+        if running == saved:
+            return
+        self._pending_gain = saved
+        self._applying_audio = True
+        try:
+            self.var_gain_db.set(running)
+        finally:
+            self._applying_audio = False
+
+    def _running_gain(self, room: int) -> float | None:
+        """优先读启动快照；旧版本机器人还没写快照时读实时音频状态。"""
+        data = read_running_state(self.base_dir)
+        if isinstance(data, dict):
+            try:
+                if int(data.get("room_id") or 0) == int(room):
+                    return float(data["gain_db"])
+            except (KeyError, TypeError, ValueError):
+                pass
+        try:
+            status = json.loads(
+                self.audio_status_path.read_text(encoding="utf-8-sig")
+            )
+        except (OSError, ValueError):
+            return None
+        if not isinstance(status, dict) or not status.get("ok"):
+            return None
+        try:
+            if int(status.get("room_id") or 0) != int(room):
+                return None
+            if time.time() - float(status.get("timestamp", 0)) > 15:
+                return None
+            return float(status["current"]["gain_db"])
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    def _on_gain_changed(self, *_args) -> None:
+        if self.loading or self._applying_audio:
+            return
+        self._gain_edited = True
 
     def _update_glossary_hint(self) -> None:
         try:
@@ -3035,6 +3098,7 @@ class SettingsApp(ttk.Frame):
             variable.trace_add(
                 "write", lambda *_args: self._schedule_change_hint()
             )
+        self.var_gain_db.trace_add("write", self._on_gain_changed)
         for widget in (self.prompt_text, self.glossary_text):
             widget.bind(
                 "<<Modified>>", self._on_change_text_modified, add="+"
@@ -3140,7 +3204,11 @@ class SettingsApp(ttk.Frame):
             "repeat_guard_max_consecutive": self.var_repeat_max.get(),
             "repeat_guard_reset_after": self.var_repeat_reset.get(),
             "energy_percent": self._energy_text(),
-            "gain_db": self.var_gain_db.get(),
+            "gain_db": (
+                self._pending_gain
+                if self._pending_gain is not None and not self._gain_edited
+                else self.var_gain_db.get()
+            ),
             "vad_mode": self._vad_mode_value(),
             "noise_margin_db": self.var_margin_db.get(),
             "absolute_floor_dbfs": self.var_floor_dbfs.get(),

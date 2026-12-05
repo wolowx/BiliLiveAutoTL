@@ -1470,3 +1470,134 @@ def test_settings_app_save_writes_real_files(tmp_path, monkeypatch):
     assert profiles["24481463"]["vad_mode"] == "fixed"
     assert profiles["24481463"]["noise_margin_db"] == 6
     assert profiles["24481463"]["absolute_floor_dbfs"] == -50
+
+
+def test_open_while_bot_running_shows_effective_gain(
+    monkeypatch, tmp_path
+):
+    prepare(tmp_path)
+    shutil.copy(ROOT / "config.example.json", tmp_path / "config.json")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "运行中设置.json").write_text(
+        json.dumps(
+            {"version": 1, "room_id": 21399689, "gain_db": 2},
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(SettingsApp, "_bot_running", lambda self: True)
+    monkeypatch.setattr(
+        gui_mod.messagebox, "askyesno", lambda *a, **k: True
+    )
+    monkeypatch.setattr(
+        gui_mod.messagebox, "showinfo", lambda *a, **k: None
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        # 文件里待生效的增益是 0，但机器人实际还在用 2。
+        assert app.var_gain_db.get() == "2"
+
+        # 只改灵敏度：没动增益，保存时保留文件中待生效的 0。
+        app.var_margin_db.set("12")
+        app.save(quiet=True)
+        ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
+        assert "音量增益 = 0" in ini_text
+        profiles = json.loads(
+            (tmp_path / "data" / "音频配置.json").read_text(encoding="utf-8")
+        )
+        assert profiles["21399689"]["gain_db"] == 0
+        assert app.var_gain_db.get() == "2"
+
+        # 明确改增益时以界面为准。
+        app.var_gain_db.set("3")
+        app.save(quiet=True)
+        ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
+        assert "音量增益 = 3" in ini_text
+    finally:
+        root.destroy()
+
+
+def test_running_gain_ignored_for_other_room(monkeypatch, tmp_path):
+    prepare(tmp_path)
+    shutil.copy(ROOT / "config.example.json", tmp_path / "config.json")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "运行中设置.json").write_text(
+        json.dumps(
+            {"version": 1, "room_id": 999, "gain_db": 2},
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(SettingsApp, "_bot_running", lambda self: True)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        assert app.var_gain_db.get() == "0"
+    finally:
+        root.destroy()
+
+
+def test_running_gain_falls_back_to_live_audio_status(
+    monkeypatch, tmp_path
+):
+    prepare(tmp_path)
+    shutil.copy(ROOT / "config.example.json", tmp_path / "config.json")
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    status_path = data_dir / "audio_status.json"
+    status_path.write_text(
+        json.dumps(
+            {
+                "ok": True,
+                "room_id": 21399689,
+                "timestamp": time.time(),
+                "current": {"gain_db": 2.0},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(SettingsApp, "_bot_running", lambda self: True)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        assert app.var_gain_db.get() == "2"
+    finally:
+        root.destroy()
+
+    # 状态文件过期（例如机器人已停止但锁还没释放）时不回填。
+    status_path.write_text(
+        json.dumps(
+            {
+                "ok": True,
+                "room_id": 21399689,
+                "timestamp": time.time() - 60,
+                "current": {"gain_db": 2.0},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        assert app.var_gain_db.get() == "0"
+    finally:
+        root.destroy()
