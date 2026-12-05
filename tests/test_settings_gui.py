@@ -75,6 +75,35 @@ def test_settings_app_loads_example_files(tmp_path):
         root.destroy()
 
 
+def test_components_tab_has_buttons(tmp_path):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        titles = [
+            app.notebook.tab(tab, "text") for tab in app.notebook.tabs()
+        ]
+        assert "组件" in titles
+        texts = _widget_texts(app)
+        for label in (
+            "刷新状态",
+            "检查 ffmpeg 更新",
+            "安装 ASR 运行时（CUDA）",
+            "安装 ASR 运行时（CPU）",
+            "下载 ASR 模型",
+            "安装 Python 3.12",
+            "刷新推荐模型",
+            "下载所选本地模型",
+        ):
+            assert label in texts
+    finally:
+        root.destroy()
+
+
 def test_settings_app_switch_scheme_switches_all_fields(tmp_path):
     prepare(tmp_path)
     try:

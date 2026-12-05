@@ -1,0 +1,88 @@
+# -*- coding: utf-8 -*-
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from src import python_runtime
+
+
+class FakeRunner:
+    def __init__(self, version="3.12.10", create=True):
+        self.version = version
+        self.create = create
+        self.calls = []
+
+    def __call__(self, cmd, **kwargs):
+        self.calls.append((list(cmd), kwargs))
+        target = None
+        for item in cmd:
+            if str(item).startswith("TargetDir="):
+                target = Path(str(item).split("=", 1)[1])
+        if target is not None and self.create:
+            target.mkdir(parents=True, exist_ok=True)
+            (target / "python.exe").write_bytes(b"")
+        return SimpleNamespace(
+            returncode=0, stdout=self.version + "\n", stderr=""
+        )
+
+
+def test_managed_python_path(tmp_path):
+    path = python_runtime.managed_python(tmp_path)
+    assert "python312" in str(path)
+
+
+def test_install_python_runs_installer_and_verifies(tmp_path):
+    installer = tmp_path / "python-installer.exe"
+    installer.write_bytes(b"")
+    target = tmp_path / "data" / "runtime" / "python312"
+    runner = FakeRunner("3.12.10")
+    python = python_runtime.install_python(
+        installer,
+        target,
+        runner=runner,
+        verify=lambda _python: "3.12.10",
+    )
+
+    assert python == python_runtime.managed_python(tmp_path)
+    assert python.is_file()
+    commands = [" ".join(cmd) for cmd, _ in runner.calls]
+    assert any("InstallAllUsers=0" in cmd for cmd in commands)
+
+
+def test_install_python_rejects_wrong_version(tmp_path):
+    installer = tmp_path / "python-installer.exe"
+    installer.write_bytes(b"")
+    target = tmp_path / "data" / "runtime" / "python312"
+    with pytest.raises(python_runtime.PythonSetupError):
+        python_runtime.install_python(
+            installer,
+            target,
+            runner=FakeRunner(),
+            verify=lambda _python: "3.11.9",
+        )
+
+
+def test_python_status_reports_installed(tmp_path):
+    python = python_runtime.managed_python(tmp_path)
+    python.parent.mkdir(parents=True)
+    python.write_bytes(b"")
+    status = python_runtime.python_status(
+        tmp_path, version_reader=lambda _python: "3.12.10"
+    )
+    assert status["installed"] is True
+    assert status["version"] == "3.12.10"
+
+
+def test_python_status_missing(tmp_path):
+    status = python_runtime.python_status(tmp_path)
+    assert status["installed"] is False
+
+
+def test_manifest_python_entry_is_valid():
+    root = Path(__file__).resolve().parents[1]
+    data = json.loads((root / "components.example.json").read_text("utf-8"))
+    python = data.get("python")
+    assert python is not None
+    assert python["latest"].startswith("3.12")

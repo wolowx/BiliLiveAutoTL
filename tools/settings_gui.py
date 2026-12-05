@@ -16,14 +16,37 @@ import traceback
 from pathlib import Path
 
 import tkinter as tk
-from tkinter import messagebox, simpledialog, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from src.asr_setup import (  # noqa: E402
+    asr_model_status,
+    asr_runtime_status,
+    detect_nvidia_gpus,
+    update_config_asr_paths,
+)
 from src.audio_profile import load_profile, save_profile  # noqa: E402
+from src.components import (  # noqa: E402
+    check_ffmpeg_update,
+    load_manifest,
+    managed_ffmpeg,
+)
 from src.config import DEFAULTS  # noqa: E402
+from src.ollama_setup import (  # noqa: E402
+    DEFAULT_MODELS_DIR,
+    find_ollama,
+    hardware_info,
+    installed_models,
+    load_model_catalog,
+    ollama_running,
+    recommend_models,
+    update_config_ollama,
+)
+from src.python_runtime import python_status  # noqa: E402
+from src.stream_source import ffmpeg_version, resolve_ffmpeg  # noqa: E402
 from src.dpapi import DpapiError  # noqa: E402
 from src.model_schemes import (  # noqa: E402
     DEFAULT_LOCAL_MODEL,
@@ -274,6 +297,7 @@ class SettingsApp(ttk.Frame):
         self._build_danmaku_tab()
         self._build_vad_tab()
         self._build_translation_tab()
+        self._build_components_tab()
         self._build_glossary_tab()
         self._bind_scroll_wheels()
 
@@ -1072,6 +1096,326 @@ class SettingsApp(ttk.Frame):
         )
         scroll.grid(row=1, column=1, sticky="ns")
         self.prompt_text.configure(yscrollcommand=scroll.set)
+
+    # ---------------------------------------------------------------- 组件
+    def _build_components_tab(self) -> None:
+        tab = self._new_tab("组件", scrollable=True)
+        tab.columnconfigure(0, weight=1)
+
+        ttk.Label(
+            tab,
+            text="组件管理",
+            font=("Microsoft YaHei UI", 11, "bold"),
+        ).grid(row=0, column=0, sticky="w")
+        ttk.Label(
+            tab,
+            text=(
+                "ffmpeg、Python、ASR 运行时/模型、Ollama 都可以在这里查看和安装。"
+                "安装或下载会打开一个命令行窗口显示进度；完成后回到这里点“刷新状态”。"
+            ),
+            wraplength=760,
+            justify="left",
+        ).grid(row=1, column=0, sticky="w", pady=(4, 8))
+
+        status_frame = ttk.LabelFrame(tab, text="当前状态", padding=8)
+        status_frame.grid(row=2, column=0, sticky="ew")
+        status_frame.columnconfigure(0, weight=1)
+        self.comp_status = tk.Text(
+            status_frame,
+            height=13,
+            wrap="word",
+            font=("Consolas", 9),
+        )
+        self.comp_status.grid(row=0, column=0, sticky="nsew")
+        self.comp_status.configure(state="disabled")
+        ttk.Button(
+            status_frame, text="刷新状态", command=self._refresh_components
+        ).grid(row=1, column=0, sticky="w", pady=(6, 0))
+
+        ffmpeg_frame = ttk.LabelFrame(tab, text="ffmpeg", padding=8)
+        ffmpeg_frame.grid(row=3, column=0, sticky="ew", pady=(8, 0))
+        ttk.Button(
+            ffmpeg_frame,
+            text="检查 ffmpeg 更新",
+            command=self._check_ffmpeg,
+        ).grid(row=0, column=0, sticky="w")
+        ttk.Label(
+            ffmpeg_frame,
+            text="检查只提示，不会自动更新；下载地址在 components.json 里配置。",
+        ).grid(row=0, column=1, sticky="w", padx=(10, 0))
+
+        asr_frame = ttk.LabelFrame(tab, text="语音识别（ASR）", padding=8)
+        asr_frame.grid(row=4, column=0, sticky="ew", pady=(8, 0))
+        ttk.Button(
+            asr_frame,
+            text="安装 ASR 运行时（CUDA）",
+            command=lambda: self._run_component_cli(
+                "asr_setup.py", "install", "--flavor", "cuda"
+            ),
+        ).grid(row=0, column=0, sticky="w")
+        ttk.Button(
+            asr_frame,
+            text="安装 ASR 运行时（CPU）",
+            command=lambda: self._run_component_cli(
+                "asr_setup.py", "install", "--flavor", "cpu"
+            ),
+        ).grid(row=0, column=1, sticky="w", padx=(8, 0))
+        ttk.Button(
+            asr_frame,
+            text="使用现有 ASR 环境...",
+            command=self._use_existing_asr,
+        ).grid(row=0, column=2, sticky="w", padx=(8, 0))
+        ttk.Button(
+            asr_frame,
+            text="下载 ASR 模型",
+            command=lambda: self._run_component_cli(
+                "asr_setup.py", "download-model"
+            ),
+        ).grid(row=1, column=0, sticky="w", pady=(6, 0))
+        ttk.Label(
+            asr_frame,
+            text="CUDA 约 5GB，CPU 约 1GB；模型约 897MB。",
+        ).grid(row=1, column=1, columnspan=2, sticky="w", padx=(8, 0))
+
+        python_frame = ttk.LabelFrame(tab, text="Python 3.12", padding=8)
+        python_frame.grid(row=5, column=0, sticky="ew", pady=(8, 0))
+        ttk.Button(
+            python_frame,
+            text="安装 Python 3.12",
+            command=lambda: self._run_component_cli("python_setup.py", "install"),
+        ).grid(row=0, column=0, sticky="w")
+        ttk.Label(
+            python_frame,
+            text="只在系统没有 Python 3.12 时需要；安装到 data/runtime/python312。",
+        ).grid(row=0, column=1, sticky="w", padx=(10, 0))
+
+        ollama_frame = ttk.LabelFrame(
+            tab, text="本地翻译 Ollama（可选）", padding=8
+        )
+        ollama_frame.grid(row=6, column=0, sticky="ew", pady=(8, 0))
+        ollama_frame.columnconfigure(1, weight=1)
+        self.comp_model = tk.StringVar(value="")
+        self.comp_model_box = ttk.Combobox(
+            ollama_frame,
+            textvariable=self.comp_model,
+            state="readonly",
+            width=44,
+        )
+        self.comp_model_box.grid(row=0, column=0, columnspan=3, sticky="ew")
+        ttk.Button(
+            ollama_frame,
+            text="刷新推荐模型",
+            command=self._refresh_component_models,
+        ).grid(row=1, column=0, sticky="w", pady=(6, 0))
+        ttk.Button(
+            ollama_frame,
+            text="下载所选本地模型",
+            command=self._download_selected_model,
+        ).grid(row=1, column=1, sticky="w", padx=(8, 0))
+        ttk.Button(
+            ollama_frame,
+            text="使用现有 Ollama...",
+            command=self._use_existing_ollama,
+        ).grid(row=1, column=2, sticky="w", padx=(8, 0))
+        ttk.Label(
+            ollama_frame,
+            text="按本机显存/内存推荐；不装也能用云端翻译。",
+        ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
+
+    def _component_cfg(self) -> dict:
+        try:
+            return json.loads(self.config_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def _set_component_text(self, text: str) -> None:
+        self.comp_status.configure(state="normal")
+        self.comp_status.delete("1.0", "end")
+        self.comp_status.insert("1.0", text)
+        self.comp_status.configure(state="disabled")
+
+    def _refresh_components(self) -> None:
+        cfg = self._component_cfg()
+        lines = []
+
+        try:
+            path = resolve_ffmpeg(cfg)
+            lines.append(f"ffmpeg：{path}")
+            lines.append(f"  {ffmpeg_version(path)}")
+        except Exception as exc:
+            lines.append(f"ffmpeg：未找到（{exc}）")
+        managed = managed_ffmpeg()
+        if managed:
+            lines.append(f"  项目管理版本：{managed}")
+
+        python = python_status(self.base_dir)
+        lines.append("")
+        lines.append(
+            "Python 3.12："
+            + ("已安装" if python["installed"] else "未安装（可用系统 Python）")
+        )
+        lines.append(f"  {python['path']}")
+        if python["version"]:
+            lines.append(f"  {python['version']}")
+
+        runtime = asr_runtime_status(self.base_dir)
+        asr_cfg = cfg.get("asr") or {}
+        configured_python = str(asr_cfg.get("python_path") or "").strip()
+        configured_ok = bool(
+            configured_python and Path(configured_python).is_file()
+        )
+        if runtime["installed"]:
+            runtime_label = "已安装"
+        elif configured_ok:
+            runtime_label = "使用现有环境"
+        else:
+            runtime_label = "未安装"
+        lines.append("")
+        lines.append("ASR 运行时：" + runtime_label)
+        lines.append(f"  {configured_python or runtime['python']}")
+        if runtime["flavor"]:
+            lines.append(f"  类型：{runtime['flavor']}")
+
+        model_path = str(asr_cfg.get("model_path") or "").strip()
+        model = asr_model_status(
+            Path(model_path)
+            if model_path
+            else self.base_dir / "data" / "models" / "iic--SenseVoiceSmall"
+        )
+        lines.append(
+            "ASR 模型："
+            + ("已安装" if model["installed"] else "未安装")
+        )
+        lines.append(f"  {model['path']}")
+        if model["installed"]:
+            lines.append(f"  {model['size_bytes'] / (1024 * 1024):.0f} MB")
+
+        gpus = detect_nvidia_gpus()
+        lines.append("")
+        lines.append("显卡：" + ("；".join(gpus) if gpus else "未检测到 NVIDIA 显卡"))
+
+        exe = find_ollama(cfg, self.base_dir)
+        lines.append("Ollama：" + (exe or "未安装（可选）"))
+        if exe:
+            if ollama_running():
+                models = installed_models(exe)
+                lines.append(
+                    "  已安装模型：" + ("、".join(models) if models else "无")
+                )
+            else:
+                lines.append("  未运行（启动后可查看模型）")
+        lines.append(f"  模型目录：{DEFAULT_MODELS_DIR}")
+
+        self._set_component_text("\n".join(lines))
+
+    def _check_ffmpeg(self) -> None:
+        cfg = self._component_cfg()
+        manifest_path = self.base_dir / "components.json"
+        if not manifest_path.is_file():
+            manifest_path = ROOT / "components.example.json"
+        try:
+            manifest = load_manifest(manifest_path)
+            path = resolve_ffmpeg(cfg)
+            current = ffmpeg_version(path)
+            result = check_ffmpeg_update(current, manifest)
+        except Exception as exc:
+            messagebox.showerror("检查失败", str(exc), parent=self)
+            return
+        if result["update_available"]:
+            message = (
+                f"当前：{result['current'] or '未知'}\n"
+                f"最新：{result['latest']}\n\n"
+                "有可用更新。"
+            )
+            if not result["url"] and not result["mirror"]:
+                message += "\n\ncomponents.json 里还没有下载地址。"
+        else:
+            message = f"当前已是最新：{result['latest']}"
+        messagebox.showinfo("ffmpeg 更新", message, parent=self)
+
+    def _refresh_component_models(self) -> None:
+        try:
+            catalog = load_model_catalog(ROOT / "models.json")
+            hardware = hardware_info(self.base_dir)
+            items = recommend_models(catalog, hardware)
+        except Exception as exc:
+            messagebox.showerror("读取模型清单失败", str(exc), parent=self)
+            return
+        usable = [item["id"] for item in items if item["level"] != "不适合"]
+        self.comp_model_box.configure(values=usable)
+        if usable and self.comp_model.get() not in usable:
+            self.comp_model.set(usable[0])
+        if not usable:
+            messagebox.showwarning(
+                "没有合适模型", "当前硬件没有可用的本地模型。", parent=self
+            )
+
+    def _download_selected_model(self) -> None:
+        model = self.comp_model.get().strip()
+        if not model:
+            messagebox.showwarning(
+                "未选择模型", "请先点“刷新推荐模型”并选择一个。", parent=self
+            )
+            return
+        self._run_component_cli("ollama_setup.py", "pull", "--model", model)
+
+    def _use_existing_asr(self) -> None:
+        path = filedialog.askopenfilename(
+            parent=self,
+            title="选择 ASR 环境的 python.exe",
+            filetypes=[("Python", "python.exe"), ("所有文件", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            update_config_asr_paths(self.config_path, python_path=Path(path))
+        except Exception as exc:
+            messagebox.showerror("保存失败", str(exc), parent=self)
+            return
+        self._refresh_components()
+        messagebox.showinfo("已切换", "已写入 config.json。", parent=self)
+
+    def _use_existing_ollama(self) -> None:
+        path = filedialog.askopenfilename(
+            parent=self,
+            title="选择 ollama.exe",
+            filetypes=[("Ollama", "ollama.exe"), ("所有文件", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            update_config_ollama(self.config_path, exe=Path(path))
+        except Exception as exc:
+            messagebox.showerror("保存失败", str(exc), parent=self)
+            return
+        self._refresh_components()
+        messagebox.showinfo("已切换", "已写入 config.json。", parent=self)
+
+    def _console_python(self) -> str:
+        exe = Path(sys.executable)
+        if exe.name.lower() == "pythonw.exe":
+            candidate = exe.with_name("python.exe")
+            if candidate.is_file():
+                return str(candidate)
+        return str(exe)
+
+    def _run_component_cli(self, script: str, *args: str) -> None:
+        cmd = [self._console_python(), str(ROOT / "tools" / script), *args]
+        kwargs = {}
+        if os.name == "nt":
+            kwargs["creationflags"] = getattr(
+                subprocess, "CREATE_NEW_CONSOLE", 0
+            )
+        try:
+            subprocess.Popen(cmd, cwd=str(ROOT), **kwargs)
+        except Exception as exc:
+            messagebox.showerror("启动失败", str(exc), parent=self)
+            return
+        messagebox.showinfo(
+            "已开始",
+            "已在新窗口开始，完成后回到这里点“刷新状态”。",
+            parent=self,
+        )
 
     def _build_glossary_tab(self) -> None:
         tab = self._new_tab("术语表")

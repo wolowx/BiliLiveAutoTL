@@ -43,6 +43,18 @@ python tools/components.py models
 - `models`：列出 `models.json` 里的本地翻译模型清单（大小为近似值，显存不足会回退到内存）。
 - ffmpeg 查找顺序：`config.json` 的 `ffmpeg_path` → `data/runtime/current.json` → `imageio-ffmpeg`。
 
+### Python 3.12（项目自带）
+
+```text
+python tools/python_setup.py status
+python tools/python_setup.py check
+python tools/python_setup.py install
+```
+
+- `status`：查看 `data/runtime/python312` 是否已装，以及系统上可用的 Python 候选。
+- `install`：从 `components.json` 的 `python.url` 下载官方安装包，静默安装到 `data/runtime/python312`，不修改系统 PATH、不需要管理员权限。
+- 已有系统 Python 3.12 时不需要安装；ASR 安装器会优先使用项目自带 Python，其次 `py -3.12`，最后当前 Python。
+
 ### ASR 运行时与模型（第二阶段）
 
 用户机器没有 LiveTranslate 时，用这个工具安装独立 ASR 环境（A 方案）：
@@ -75,6 +87,18 @@ python tools/ollama_setup.py use-existing --exe E:\Ollama\ollama.exe
 - `pull`：用 `OLLAMA_MODELS=data/ollama/models` 下载指定模型，并写回配置；不装不影响云端翻译。
 - `use-existing`：复用已经安装的 Ollama。
 - Ollama 自身没装时，按提示访问 `https://ollama.com/download` 安装；本项目不自动执行第三方安装包。
+
+### 设置窗口“组件”页
+
+`DanmakuBot.bat` 打开的设置窗口新增 **“组件”** 页：
+
+- 当前状态：ffmpeg 路径/版本、Python 3.12、ASR 运行时/模型、显卡、Ollama 和已安装模型。
+- ffmpeg：检查更新（只提示，不自动更新）。
+- ASR：安装 CUDA/CPU 运行时、使用现有环境、下载模型；点击后会打开一个新的命令行窗口显示进度。
+- Python：安装项目自带 Python 3.12。
+- Ollama：按本机显存/内存刷新推荐模型，选择后下载；也可指定已有 Ollama。
+
+安装/下载完成后回到“组件”页点“刷新状态”即可看到结果。
 
 ---
 
@@ -307,6 +331,7 @@ nicemenber 感谢舰长
 - 2026-11-28 翻译前跳过纯标点/无有效字符的 ASR 片段；译文命中 `（无内容）`、`（沉默）`、提示词泄漏等固定说明时也不发送，避免无效弹幕
 - 2026-11-28 提示词要求人名、昵称、地名必须写成中文汉字音译，禁止保留日文假名或英文原文
 - 2026-11-28 发送弹幕前自动去掉译文首尾引号（`“”`、`「」`、`『』`、半角引号等），句中的引号保留；同时兼容“引号包着末尾句号”的情况
+- 2026-12-05 组件管理第五阶段：设置窗口新增“组件”页，集中显示 ffmpeg/Python/ASR/Ollama 状态；安装/下载按钮会打开命令行窗口显示进度。新增 `tools/python_setup.py`，可下载官方 Python 3.12 并静默安装到 `data/runtime/python312`
 - 2026-12-05 组件管理第三阶段：新增 `tools/ollama_setup.py`，检测 Ollama、读取 `models.json` 按显存/内存/磁盘标注“推荐/可尝试/不适合”，通过 `ollama pull` 下载用户选择的本地模型到 `data/ollama/models`；`OllamaManager` 在未配置路径时自动查找 Ollama，模型目录默认 `data/ollama/models`
 - 2026-12-05 组件管理第二阶段：新增 `tools/asr_setup.py`，可检测 NVIDIA 显卡、创建独立 `data/asr-venv`、按 CUDA/CPU 安装 FunASR 运行时、通过 ModelScope 下载 SenseVoiceSmall（约 897MB），并写回 `config.json`；支持 `use-existing` 复用已有 LiveTranslate 环境。新增 `requirements-asr*.txt`
 - 2026-12-05 组件管理第一阶段：新增 ffmpeg 版本检查/导入/下载安装 CLI（`tools/components.py`），安装到 `data/runtime/ffmpeg/<version>/` 并保留旧版本；新增 `components.json` 清单（版本/地址/SHA256）和 `models.json` 本地模型目录（含 Hunyuan-MT、Qwen3、Gemma3、Aya、Llama 等 20+ 档）。`resolve_ffmpeg` 会优先使用项目管理的版本

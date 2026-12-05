@@ -7,5 +7,12 @@
     "mirror": "",
     "sha256": "",
     "size": 0
+  },
+  "python": {
+    "latest": "3.12.10",
+    "released": "2026-10-01",
+    "url": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe",
+    "sha256": "",
+    "size": 0
   }
 }

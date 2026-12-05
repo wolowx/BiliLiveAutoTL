@@ -77,6 +77,27 @@ def validate_manifest(data: dict) -> dict:
     if isinstance(size, bool) or not isinstance(size, int) or size < 0:
         raise ComponentError("ffmpeg.size 必须是非负整数")
 
+    python = data.get("python")
+    if python is not None:
+        if not isinstance(python, dict):
+            raise ComponentError("组件清单的 python 必须是对象")
+        python_latest = str(python.get("latest") or "").strip()
+        if not python_latest:
+            raise ComponentError("组件清单缺少 python.latest")
+        parse_version(python_latest)
+        if python.get("url"):
+            python["url"] = _check_url(python["url"], "python.url")
+        python_sha = str(python.get("sha256") or "").strip()
+        if python_sha and not _SHA256_RE.match(python_sha):
+            raise ComponentError("python.sha256 必须是 64 位十六进制")
+        python_size = python.get("size", 0)
+        if (
+            isinstance(python_size, bool)
+            or not isinstance(python_size, int)
+            or python_size < 0
+        ):
+            raise ComponentError("python.size 必须是非负整数")
+
     return data
 
 
