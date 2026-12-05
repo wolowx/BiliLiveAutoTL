@@ -665,6 +665,15 @@ def test_resolve_ffmpeg_prefers_config(tmp_path):
     assert resolve_ffmpeg({"ffmpeg_path": str(exe)}) == str(exe)
 
 
+def test_resolve_ffmpeg_uses_managed_version(monkeypatch, tmp_path):
+    exe = tmp_path / "ffmpeg.exe"
+    exe.write_bytes(b"")
+    monkeypatch.setattr(
+        "src.stream_source.managed_ffmpeg", lambda: str(exe)
+    )
+    assert resolve_ffmpeg({}) == str(exe)
+
+
 def test_log_quality_includes_protocol_and_format(caplog):
     stream = {
         "qn": 250,

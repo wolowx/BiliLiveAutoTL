@@ -12,6 +12,8 @@ import subprocess
 from typing import AsyncIterator
 from urllib.parse import urlparse
 
+from src.components import managed_ffmpeg
+
 log = logging.getLogger("autotl.stream")
 
 _STREAM_URL_RE = re.compile(r"https?://[^\s|]+")
@@ -33,6 +35,9 @@ def resolve_ffmpeg(cfg: dict) -> str:
     path = str((cfg or {}).get("ffmpeg_path") or "").strip()
     if path:
         return path
+    managed = managed_ffmpeg()
+    if managed:
+        return managed
     try:
         import imageio_ffmpeg
 

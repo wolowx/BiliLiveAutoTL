@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "ffmpeg": {
+    "latest": "9.0.2",
+    "released": "2026-12-05",
+    "url": "",
+    "mirror": "",
+    "sha256": "",
+    "size": 0
+  }
+}

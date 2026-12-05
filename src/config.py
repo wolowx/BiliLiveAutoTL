@@ -42,6 +42,14 @@ DEFAULTS: dict = {
     "keep_waiting": False,
     "dry_run": True,
     "preload_asr": False,
+    "components": {
+        "check_on_startup": True,
+        "manifest_url": "",
+        "ffmpeg": {
+            "auto_check": True,
+            "skipped_version": "",
+        },
+    },
     "expected_uid": 0,
     "expected_uname": "",
     "ffmpeg_path": "",

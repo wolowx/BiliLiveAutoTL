@@ -13,6 +13,7 @@ PAIRS = (
     ("config.example.json", "config.json"),
     ("用户设置.example.ini", "用户设置.ini"),
     ("提示词.example.txt", "提示词.txt"),
+    ("components.example.json", "components.json"),
 )
 
 for source_name, target_name in PAIRS:

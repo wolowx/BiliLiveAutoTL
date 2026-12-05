@@ -26,6 +26,23 @@
 - 任意 OpenAI 兼容翻译服务的 API Key（DeepSeek、Gemini、SiliconFlow、自建 vLLM 等）
 - 需要时把 `ffmpeg` 通过 `imageio-ffmpeg` 自动使用，无需单独安装
 
+### 组件管理（第一阶段：ffmpeg）
+
+`init_config.bat` 会额外生成 `components.json`（组件清单，可填 ffmpeg 最新版本和下载地址）。命令行工具：
+
+```text
+python tools/components.py check
+python tools/components.py adopt --path D:\ffmpeg.exe --version 9.0.2
+python tools/components.py install --url https://... --version 9.0.2 --sha256 ...
+python tools/components.py models
+```
+
+- `check`：对比当前 ffmpeg 和 `components.json` 里的 `latest`，只提示，不自动更新。
+- `adopt`：把已有的 ffmpeg 导入 `data/runtime/ffmpeg/<version>/` 并切换 `current.json`。
+- `install`：下载 → 校验 SHA256/大小 → 安装 → 用 `ffmpeg -version` 复核，失败保留旧版本。
+- `models`：列出 `models.json` 里的本地翻译模型清单（大小为近似值，显存不足会回退到内存）。
+- ffmpeg 查找顺序：`config.json` 的 `ffmpeg_path` → `data/runtime/current.json` → `imageio-ffmpeg`。
+
 ---
 
 ## 2. 首次配置（只做一次）
@@ -257,6 +274,7 @@ nicemenber 感谢舰长
 - 2026-11-28 翻译前跳过纯标点/无有效字符的 ASR 片段；译文命中 `（无内容）`、`（沉默）`、提示词泄漏等固定说明时也不发送，避免无效弹幕
 - 2026-11-28 提示词要求人名、昵称、地名必须写成中文汉字音译，禁止保留日文假名或英文原文
 - 2026-11-28 发送弹幕前自动去掉译文首尾引号（`“”`、`「」`、`『』`、半角引号等），句中的引号保留；同时兼容“引号包着末尾句号”的情况
+- 2026-12-05 组件管理第一阶段：新增 ffmpeg 版本检查/导入/下载安装 CLI（`tools/components.py`），安装到 `data/runtime/ffmpeg/<version>/` 并保留旧版本；新增 `components.json` 清单（版本/地址/SHA256）和 `models.json` 本地模型目录（含 Hunyuan-MT、Qwen3、Gemma3、Aya、Llama 等 20+ 档）。`resolve_ffmpeg` 会优先使用项目管理的版本
 - 2026-12-05 排查拉流断开时增加诊断信息：启动/开播日志记录 ffmpeg 路径和版本，拉流日志记录协议与格式（如 `http_hls/fmp4`），便于对比不同 ffmpeg 版本的稳定性
 - 2026-12-05 新增重复译文拦截：同一句译文连续出现第 3 次起不再发送，写 WARNING 日志并弹系统通知；同时从上下文移除该译文，连续拦截 3 次后清空上下文。只对 6 字以上的译文生效，避免误伤短句；配置项在 `config.json` 的 `danmaku.repeat_guard_*`
 - 2026-12-03 新增拉流清晰度自动降档：开播拿到原画 `qn=10000` 后，每 60 秒复查一次（`stream_quality_recheck_seconds`，0 关闭）；发现 720p/更低清晰度时在当前音频流内部切换 ffmpeg，不占用音频重连次数。修复滚轮误改设置：可滚动页面上的 Combobox/Spinbox 不再响应滚轮改值

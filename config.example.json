@@ -10,6 +10,15 @@
   "dry_run": true,
   "preload_asr": false,
 
+  "components": {
+    "check_on_startup": true,
+    "manifest_url": "",
+    "ffmpeg": {
+      "auto_check": true,
+      "skipped_version": ""
+    }
+  },
+
   "expected_uid": 0,
   "expected_uname": "",
 

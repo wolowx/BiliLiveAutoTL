@@ -1,0 +1,248 @@
+{
+  "version": 1,
+  "note": "本地翻译模型清单。大小为 Ollama 下载的近似值，实际以 ollama pull 显示为准；显存不足时会回退到内存，速度明显变慢。",
+  "models": [
+    {
+      "id": "hunyuan-mt-7b:q8_0",
+      "name": "Hunyuan-MT-7B Q8_0",
+      "family": "Hunyuan-MT",
+      "size_gb": 8.0,
+      "min_vram_gb": 8,
+      "min_ram_gb": 16,
+      "quality": "翻译专用，质量最好",
+      "notes": "7B 翻译专用模型中质量最高的一档，需要 8GB 以上显存。"
+    },
+    {
+      "id": "hunyuan-mt-7b:q6_k",
+      "name": "Hunyuan-MT-7B Q6_K",
+      "family": "Hunyuan-MT",
+      "size_gb": 6.5,
+      "min_vram_gb": 7,
+      "min_ram_gb": 14,
+      "quality": "翻译专用，质量很好",
+      "notes": "质量接近 Q8，显存占用更低。"
+    },
+    {
+      "id": "hunyuan-mt-7b:q5_k_m",
+      "name": "Hunyuan-MT-7B Q5_K_M",
+      "family": "Hunyuan-MT",
+      "size_gb": 5.1,
+      "min_vram_gb": 6,
+      "min_ram_gb": 12,
+      "quality": "翻译专用，质量好",
+      "notes": "当前默认档，6GB 显存可跑，速度和质量的平衡点。",
+      "recommended": true
+    },
+    {
+      "id": "hunyuan-mt-7b:q4_k_m",
+      "name": "Hunyuan-MT-7B Q4_K_M",
+      "family": "Hunyuan-MT",
+      "size_gb": 4.4,
+      "min_vram_gb": 5,
+      "min_ram_gb": 10,
+      "quality": "翻译专用，质量较好",
+      "notes": "显存较小时优先选这档。"
+    },
+    {
+      "id": "hunyuan-mt-7b:q3_k_m",
+      "name": "Hunyuan-MT-7B Q3_K_M",
+      "family": "Hunyuan-MT",
+      "size_gb": 3.5,
+      "min_vram_gb": 4,
+      "min_ram_gb": 8,
+      "quality": "翻译专用，质量一般",
+      "notes": "低配机器可用，长句和专有名词更容易出错。"
+    },
+    {
+      "id": "qwen3:32b",
+      "name": "Qwen3 32B",
+      "family": "Qwen3",
+      "size_gb": 20.0,
+      "min_vram_gb": 22,
+      "min_ram_gb": 32,
+      "quality": "通用大模型，质量很高",
+      "notes": "日译中上下文理解强，但需要 24GB 级显存，速度比 7B 慢。"
+    },
+    {
+      "id": "qwen3:14b",
+      "name": "Qwen3 14B",
+      "family": "Qwen3",
+      "size_gb": 9.3,
+      "min_vram_gb": 10,
+      "min_ram_gb": 16,
+      "quality": "通用大模型，质量好",
+      "notes": "12GB 显存的高性价比选择。"
+    },
+    {
+      "id": "qwen3:8b",
+      "name": "Qwen3 8B",
+      "family": "Qwen3",
+      "size_gb": 5.2,
+      "min_vram_gb": 6,
+      "min_ram_gb": 12,
+      "quality": "通用模型，质量较好",
+      "notes": "8GB 显存可用，适合作为 Hunyuan-MT 的备选。",
+      "recommended": true
+    },
+    {
+      "id": "qwen3:4b",
+      "name": "Qwen3 4B",
+      "family": "Qwen3",
+      "size_gb": 2.6,
+      "min_vram_gb": 4,
+      "min_ram_gb": 8,
+      "quality": "通用模型，质量中等",
+      "notes": "4GB 显存低配机器的选项。"
+    },
+    {
+      "id": "qwen2.5:32b-instruct-q4_K_M",
+      "name": "Qwen2.5 32B Instruct Q4_K_M",
+      "family": "Qwen2.5",
+      "size_gb": 19.0,
+      "min_vram_gb": 20,
+      "min_ram_gb": 32,
+      "quality": "通用大模型，质量很高",
+      "notes": "稳定的通用大模型，24GB 显存可跑。"
+    },
+    {
+      "id": "qwen2.5:14b-instruct-q4_K_M",
+      "name": "Qwen2.5 14B Instruct Q4_K_M",
+      "family": "Qwen2.5",
+      "size_gb": 9.0,
+      "min_vram_gb": 10,
+      "min_ram_gb": 16,
+      "quality": "通用模型，质量好",
+      "notes": "12GB 显存可用。"
+    },
+    {
+      "id": "qwen2.5:7b-instruct-q4_K_M",
+      "name": "Qwen2.5 7B Instruct Q4_K_M",
+      "family": "Qwen2.5",
+      "size_gb": 4.7,
+      "min_vram_gb": 6,
+      "min_ram_gb": 12,
+      "quality": "通用模型，质量较好",
+      "notes": "6~8GB 显存的常见选择。"
+    },
+    {
+      "id": "qwen2.5:3b-instruct-q4_K_M",
+      "name": "Qwen2.5 3B Instruct Q4_K_M",
+      "family": "Qwen2.5",
+      "size_gb": 2.0,
+      "min_vram_gb": 4,
+      "min_ram_gb": 8,
+      "quality": "通用模型，质量中等",
+      "notes": "低配机器可用，复杂句子容易漏译。"
+    },
+    {
+      "id": "gemma3:27b",
+      "name": "Gemma 3 27B",
+      "family": "Gemma 3",
+      "size_gb": 17.0,
+      "min_vram_gb": 18,
+      "min_ram_gb": 32,
+      "quality": "通用大模型，质量很高",
+      "notes": "多语言能力强，适合 24GB 显存。"
+    },
+    {
+      "id": "gemma3:12b",
+      "name": "Gemma 3 12B",
+      "family": "Gemma 3",
+      "size_gb": 8.1,
+      "min_vram_gb": 9,
+      "min_ram_gb": 16,
+      "quality": "通用模型，质量好",
+      "notes": "12GB 显存可用，口语化较好。"
+    },
+    {
+      "id": "gemma3:4b",
+      "name": "Gemma 3 4B",
+      "family": "Gemma 3",
+      "size_gb": 3.3,
+      "min_vram_gb": 4,
+      "min_ram_gb": 8,
+      "quality": "通用模型，质量中等",
+      "notes": "低配机器可用。"
+    },
+    {
+      "id": "aya-expanse:32b",
+      "name": "Aya Expanse 32B",
+      "family": "Aya",
+      "size_gb": 19.0,
+      "min_vram_gb": 20,
+      "min_ram_gb": 32,
+      "quality": "多语言专用，质量很高",
+      "notes": "多语言翻译表现好，需要 24GB 显存。"
+    },
+    {
+      "id": "aya-expanse:8b",
+      "name": "Aya Expanse 8B",
+      "family": "Aya",
+      "size_gb": 4.7,
+      "min_vram_gb": 6,
+      "min_ram_gb": 12,
+      "quality": "多语言专用，质量较好",
+      "notes": "8GB 显存可用。"
+    },
+    {
+      "id": "mistral-nemo:12b",
+      "name": "Mistral Nemo 12B",
+      "family": "Mistral",
+      "size_gb": 7.1,
+      "min_vram_gb": 8,
+      "min_ram_gb": 16,
+      "quality": "通用模型，质量较好",
+      "notes": "多语言能力不错，8~12GB 显存。"
+    },
+    {
+      "id": "llama3.3:70b",
+      "name": "Llama 3.3 70B",
+      "family": "Llama",
+      "size_gb": 43.0,
+      "min_vram_gb": 48,
+      "min_ram_gb": 64,
+      "quality": "通用超大模型，质量很高",
+      "notes": "需要 48GB 以上显存或多卡；普通机器不建议。"
+    },
+    {
+      "id": "llama3.1:8b",
+      "name": "Llama 3.1 8B",
+      "family": "Llama",
+      "size_gb": 4.7,
+      "min_vram_gb": 6,
+      "min_ram_gb": 12,
+      "quality": "通用模型，质量中等",
+      "notes": "通用对话模型，翻译不如专用模型稳定。"
+    },
+    {
+      "id": "command-r7b",
+      "name": "Command R7B",
+      "family": "Command",
+      "size_gb": 5.0,
+      "min_vram_gb": 6,
+      "min_ram_gb": 12,
+      "quality": "通用模型，质量中等",
+      "notes": "多语言检索/对话模型，可作备选。"
+    },
+    {
+      "id": "phi4:14b",
+      "name": "Phi-4 14B",
+      "family": "Phi",
+      "size_gb": 9.1,
+      "min_vram_gb": 10,
+      "min_ram_gb": 16,
+      "quality": "通用模型，质量较好",
+      "notes": "推理能力较强，但日语翻译不是专长。"
+    },
+    {
+      "id": "deepseek-r1:14b",
+      "name": "DeepSeek-R1 14B",
+      "family": "DeepSeek",
+      "size_gb": 9.0,
+      "min_vram_gb": 10,
+      "min_ram_gb": 16,
+      "quality": "推理模型，质量较好",
+      "notes": "会先输出思考过程，实时同传会明显变慢，不推荐优先使用。"
+    }
+  ]
+}

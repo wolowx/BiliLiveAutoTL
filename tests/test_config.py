@@ -45,6 +45,8 @@ def test_loads_defaults(tmp_path):
     assert cfg["dry_run"] is True
     assert cfg["preload_asr"] is False
     assert cfg["keep_waiting"] is False
+    assert cfg["components"]["check_on_startup"] is True
+    assert cfg["components"]["ffmpeg"]["auto_check"] is True
     assert cfg["translation"]["api_key"] == "sk-test"
 
 
