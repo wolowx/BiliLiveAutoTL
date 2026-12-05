@@ -43,6 +43,24 @@ python tools/components.py models
 - `models`：列出 `models.json` 里的本地翻译模型清单（大小为近似值，显存不足会回退到内存）。
 - ffmpeg 查找顺序：`config.json` 的 `ffmpeg_path` → `data/runtime/current.json` → `imageio-ffmpeg`。
 
+### ASR 运行时与模型（第二阶段）
+
+用户机器没有 LiveTranslate 时，用这个工具安装独立 ASR 环境（A 方案）：
+
+```text
+python tools/asr_setup.py status
+python tools/asr_setup.py install --flavor auto
+python tools/asr_setup.py install --flavor cpu
+python tools/asr_setup.py download-model
+python tools/asr_setup.py use-existing --python E:\LiveTranslate\.venv\Scripts\python.exe
+```
+
+- `status`：显示显卡、ASR Python、运行时类型、模型路径和大小。
+- `install`：自动创建 `data/asr-venv`，安装 `requirements-asr-cuda.txt`（约 5GB）或 `requirements-asr-cpu.txt`（约 1GB）；检测到 NVIDIA 显卡默认 CUDA，否则 CPU。
+- `download-model`：用 ModelScope 下载 `iic/SenseVoiceSmall`（约 897MB）到 `data/models`。
+- `use-existing`：直接使用已有的 FunASR 环境，不重新下载。
+- 安装成功后自动写入 `config.json` 的 `asr.python_path` / `asr.model_path`。
+
 ---
 
 ## 2. 首次配置（只做一次）
@@ -274,6 +292,7 @@ nicemenber 感谢舰长
 - 2026-11-28 翻译前跳过纯标点/无有效字符的 ASR 片段；译文命中 `（无内容）`、`（沉默）`、提示词泄漏等固定说明时也不发送，避免无效弹幕
 - 2026-11-28 提示词要求人名、昵称、地名必须写成中文汉字音译，禁止保留日文假名或英文原文
 - 2026-11-28 发送弹幕前自动去掉译文首尾引号（`“”`、`「」`、`『』`、半角引号等），句中的引号保留；同时兼容“引号包着末尾句号”的情况
+- 2026-12-05 组件管理第二阶段：新增 `tools/asr_setup.py`，可检测 NVIDIA 显卡、创建独立 `data/asr-venv`、按 CUDA/CPU 安装 FunASR 运行时、通过 ModelScope 下载 SenseVoiceSmall（约 897MB），并写回 `config.json`；支持 `use-existing` 复用已有 LiveTranslate 环境。新增 `requirements-asr*.txt`
 - 2026-12-05 组件管理第一阶段：新增 ffmpeg 版本检查/导入/下载安装 CLI（`tools/components.py`），安装到 `data/runtime/ffmpeg/<version>/` 并保留旧版本；新增 `components.json` 清单（版本/地址/SHA256）和 `models.json` 本地模型目录（含 Hunyuan-MT、Qwen3、Gemma3、Aya、Llama 等 20+ 档）。`resolve_ffmpeg` 会优先使用项目管理的版本
 - 2026-12-05 排查拉流断开时增加诊断信息：启动/开播日志记录 ffmpeg 路径和版本，拉流日志记录协议与格式（如 `http_hls/fmp4`），便于对比不同 ffmpeg 版本的稳定性
 - 2026-12-05 新增重复译文拦截：同一句译文连续出现第 3 次起不再发送，写 WARNING 日志并弹系统通知；同时从上下文移除该译文，连续拦截 3 次后清空上下文。只对 6 字以上的译文生效，避免误伤短句；配置项在 `config.json` 的 `danmaku.repeat_guard_*`
