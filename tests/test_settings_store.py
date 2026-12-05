@@ -13,10 +13,12 @@ from src.settings_store import (
     read_account,
     read_api_key,
     read_ini,
+    read_repeat_guard,
     read_text,
     read_timeouts,
     update_ini,
     write_api_key,
+    write_repeat_guard,
     write_text,
     write_timeouts,
 )
@@ -255,9 +257,44 @@ def valid_raw(**overrides):
     return raw
 
 
+def test_repeat_guard_roundtrip(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"danmaku": {"prefix": "【"}}), encoding="utf-8")
+    write_repeat_guard(
+        path,
+        enabled=False,
+        min_length=8,
+        max_consecutive=1,
+        reset_after=4,
+    )
+    assert read_repeat_guard(path) == {
+        "enabled": False,
+        "min_length": 8,
+        "max_consecutive": 1,
+        "reset_after": 4,
+    }
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["danmaku"]["prefix"] == "【"
+
+
+def test_read_repeat_guard_defaults_when_missing(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text("{}", encoding="utf-8")
+    assert read_repeat_guard(path) == {
+        "enabled": True,
+        "min_length": 6,
+        "max_consecutive": 2,
+        "reset_after": 3,
+    }
+
+
 def test_parse_settings_returns_typed_values():
     parsed = parse_settings(valid_raw())
     assert parsed["room_id"] == 21399689
+    assert parsed["repeat_guard_enabled"] is True
+    assert parsed["repeat_guard_min_length"] == 6
+    assert parsed["repeat_guard_max_consecutive"] == 2
+    assert parsed["repeat_guard_reset_after"] == 3
     assert parsed["wait_minutes"] == 90
     assert parsed["poll_seconds"] == 45
     assert parsed["dry_run"] is True

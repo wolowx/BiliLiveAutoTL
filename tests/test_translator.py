@@ -303,3 +303,23 @@ async def test_legacy_config_does_not_stream_by_default():
     translator = Translator(make_cfg(), client=fake)
     await translator.translate("テスト", [])
     assert "stream" not in fake.chat.completions.last_kwargs
+
+
+def test_apply_hot_updates_translation_parameters():
+    translator = Translator(make_cfg(), client=object())
+    translator.apply_hot(
+        {
+            "temperature": 0.9,
+            "context_turns": 0,
+            "thinking_style": "off",
+            "streaming": False,
+            "json_response": True,
+            "no_system_role": True,
+        }
+    )
+    assert translator.temperature == 0.9
+    assert translator.context_turns == 0
+    assert translator.thinking_style == "off"
+    assert translator.streaming is False
+    assert translator.json_response is True
+    assert translator.no_system_role is True

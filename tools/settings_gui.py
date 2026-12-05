@@ -50,12 +50,12 @@ from src.ollama_setup import (  # noqa: E402
 from src.python_runtime import find_python312, python_status  # noqa: E402
 from src.stream_source import ffmpeg_version, resolve_ffmpeg  # noqa: E402
 from src.dpapi import DpapiError  # noqa: E402
+from src.hot_reload import hot_path, write_hot  # noqa: E402
 from src.model_schemes import (  # noqa: E402
     DEFAULT_LOCAL_MODEL,
     LOCAL_API_BASE,
     SchemeError,
     ensure_scheme_store,
-    load_scheme_store,
     new_scheme_id,
     normalize_scheme,
     save_scheme_store,
@@ -79,10 +79,12 @@ from src.settings_store import (  # noqa: E402
     prompt_value,
     read_account,
     read_ini,
+    read_repeat_guard,
     read_text,
     read_timeouts,
     update_ini,
     write_api_key,
+    write_repeat_guard,
     write_text,
     write_timeouts,
 )
@@ -250,6 +252,18 @@ class SettingsApp(ttk.Frame):
         self.var_max_len = tk.StringVar(value=str(danmaku["max_length"]))
         self.var_min_len = tk.StringVar(value=str(danmaku["min_length"]))
         self.var_strip = tk.BooleanVar(value=bool(danmaku["strip_period"]))
+        self.var_repeat_enabled = tk.BooleanVar(
+            value=bool(danmaku.get("repeat_guard_enabled", True))
+        )
+        self.var_repeat_min_len = tk.StringVar(
+            value=str(danmaku.get("repeat_guard_min_length", 6))
+        )
+        self.var_repeat_max = tk.StringVar(
+            value=str(danmaku.get("repeat_guard_max_consecutive", 2))
+        )
+        self.var_repeat_reset = tk.StringVar(
+            value=str(danmaku.get("repeat_guard_reset_after", 3))
+        )
         self.var_energy = tk.StringVar(
             value=str(
                 _round_percent(DEFAULTS["vad"]["energy_threshold"] * 100.0)
@@ -643,6 +657,53 @@ class SettingsApp(ttk.Frame):
             text="删除译文末尾的句号",
             variable=self.var_strip,
         ).grid(row=5, column=0, columnspan=2, sticky="w", pady=6)
+
+        repeat_frame = ttk.LabelFrame(
+            tab, text="重复译文拦截", padding=8
+        )
+        repeat_frame.grid(
+            row=6, column=0, columnspan=2, sticky="ew", pady=(6, 0)
+        )
+        ttk.Checkbutton(
+            repeat_frame,
+            text="启用",
+            variable=self.var_repeat_enabled,
+        ).grid(row=0, column=0, sticky="w")
+        repeat_row = ttk.Frame(repeat_frame)
+        repeat_row.grid(row=1, column=0, sticky="w", pady=(6, 0))
+        ttk.Label(repeat_row, text="最少字数").pack(side="left")
+        ttk.Spinbox(
+            repeat_row,
+            from_=1,
+            to=40,
+            textvariable=self.var_repeat_min_len,
+            width=5,
+        ).pack(side="left", padx=(4, 12))
+        ttk.Label(repeat_row, text="允许连续发送").pack(side="left")
+        ttk.Spinbox(
+            repeat_row,
+            from_=1,
+            to=20,
+            textvariable=self.var_repeat_max,
+            width=5,
+        ).pack(side="left", padx=(4, 4))
+        ttk.Label(repeat_row, text="次").pack(side="left")
+        ttk.Label(repeat_row, text="连续拦截").pack(
+            side="left", padx=(12, 0)
+        )
+        ttk.Spinbox(
+            repeat_row,
+            from_=1,
+            to=20,
+            textvariable=self.var_repeat_reset,
+            width=5,
+        ).pack(side="left", padx=(4, 4))
+        ttk.Label(repeat_row, text="次后清空上下文").pack(side="left")
+        _hint_label(
+            repeat_frame,
+            "同一句译文连续出现时，超过允许次数就不再发送，并弹系统通知。"
+            "只对达到最少字数的译文生效。",
+        ).grid(row=2, column=0, sticky="ew", pady=(6, 0))
 
     def _build_vad_tab(self) -> None:
         tab = self._new_tab("识别", scrollable=True)
@@ -1673,6 +1734,19 @@ class SettingsApp(ttk.Frame):
             str(danmaku.get("最小字数", DEFAULTS["danmaku"]["min_length"]))
         )
         self.var_strip.set(_parse_bool(danmaku.get("删除末尾句号"), True))
+        try:
+            repeat = read_repeat_guard(self.config_path)
+        except Exception:
+            repeat = {
+                "enabled": True,
+                "min_length": 6,
+                "max_consecutive": 2,
+                "reset_after": 3,
+            }
+        self.var_repeat_enabled.set(bool(repeat["enabled"]))
+        self.var_repeat_min_len.set(str(repeat["min_length"]))
+        self.var_repeat_max.set(str(repeat["max_consecutive"]))
+        self.var_repeat_reset.set(str(repeat["reset_after"]))
         energy_value = _safe_float(
             vad.get("能量阈值百分比"),
             DEFAULTS["vad"]["energy_threshold"] * 100.0,
@@ -1986,6 +2060,10 @@ class SettingsApp(ttk.Frame):
             "max_length": self.var_max_len.get().strip(),
             "min_length": self.var_min_len.get().strip(),
             "strip_period": bool(self.var_strip.get()),
+            "repeat_guard_enabled": bool(self.var_repeat_enabled.get()),
+            "repeat_guard_min_length": self.var_repeat_min_len.get().strip(),
+            "repeat_guard_max_consecutive": self.var_repeat_max.get().strip(),
+            "repeat_guard_reset_after": self.var_repeat_reset.get().strip(),
             "energy_percent": self._energy_text(),
             "gain_db": self.var_gain_db.get().strip(),
             "vad_mode": self._vad_mode_value(),
@@ -2805,6 +2883,68 @@ class SettingsApp(ttk.Frame):
         self.prompt_text.delete("1.0", "end")
         self.prompt_text.insert("1.0", default_text)
 
+    # ---------------------------------------------------------------- 热更新
+    def _hot_values(self, parsed: dict) -> dict:
+        thinking = _LABEL_THINKING.get(
+            self.var_thinking.get(), "auto"
+        )
+        if self._scheme_type_value() == "ollama":
+            thinking = "off"
+        translation = {
+            "temperature": float(parsed["temperature"]),
+            "context_turns": int(parsed["context_turns"]),
+            "thinking_style": thinking,
+            "streaming": bool(self.var_streaming.get()),
+            "json_response": bool(self.var_json_response.get()),
+            "no_system_role": bool(self.var_no_system_role.get()),
+            "model": parsed["model"],
+            "api_base": parsed["api_base"],
+            "prompt": self.prompt_text.get("1.0", "end-1c"),
+        }
+        if (
+            self.glossary_room_id
+            and self.glossary_room_id == parsed["room_id"]
+        ):
+            translation["glossary"] = self.glossary_text.get(
+                "1.0", "end-1c"
+            )
+        return {
+            "dry_run": parsed["dry_run"],
+            "keep_waiting": parsed["keep_waiting"],
+            "poll_interval_seconds": parsed["poll_seconds"],
+            "max_wait_for_live_seconds": parsed["wait_minutes"] * 60,
+            "danmaku": {
+                "send_interval_min_seconds": parsed["interval_min"],
+                "send_interval_max_seconds": parsed["interval_max"],
+                "prefix": parsed["prefix"],
+                "suffix": parsed["suffix"],
+                "max_length": parsed["max_length"],
+                "min_length": parsed["min_length"],
+                "strip_period": parsed["strip_period"],
+                "repeat_guard_enabled": parsed[
+                    "repeat_guard_enabled"
+                ],
+                "repeat_guard_min_length": parsed[
+                    "repeat_guard_min_length"
+                ],
+                "repeat_guard_max_consecutive": parsed[
+                    "repeat_guard_max_consecutive"
+                ],
+                "repeat_guard_reset_after": parsed[
+                    "repeat_guard_reset_after"
+                ],
+            },
+            "vad": {
+                "mode": parsed["vad_mode"],
+                "energy_threshold": parsed["energy_percent"] / 100.0,
+                "noise_margin_db": parsed["noise_margin_db"],
+                "absolute_floor_dbfs": parsed["absolute_floor_dbfs"],
+                "max_speech_seconds": parsed["max_speech_seconds"],
+                "silence_seconds": parsed["silence_seconds"],
+            },
+            "translation": translation,
+        }
+
     # ---------------------------------------------------------------- 保存
     def save(self, quiet: bool = False) -> None:
         if not self.load_ok:
@@ -2842,6 +2982,10 @@ class SettingsApp(ttk.Frame):
             "max_length": self.var_max_len.get(),
             "min_length": self.var_min_len.get(),
             "strip_period": self.var_strip.get(),
+            "repeat_guard_enabled": self.var_repeat_enabled.get(),
+            "repeat_guard_min_length": self.var_repeat_min_len.get(),
+            "repeat_guard_max_consecutive": self.var_repeat_max.get(),
+            "repeat_guard_reset_after": self.var_repeat_reset.get(),
             "energy_percent": self._energy_text(),
             "gain_db": self.var_gain_db.get(),
             "vad_mode": self._vad_mode_value(),
@@ -2979,6 +3123,15 @@ class SettingsApp(ttk.Frame):
                 parsed["poll_seconds"],
                 parsed["wait_minutes"] * 60,
             )
+            write_repeat_guard(
+                self.config_path,
+                enabled=parsed["repeat_guard_enabled"],
+                min_length=parsed["repeat_guard_min_length"],
+                max_consecutive=parsed[
+                    "repeat_guard_max_consecutive"
+                ],
+                reset_after=parsed["repeat_guard_reset_after"],
+            )
             write_api_key(self.config_path, "")
             current_ids = {item["id"] for item in normalized}
             for scheme_id in self._original_scheme_ids - current_ids:
@@ -3034,13 +3187,29 @@ class SettingsApp(ttk.Frame):
         note = "".join(f"，{item}" for item in notes)
 
         self.load()
-        self.status.configure(
-            text=f"已保存，可点击“启动机器人”{note}"
-        )
+        hot_error = ""
+        try:
+            hot_parsed = parse_settings(self._collect())
+            write_hot(
+                hot_path(self.base_dir),
+                self._hot_values(hot_parsed),
+                scheme_id=self._active_scheme_id,
+                room_id=hot_parsed["room_id"],
+            )
+        except Exception as exc:
+            hot_error = str(exc)
+        running = self._bot_running()
+        if running and hot_error:
+            status_text = f"已保存，但热更新写入失败：{hot_error}"
+        elif running:
+            status_text = f"已保存，运行中的机器人已应用可热更新的设置{note}"
+        else:
+            status_text = f"已保存，可点击“启动机器人”{note}"
+        self.status.configure(text=status_text)
         if not quiet:
             messagebox.showinfo(
                 "已保存",
-                f"设置已保存，可点击“启动机器人”。{note}",
+                status_text,
                 parent=self,
             )
 

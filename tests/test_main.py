@@ -3,6 +3,7 @@ import asyncio
 import json
 import logging
 import time
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -600,6 +601,22 @@ async def test_run_forever_waits_again_after_live_when_enabled(monkeypatch):
     assert deps.sender.reset_calls == 2
 
 
+async def test_run_forever_uses_hot_keep_waiting(monkeypatch):
+    deps = make_deps(audio_factory=lambda: None)
+    deps.hot = SimpleNamespace(keep_waiting=True, max_wait_seconds=120)
+    calls = []
+
+    async def fake_run(config, deps):
+        calls.append(1)
+        deps.session_live_seen = len(calls) <= 2
+        return 0
+
+    monkeypatch.setattr("src.main.run", fake_run)
+    code = await run_forever({"keep_waiting": False}, deps)
+    assert code == 0
+    assert len(calls) == 3
+
+
 async def test_run_forever_exits_when_disabled(monkeypatch):
     deps = make_deps(audio_factory=lambda: None)
     calls = []
@@ -859,3 +876,30 @@ async def test_local_model_service_skips_openai_scheme(monkeypatch):
     cfg = {"translation": {"scheme_type": "openai"}}
     assert await start_local_model_service(cfg) is None
     assert events == []
+
+
+def test_pipeline_apply_hot_danmaku_updates_format_and_guard():
+    deps = make_deps(audio_factory=lambda: None)
+    pipeline = Pipeline(make_cfg(), deps)
+    pipeline.apply_hot_danmaku(
+        {
+            "prefix": "[",
+            "suffix": "]",
+            "max_length": 20,
+            "min_length": 1,
+            "strip_period": False,
+            "repeat_guard_enabled": False,
+            "repeat_guard_min_length": 8,
+            "repeat_guard_max_consecutive": 1,
+            "repeat_guard_reset_after": 5,
+        }
+    )
+    assert pipeline.fmt["prefix"] == "["
+    assert pipeline.fmt["suffix"] == "]"
+    assert pipeline.fmt["max_length"] == 20
+    assert pipeline.fmt["min_length"] == 1
+    assert pipeline.fmt["strip_period"] is False
+    assert pipeline.repeat_guard_enabled is False
+    assert pipeline.repeat_guard_min_length == 8
+    assert pipeline.repeat_guard_max_consecutive == 1
+    assert pipeline.repeat_guard_reset_after == 5

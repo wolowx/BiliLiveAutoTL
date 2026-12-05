@@ -147,3 +147,16 @@ async def test_wait_until_offline_exits_after_grace():
     )
     await monitor.wait_until_offline()
     assert clock.t >= 45
+
+
+def test_apply_hot_updates_poll_and_wait():
+    monitor = RoomMonitor(
+        {},
+        lambda: None,
+        FakeNotifier(),
+    )
+    monitor.apply_hot(
+        {"poll_interval_seconds": 10, "max_wait_for_live_seconds": 120}
+    )
+    assert monitor.poll_interval == 10
+    assert monitor.max_wait == 120

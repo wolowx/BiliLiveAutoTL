@@ -61,6 +61,17 @@ class RoomMonitor:
         self._api_error_since: float | None = None
         self.last_live: bool | None = None
 
+    def apply_hot(self, values: dict) -> None:
+        """热更新轮询间隔和最长等待；下一轮检查开始使用。"""
+        if not isinstance(values, dict):
+            return
+        poll = values.get("poll_interval_seconds")
+        if isinstance(poll, (int, float)) and not isinstance(poll, bool):
+            self.poll_interval = max(1.0, float(poll))
+        wait = values.get("max_wait_for_live_seconds")
+        if isinstance(wait, (int, float)) and not isinstance(wait, bool):
+            self.max_wait = max(60.0, float(wait))
+
     @staticmethod
     def _extract_live(info: dict) -> bool:
         if not isinstance(info, dict):

@@ -134,3 +134,23 @@ def test_adaptive_density_check_discards_sparse_clicks():
     signal += tone(0.5, amp=0.01)
     assert vad.feed(signal) == []
 
+
+
+def test_apply_hot_updates_thresholds_and_lengths():
+    vad = EnergyVad(CFG)
+    vad.apply_hot(
+        {
+            "mode": "adaptive",
+            "energy_threshold": 0.1,
+            "noise_margin_db": 8,
+            "absolute_floor_dbfs": -45,
+            "max_speech_seconds": 7,
+            "silence_seconds": 1.2,
+        }
+    )
+    assert vad.mode == "adaptive"
+    assert vad.energy_threshold == 0.1
+    assert vad.noise_margin_db == 8
+    assert vad.absolute_floor_dbfs == -45
+    assert vad.max_samples == 7 * SR
+    assert vad.silence_needed == 40

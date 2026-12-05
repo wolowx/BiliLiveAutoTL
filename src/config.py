@@ -531,6 +531,15 @@ def _format_glossary(raw: str) -> str:
     return "【术语表】以下术语优先使用对照译法：\n" + "\n".join(lines)
 
 
+def build_system_prompt(prompt_text: str, glossary_text: str = "") -> str:
+    """按启动时的规则拼接提示词和术语表，供热更新复用。"""
+    text = _fill_prompt_placeholders(str(prompt_text or "")).strip()
+    glossary = _format_glossary(str(glossary_text or ""))
+    if glossary:
+        text = f"{text}\n\n{glossary}" if text else glossary
+    return text
+
+
 def _apply_prompt_and_glossary(cfg: dict, base_dir: Path) -> None:
     translation = cfg.setdefault("translation", {})
     raw_prompt = translation.get("system_prompt", "")

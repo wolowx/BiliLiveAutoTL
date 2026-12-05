@@ -113,6 +113,54 @@ def test_components_tab_has_buttons(tmp_path):
         root.destroy()
 
 
+def test_danmaku_repeat_guard_controls_and_save_hot_reload(
+    monkeypatch, tmp_path
+):
+    prepare(tmp_path)
+    shutil.copy(
+        ROOT / "config.example.json", tmp_path / "config.json"
+    )
+    monkeypatch.setattr(
+        gui_mod.messagebox, "askyesno", lambda *a, **k: True
+    )
+    monkeypatch.setattr(
+        gui_mod.messagebox, "showinfo", lambda *a, **k: None
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        texts = _widget_texts(app)
+        assert "重复译文拦截" in texts
+        assert "启用" in texts
+
+        app.var_dry.set(False)
+        app.var_repeat_max.set("3")
+        app.var_repeat_reset.set("4")
+        app.save(quiet=True)
+        assert app._collect() == app.original
+    finally:
+        root.destroy()
+
+    data = json.loads(
+        (tmp_path / "data" / "热更新.json").read_text(encoding="utf-8")
+    )
+    values = data["values"]
+    assert values["dry_run"] is False
+    assert values["danmaku"]["repeat_guard_max_consecutive"] == 3
+    assert values["danmaku"]["repeat_guard_reset_after"] == 4
+    assert values["translation"]["context_turns"] >= 0
+
+    config = json.loads(
+        (tmp_path / "config.json").read_text(encoding="utf-8")
+    )
+    assert config["danmaku"]["repeat_guard_max_consecutive"] == 3
+    assert config["danmaku"]["repeat_guard_reset_after"] == 4
+
+
 def test_components_status_has_scrollbar(tmp_path):
     prepare(tmp_path)
     try:

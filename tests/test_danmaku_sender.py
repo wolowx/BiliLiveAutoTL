@@ -305,3 +305,27 @@ async def test_success_resets_consecutive_failures():
     await asyncio.wait_for(task, 2)
     assert sender.cooldown_count == 0
     assert sender.send_failure_count == 4
+
+
+def test_apply_hot_updates_send_settings():
+    sender = DanmakuSender(make_cfg(), Recorder(), FakeNotifier())
+    sender.apply_hot(
+        {
+            "dry_run": True,
+            "prefix": "[",
+            "suffix": "]",
+            "max_length": 20,
+            "min_length": 1,
+            "strip_period": False,
+            "send_interval_min_seconds": 1.5,
+            "send_interval_max_seconds": 1.0,
+        }
+    )
+    assert sender.dry_run is True
+    assert sender.prefix == "["
+    assert sender.suffix == "]"
+    assert sender.max_length == 20
+    assert sender.min_length == 1
+    assert sender.strip_period is False
+    assert sender.min_interval == 1.5
+    assert sender.max_interval == 1.5

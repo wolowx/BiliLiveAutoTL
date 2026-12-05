@@ -29,6 +29,7 @@ from src.danmaku_sender import (  # noqa: E402
     SendAuthError,
     SendTransientError,
 )
+from src.hot_reload import HotReloader, hot_path  # noqa: E402
 from src.lock import SingleInstanceLock  # noqa: E402
 from src.logging_setup import setup_logging  # noqa: E402
 from src.login import ensure_login  # noqa: E402
@@ -107,6 +108,7 @@ class Deps:
     audio_status_path: Path | None = None
     start_services: Callable[[], Awaitable[None]] | None = None
     stop_services: Callable[[], Awaitable[None]] | None = None
+    hot: object | None = None
     session_live_seen: bool = False
     started_notified: bool = False
     audio_session_end: bool = False
@@ -155,6 +157,34 @@ class Pipeline:
         )
         self.status_path = deps.audio_status_path
         self._last_status_write = 0.0
+
+    def apply_hot_danmaku(self, values: dict) -> None:
+        """热更新弹幕格式和重复拦截；下一句开始使用。"""
+        if not isinstance(values, dict):
+            return
+        self.config.setdefault("danmaku", {}).update(values)
+        for key in ("prefix", "suffix"):
+            value = values.get(key)
+            if isinstance(value, str):
+                self.fmt[key] = value
+        for key in ("max_length", "min_length"):
+            value = values.get(key)
+            if isinstance(value, int) and not isinstance(value, bool):
+                self.fmt[key] = max(1, value)
+        strip = values.get("strip_period")
+        if isinstance(strip, bool):
+            self.fmt["strip_period"] = strip
+        enabled = values.get("repeat_guard_enabled")
+        if isinstance(enabled, bool):
+            self.repeat_guard_enabled = enabled
+        for key, attr in (
+            ("repeat_guard_min_length", "repeat_guard_min_length"),
+            ("repeat_guard_max_consecutive", "repeat_guard_max_consecutive"),
+            ("repeat_guard_reset_after", "repeat_guard_reset_after"),
+        ):
+            value = values.get(key)
+            if isinstance(value, int) and not isinstance(value, bool):
+                setattr(self, attr, max(1, value))
 
     async def run(self) -> None:
         queue: asyncio.Queue = asyncio.Queue(maxsize=8)
@@ -481,8 +511,13 @@ class Pipeline:
         return ""
 
 
-def _live_end_message(config: dict) -> str:
-    if config.get("keep_waiting", False):
+def _live_end_message(config: dict, hot=None) -> str:
+    keep_waiting = (
+        bool(hot.keep_waiting)
+        if hot is not None
+        else bool(config.get("keep_waiting", False))
+    )
+    if keep_waiting:
         return "机器人继续等待下次开播"
     return "机器人退出"
 
@@ -490,7 +525,7 @@ def _live_end_message(config: dict) -> str:
 async def run(config: dict, deps: Deps) -> int:
     notifier = deps.notifier
     if not deps.started_notified:
-        if config.get("dry_run", True):
+        if getattr(deps.sender, "dry_run", config.get("dry_run", True)):
             notifier.notify("dry_run", "试运行模式", "不会真的发弹幕")
         else:
             notifier.notify("startup", "机器人已启动", "等待开播")
@@ -517,7 +552,10 @@ async def run(config: dict, deps: Deps) -> int:
 
         notifier.notify("live_start", "主播开播了", "开始翻译")
         offline_task = asyncio.create_task(deps.room_monitor.wait_until_offline())
-        pipeline_task = asyncio.create_task(Pipeline(config, deps).run())
+        pipeline = Pipeline(config, deps)
+        if deps.hot is not None:
+            deps.hot.attach_pipeline(pipeline)
+        pipeline_task = asyncio.create_task(pipeline.run())
 
         wait_set = {sender_task, offline_task, pipeline_task}
         if fatal_task is not None:
@@ -556,7 +594,8 @@ async def run(config: dict, deps: Deps) -> int:
                 await _cancel_tasks(pending)
                 return 5
             notifier.notify(
-                "live_end", "主播下播", _live_end_message(config)
+                "live_end", "主播下播",
+                _live_end_message(config, deps.hot),
             )
             await _cancel_tasks(pending)
             return int(getattr(deps.sender, "exit_code", 0) or 0)
@@ -611,7 +650,9 @@ async def run(config: dict, deps: Deps) -> int:
                 f"{type(exc).__name__}: {exc}",
             )
             return 5
-        notifier.notify("live_end", "主播下播", _live_end_message(config))
+        notifier.notify(
+            "live_end", "主播下播", _live_end_message(config, deps.hot)
+        )
         return int(getattr(deps.sender, "exit_code", 0) or 0)
     finally:
         for task in (offline_task, pipeline_task, fatal_task):
@@ -637,11 +678,16 @@ async def run(config: dict, deps: Deps) -> int:
 
 async def run_forever(config: dict, deps: Deps) -> int:
     """按配置在每场直播结束后继续等待下一场；等待时长沿用 max_wait。"""
-    keep_waiting = bool(config.get("keep_waiting", False))
     while True:
         deps.session_live_seen = False
         deps.audio_session_end = False
         code = await run(config, deps)
+        hot = getattr(deps, "hot", None)
+        keep_waiting = (
+            bool(hot.keep_waiting)
+            if hot is not None
+            else bool(config.get("keep_waiting", False))
+        )
         if code != 0 or not keep_waiting or not deps.session_live_seen:
             return code
         if deps.audio_session_end:
@@ -660,7 +706,11 @@ async def run_forever(config: dict, deps: Deps) -> int:
                 with contextlib.suppress(Exception):
                     await wait_offline(timeout_seconds=offline_timeout)
             deps.audio_session_end = False
-        max_wait = int(config.get("max_wait_for_live_seconds", 7200) or 7200)
+        max_wait = int(
+            hot.max_wait_seconds
+            if hot is not None
+            else (config.get("max_wait_for_live_seconds", 7200) or 7200)
+        )
         log.info(
             "直播结束，继续等待下次开播（最多 %d 分钟）",
             max(1, max_wait // 60),
@@ -843,6 +893,11 @@ async def async_main() -> int:
     except ConfigError as exc:
         print(f"[config] {exc}", flush=True)
         return 2
+
+    # 尽早记录热更新文件版本：启动过程中点保存的改动会在开始轮询后生效，
+    # 更早的旧值不应用（启动参数以配置文件为准）。
+    hot_reloader = HotReloader(hot_path(ROOT), config=cfg)
+    hot_reloader.prime()
 
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     logger = setup_logging(DATA_DIR, cfg)
@@ -1066,6 +1121,11 @@ async def async_main() -> int:
 
         deps.start_services = start_services
         deps.stop_services = stop_services
+        hot_reloader.sender = sender
+        hot_reloader.translator = translator
+        hot_reloader.room_monitor = room_monitor
+        deps.hot = hot_reloader
+        hot_reloader.start()
         sleep_guard.start()
 
         return await run_forever(cfg, deps)
@@ -1087,6 +1147,8 @@ async def async_main() -> int:
         return 5
     finally:
         sleep_guard.stop()
+        if hot_reloader is not None:
+            await hot_reloader.stop()
         if watchdog is not None:
             await watchdog.stop()
         if watchdog_task is not None:

@@ -1,0 +1,181 @@
+# -*- coding: utf-8 -*-
+from src.hot_reload import HotReloader, read_hot, write_hot
+
+
+class FakeSender:
+    def __init__(self):
+        self.values = {}
+        self.dry_run = True
+
+    def apply_hot(self, values):
+        self.values.update(values)
+        if "dry_run" in values:
+            self.dry_run = bool(values["dry_run"])
+
+
+class FakeTranslator:
+    def __init__(self, scheme_id="scheme-1"):
+        self.scheme_id = scheme_id
+        self.values = {}
+        self.system_prompt = ""
+
+    def apply_hot(self, values):
+        self.values.update(values)
+
+
+class FakeRoomMonitor:
+    def __init__(self):
+        self.values = {}
+
+    def apply_hot(self, values):
+        self.values.update(values)
+
+
+class FakeVad:
+    def __init__(self):
+        self.values = {}
+
+    def apply_hot(self, values):
+        self.values.update(values)
+
+
+class FakePipeline:
+    def __init__(self):
+        self.context_turns = 3
+        self.vad = FakeVad()
+        self.danmaku = {}
+
+    def apply_hot_danmaku(self, values):
+        self.danmaku.update(values)
+
+
+def make_reloader(tmp_path):
+    sender = FakeSender()
+    translator = FakeTranslator()
+    room = FakeRoomMonitor()
+    pipeline = FakePipeline()
+    reloader = HotReloader(
+        tmp_path / "data" / "热更新.json",
+        sender=sender,
+        translator=translator,
+        room_monitor=room,
+        config={"room_id": 1, "keep_waiting": False},
+    )
+    reloader.attach_pipeline(pipeline)
+    return reloader, sender, translator, room, pipeline
+
+
+def test_write_and_read_hot(tmp_path):
+    path = tmp_path / "热更新.json"
+    write_hot(path, {"dry_run": False}, scheme_id="s1", room_id=2, seq=7)
+    data = read_hot(path)
+    assert data["seq"] == 7
+    assert data["room_id"] == 2
+    assert data["scheme_id"] == "s1"
+    assert data["values"] == {"dry_run": False}
+
+
+def test_poll_applies_hot_values(tmp_path):
+    reloader, sender, translator, room, pipeline = make_reloader(tmp_path)
+    write_hot(
+        reloader.path,
+        {
+            "dry_run": False,
+            "keep_waiting": True,
+            "poll_interval_seconds": 12,
+            "max_wait_for_live_seconds": 600,
+            "danmaku": {"prefix": "["},
+            "vad": {"mode": "fixed"},
+            "translation": {"temperature": 0.8, "context_turns": 5},
+        },
+        scheme_id="scheme-1",
+        room_id=1,
+    )
+
+    assert reloader.poll() is True
+    assert sender.dry_run is False
+    assert sender.values["prefix"] == "["
+    assert room.values["poll_interval_seconds"] == 12
+    assert pipeline.context_turns == 5
+    assert pipeline.vad.values["mode"] == "fixed"
+    assert pipeline.danmaku["prefix"] == "["
+    assert translator.values["temperature"] == 0.8
+    assert reloader.keep_waiting is True
+    assert reloader.max_wait_seconds == 600
+
+
+def test_poll_skips_translation_for_other_scheme(tmp_path):
+    reloader, _, translator, _, _ = make_reloader(tmp_path)
+    write_hot(
+        reloader.path,
+        {"translation": {"temperature": 0.8}},
+        scheme_id="scheme-1",
+        room_id=1,
+        seq=1,
+    )
+    reloader.poll()
+    assert translator.values["temperature"] == 0.8
+
+    write_hot(
+        reloader.path,
+        {"translation": {"temperature": 1.6}},
+        scheme_id="scheme-2",
+        room_id=1,
+        seq=2,
+    )
+    assert reloader.poll() is True
+    assert translator.values["temperature"] == 0.8
+
+
+def test_prompt_and_glossary_apply_only_for_same_room(tmp_path):
+    reloader, _, translator, _, _ = make_reloader(tmp_path)
+    write_hot(
+        reloader.path,
+        {"translation": {"prompt": "{source_lang}提示", "glossary": "a b"}},
+        scheme_id="scheme-1",
+        room_id=1,
+    )
+    reloader.poll()
+    assert "日语提示" in translator.system_prompt
+    assert "a => b" in translator.system_prompt
+
+    write_hot(
+        reloader.path,
+        {"translation": {"prompt": "新提示", "glossary": "c d"}},
+        scheme_id="scheme-1",
+        room_id=2,
+        seq=999,
+    )
+    reloader.poll()
+    assert translator.system_prompt == "新提示"
+
+
+def test_invalid_hot_file_is_ignored(tmp_path):
+    path = tmp_path / "热更新.json"
+    path.write_text("{bad json", encoding="utf-8")
+    reloader, sender, _, _, _ = make_reloader(tmp_path)
+    assert reloader.prime() is False
+    assert sender.dry_run is True
+
+
+def test_prime_does_not_apply_old_file(tmp_path):
+    reloader, sender, _, _, _ = make_reloader(tmp_path)
+    write_hot(
+        reloader.path,
+        {"dry_run": False},
+        scheme_id="scheme-1",
+        room_id=1,
+        seq=10,
+    )
+    assert reloader.prime() is True
+    assert sender.dry_run is True
+
+    write_hot(
+        reloader.path,
+        {"dry_run": False},
+        scheme_id="scheme-1",
+        room_id=1,
+        seq=11,
+    )
+    assert reloader.poll() is True
+    assert sender.dry_run is False

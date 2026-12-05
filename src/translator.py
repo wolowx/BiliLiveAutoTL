@@ -116,6 +116,7 @@ class Translator:
         self.api_base = str(tcfg.get("api_base", "https://api.deepseek.com"))
         self.api_key = str(tcfg.get("api_key", ""))
         self.model = str(tcfg.get("model", "deepseek-flash"))
+        self.scheme_id = str(tcfg.get("scheme_id") or "")
         self.timeout = float(tcfg.get("timeout_seconds", 15))
         self.context_turns = int(tcfg.get("context_turns", 3))
         self.max_tokens = int(tcfg.get("max_tokens", 512))
@@ -158,6 +159,36 @@ class Translator:
                 base_url=self.api_base,
                 http_client=httpx.AsyncClient(**client_kwargs),
             )
+
+    def apply_hot(self, values: dict) -> None:
+        """热更新翻译参数；下一次翻译请求开始使用。"""
+        if not isinstance(values, dict):
+            return
+        temperature = values.get("temperature")
+        if isinstance(temperature, (int, float)) and not isinstance(
+            temperature, bool
+        ):
+            self.temperature = min(2.0, max(0.0, float(temperature)))
+        turns = values.get("context_turns")
+        if isinstance(turns, int) and not isinstance(turns, bool):
+            self.context_turns = max(0, turns)
+        style = values.get("thinking_style")
+        if isinstance(style, str):
+            self.thinking_style = resolve_thinking_style(
+                style, self.api_base, self.model
+            )
+            self.extra_body = thinking_disable_body(self.thinking_style)
+        for key, attr in (
+            ("streaming", "streaming"),
+            ("json_response", "json_response"),
+            ("no_system_role", "no_system_role"),
+        ):
+            value = values.get(key)
+            if isinstance(value, bool):
+                setattr(self, attr, value)
+        prompt = values.get("system_prompt")
+        if isinstance(prompt, str):
+            self.system_prompt = prompt
 
     def _system_content(self) -> str:
         if not self.json_response:

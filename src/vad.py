@@ -86,6 +86,38 @@ class EnergyVad:
         self.last_noise_floor_dbfs = self.absolute_floor_dbfs
         self.last_threshold_dbfs = self.absolute_floor_dbfs
 
+    def apply_hot(self, values: dict) -> None:
+        """热更新 VAD 参数；下一帧音频开始使用。"""
+        if not isinstance(values, dict):
+            return
+        mode = values.get("mode")
+        if isinstance(mode, str):
+            mode = mode.strip().lower()
+            if mode in ("adaptive", "fixed"):
+                self.mode = mode
+        for key, attr in (
+            ("energy_threshold", "energy_threshold"),
+            ("noise_margin_db", "noise_margin_db"),
+            ("absolute_floor_dbfs", "absolute_floor_dbfs"),
+        ):
+            value = values.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                setattr(self, attr, float(value))
+        max_speech = values.get("max_speech_seconds")
+        if isinstance(max_speech, (int, float)) and not isinstance(
+            max_speech, bool
+        ):
+            seconds = max(1.0, float(max_speech))
+            self.max_samples = int(seconds * self.sample_rate)
+        silence = values.get("silence_seconds")
+        if isinstance(silence, (int, float)) and not isinstance(
+            silence, bool
+        ):
+            seconds = max(0.1, float(silence))
+            self.silence_needed = max(
+                1, int(round(seconds * 1000 / self.frame_ms))
+            )
+
     def _to_audio(self, frame: bytes) -> np.ndarray:
         return np.frombuffer(frame, dtype="<i2").astype(np.float32) / 32768.0
 

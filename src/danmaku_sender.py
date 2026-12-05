@@ -83,6 +83,42 @@ class DanmakuSender:
         self.send_failure_count = 0
         self.cooldown_count = 0
 
+    def apply_hot(self, values: dict) -> None:
+        """热更新发送参数；下一条弹幕开始使用。"""
+        if not isinstance(values, dict):
+            return
+        dry_run = values.get("dry_run")
+        if isinstance(dry_run, bool):
+            self.dry_run = dry_run
+        for key, attr in (("prefix", "prefix"), ("suffix", "suffix")):
+            value = values.get(key)
+            if isinstance(value, str):
+                setattr(self, attr, value)
+        for key, attr, minimum in (
+            ("max_length", "max_length", 1),
+            ("min_length", "min_length", 1),
+        ):
+            value = values.get(key)
+            if isinstance(value, int) and not isinstance(value, bool):
+                setattr(self, attr, max(minimum, value))
+        strip = values.get("strip_period")
+        if isinstance(strip, bool):
+            self.strip_period = strip
+        for key, attr in (
+            ("send_interval_min_seconds", "min_interval"),
+            ("send_interval_max_seconds", "max_interval"),
+        ):
+            value = values.get(key)
+            if isinstance(value, (int, float)) and not isinstance(
+                value, bool
+            ):
+                setattr(self, attr, max(0.1, float(value)))
+        if self.max_interval < self.min_interval:
+            self.max_interval = self.min_interval
+        dedupe = values.get("dedupe_seconds")
+        if isinstance(dedupe, (int, float)) and not isinstance(dedupe, bool):
+            self.dedupe_seconds = max(0.0, float(dedupe))
+
     @property
     def consecutive_failures(self) -> int:
         return self.send_failure_count

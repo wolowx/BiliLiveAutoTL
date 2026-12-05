@@ -221,6 +221,66 @@ def write_timeouts(
     _write_json(path, data)
 
 
+_REPEAT_DEFAULTS = {
+    "enabled": True,
+    "min_length": 6,
+    "max_consecutive": 2,
+    "reset_after": 3,
+}
+
+
+def read_repeat_guard(path: Path) -> dict:
+    """读取 config.json 的重复译文拦截设置。"""
+    data = _read_json(Path(path))
+    danmaku = data.get("danmaku")
+    if not isinstance(danmaku, dict):
+        danmaku = {}
+
+    def number(key: str, default: int) -> int:
+        value = danmaku.get(key, default)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return default
+        value = int(value)
+        return value if value > 0 else default
+
+    return {
+        "enabled": bool(
+            danmaku.get("repeat_guard_enabled", _REPEAT_DEFAULTS["enabled"])
+        ),
+        "min_length": number(
+            "repeat_guard_min_length", _REPEAT_DEFAULTS["min_length"]
+        ),
+        "max_consecutive": number(
+            "repeat_guard_max_consecutive",
+            _REPEAT_DEFAULTS["max_consecutive"],
+        ),
+        "reset_after": number(
+            "repeat_guard_reset_after", _REPEAT_DEFAULTS["reset_after"]
+        ),
+    }
+
+
+def write_repeat_guard(
+    path: Path,
+    *,
+    enabled: bool,
+    min_length: int,
+    max_consecutive: int,
+    reset_after: int,
+) -> None:
+    path = Path(path)
+    data = _read_json(path)
+    danmaku = data.get("danmaku")
+    if not isinstance(danmaku, dict):
+        danmaku = {}
+        data["danmaku"] = danmaku
+    danmaku["repeat_guard_enabled"] = bool(enabled)
+    danmaku["repeat_guard_min_length"] = int(min_length)
+    danmaku["repeat_guard_max_consecutive"] = int(max_consecutive)
+    danmaku["repeat_guard_reset_after"] = int(reset_after)
+    _write_json(path, data)
+
+
 _TRUE = {"是", "true", "1", "yes", "on", "开"}
 _FALSE = {"否", "false", "0", "no", "off", "关"}
 _ADAPTIVE_MODES = {"自适应", "adaptive", "auto", "自动"}
@@ -390,6 +450,22 @@ def parse_settings(raw: dict) -> dict:
     if not 0 <= temperature <= 2:
         raise SettingsError("温度 必须在 0~2 之间")
 
+    repeat_min_length = _int_value(
+        raw, "repeat_guard_min_length", "重复拦截最少字数", 6
+    )
+    if not 1 <= repeat_min_length <= 40:
+        raise SettingsError("重复拦截最少字数 必须在 1~40 之间")
+    repeat_max_consecutive = _int_value(
+        raw, "repeat_guard_max_consecutive", "允许连续发送次数", 2
+    )
+    if not 1 <= repeat_max_consecutive <= 20:
+        raise SettingsError("允许连续发送次数 必须在 1~20 之间")
+    repeat_reset_after = _int_value(
+        raw, "repeat_guard_reset_after", "连续拦截后清空上下文", 3
+    )
+    if not 1 <= repeat_reset_after <= 20:
+        raise SettingsError("连续拦截后清空上下文 必须在 1~20 之间")
+
     custom_temperature = _float_value(
         raw, "custom_temperature", "自定义温度", 0.3
     )
@@ -447,6 +523,12 @@ def parse_settings(raw: dict) -> dict:
         "local_context_turns": local_context_turns,
         "temperature": temperature,
         "api_key": _text(raw, "api_key"),
+        "repeat_guard_enabled": _bool_value(
+            raw, "repeat_guard_enabled", True
+        ),
+        "repeat_guard_min_length": repeat_min_length,
+        "repeat_guard_max_consecutive": repeat_max_consecutive,
+        "repeat_guard_reset_after": repeat_reset_after,
     }
 
 
