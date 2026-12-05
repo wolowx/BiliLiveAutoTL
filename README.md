@@ -104,7 +104,8 @@ python tools/ollama_setup.py use-existing --exe E:\Ollama\ollama.exe
 
 ## 2. 首次配置（只做一次）
 
-1. 双击 **`init_config.bat`**，生成：
+0. 双击 **`install.bat`**：用 Python 3.12 创建 `.venv` 并安装机器人核心依赖（约 260MB），同时生成配置文件。没有 Python 3.12 时按提示先安装。
+1. 也可以双击 **`init_config.bat`**，只生成配置文件：
    - `config.json`（高级配置；API Key 请在设置窗口填写，加密保存）
    - `用户设置.ini`（日常设置，带中文注释）
    - `提示词.txt`（翻译提示词，可自由换行修改）
@@ -331,6 +332,7 @@ nicemenber 感谢舰长
 - 2026-11-28 翻译前跳过纯标点/无有效字符的 ASR 片段；译文命中 `（无内容）`、`（沉默）`、提示词泄漏等固定说明时也不发送，避免无效弹幕
 - 2026-11-28 提示词要求人名、昵称、地名必须写成中文汉字音译，禁止保留日文假名或英文原文
 - 2026-11-28 发送弹幕前自动去掉译文首尾引号（`“”`、`「」`、`『』`、半角引号等），句中的引号保留；同时兼容“引号包着末尾句号”的情况
+- 2026-12-05 新增首次安装入口 `install.bat` + `tools/bootstrap.py`：检查 Python 3.12、创建机器人 `.venv`、安装 `requirements.txt`（约 260MB）、调用 `init_config.py` 生成配置；然后可在设置窗口“组件”页继续安装 ASR/Ollama
 - 2026-12-05 组件管理第五阶段：设置窗口新增“组件”页，集中显示 ffmpeg/Python/ASR/Ollama 状态；安装/下载按钮会打开命令行窗口显示进度。新增 `tools/python_setup.py`，可下载官方 Python 3.12 并静默安装到 `data/runtime/python312`
 - 2026-12-05 组件管理第三阶段：新增 `tools/ollama_setup.py`，检测 Ollama、读取 `models.json` 按显存/内存/磁盘标注“推荐/可尝试/不适合”，通过 `ollama pull` 下载用户选择的本地模型到 `data/ollama/models`；`OllamaManager` 在未配置路径时自动查找 Ollama，模型目录默认 `data/ollama/models`
 - 2026-12-05 组件管理第二阶段：新增 `tools/asr_setup.py`，可检测 NVIDIA 显卡、创建独立 `data/asr-venv`、按 CUDA/CPU 安装 FunASR 运行时、通过 ModelScope 下载 SenseVoiceSmall（约 897MB），并写回 `config.json`；支持 `use-existing` 复用已有 LiveTranslate 环境。新增 `requirements-asr*.txt`
