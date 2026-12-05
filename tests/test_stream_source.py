@@ -10,6 +10,7 @@ from src.stream_source import (
     _find_stream,
     _log_quality,
     build_ffmpeg_cmd,
+    parse_ffmpeg_version,
     collect_stderr_tail,
     format_stderr_tail,
     get_audio_stream,
@@ -692,3 +693,12 @@ def test_log_quality_marks_missing_protocol(caplog):
     with caplog.at_level(logging.INFO):
         _log_quality(stream)
     assert "?/?" in caplog.text
+
+
+def test_parse_ffmpeg_version_uses_first_line():
+    text = "ffmpeg version 7.1.3 Copyright (c) 2000-2025\nbuilt with gcc\n"
+    assert parse_ffmpeg_version(text) == "ffmpeg version 7.1.3 Copyright (c) 2000-2025"
+
+
+def test_parse_ffmpeg_version_handles_empty_output():
+    assert parse_ffmpeg_version("") == "未知版本"

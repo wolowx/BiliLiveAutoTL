@@ -6,7 +6,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 import re
+import subprocess
 from typing import AsyncIterator
 from urllib.parse import urlparse
 
@@ -39,6 +41,30 @@ def resolve_ffmpeg(cfg: dict) -> str:
         raise StreamError(
             "找不到 ffmpeg：请安装 imageio-ffmpeg，或在 config.ffmpeg_path 指定路径"
         ) from exc
+
+
+def parse_ffmpeg_version(output: str) -> str:
+    lines = (output or "").strip().splitlines()
+    return lines[0].strip() if lines else "未知版本"
+
+
+def ffmpeg_version(ffmpeg: str) -> str:
+    """读取 ffmpeg -version 第一行；失败时返回未知版本。"""
+    kwargs = {
+        "capture_output": True,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "timeout": 5,
+        "check": False,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        proc = subprocess.run([ffmpeg, "-version"], **kwargs)
+    except Exception:
+        return "未知版本"
+    return parse_ffmpeg_version(proc.stdout)
 
 
 def build_ffmpeg_cmd(ffmpeg: str, url: str, audio_cfg: dict) -> list[str]:

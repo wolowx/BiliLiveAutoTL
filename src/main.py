@@ -39,6 +39,7 @@ from src.sleep_guard import SleepGuard  # noqa: E402
 from src.stream_source import (  # noqa: E402
     build_ffmpeg_cmd,
     collect_stderr_tail,
+    ffmpeg_version,
     format_stderr_tail,
     get_audio_stream,
     get_lower_quality_stream,
@@ -914,6 +915,7 @@ async def async_main() -> int:
         async def audio_source():
             initial = await get_audio_stream(room, cred)
             ffmpeg = resolve_ffmpeg(cfg)
+            log.info("ffmpeg：%s（%s）", ffmpeg, ffmpeg_version(ffmpeg))
             recheck_seconds = float(
                 cfg.get("stream_quality_recheck_seconds", 60) or 0
             )
