@@ -43,6 +43,7 @@ def find_ollama(cfg: dict | None = None, root: Path | None = None) -> str | None
     which = shutil.which("ollama")
     if which:
         candidates.append(which)
+    candidates.append(r"E:\Ollama\ollama.exe")
     local_appdata = os.environ.get("LOCALAPPDATA")
     if local_appdata:
         candidates.append(

@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 log = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[1]
+LEGACY_MODELS_DIR = Path(r"E:\LocalMT\models")
 
 
 class OllamaStartError(Exception):
@@ -42,10 +43,14 @@ class OllamaManager:
             except Exception:
                 exe = ""
         self.exe = exe
-        self.models_dir = str(
-            translation.get("ollama_models_dir")
-            or (ROOT / "data" / "ollama" / "models")
-        )
+        models_dir = str(translation.get("ollama_models_dir") or "").strip()
+        if not models_dir:
+            default_dir = ROOT / "data" / "ollama" / "models"
+            if default_dir.exists() or not LEGACY_MODELS_DIR.exists():
+                models_dir = str(default_dir)
+            else:
+                models_dir = str(LEGACY_MODELS_DIR)
+        self.models_dir = models_dir
         self.keep_alive = str(
             translation.get("ollama_keep_alive") or "5m"
         )
