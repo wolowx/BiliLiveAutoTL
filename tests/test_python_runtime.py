@@ -75,6 +75,35 @@ def test_python_status_reports_installed(tmp_path):
     assert status["version"] == "3.12.10"
 
 
+def test_find_python312(monkeypatch):
+    monkeypatch.setattr(
+        python_runtime,
+        "python_candidates",
+        lambda root=None: [["python311"], ["python312"]],
+    )
+
+    def runner(cmd, **kwargs):
+        version = "3.12.10" if cmd[0] == "python312" else "3.11.9"
+        return SimpleNamespace(
+            returncode=0, stdout=version + "\n", stderr=""
+        )
+
+    assert python_runtime.find_python312(runner=runner) == ["python312"]
+
+
+def test_find_python312_missing(monkeypatch):
+    monkeypatch.setattr(
+        python_runtime, "python_candidates", lambda root=None: [["a"]]
+    )
+
+    def runner(cmd, **kwargs):
+        return SimpleNamespace(
+            returncode=1, stdout="", stderr="no"
+        )
+
+    assert python_runtime.find_python312(runner=runner) is None
+
+
 def test_python_status_missing(tmp_path):
     status = python_runtime.python_status(tmp_path)
     assert status["installed"] is False

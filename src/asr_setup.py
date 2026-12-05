@@ -175,6 +175,21 @@ def ensure_asr_runtime(
     return python
 
 
+def asr_install_state(root: Path | None = None, cfg: dict | None = None) -> dict:
+    runtime = asr_runtime_status(root)
+    configured = str(
+        ((cfg or {}).get("asr") or {}).get("python_path") or ""
+    ).strip()
+    external = bool(configured and Path(configured).is_file())
+    return {
+        "managed": runtime["installed"],
+        "external": external,
+        "needs_install": not runtime["installed"] and not external,
+        "python": configured or runtime["python"],
+        "flavor": runtime["flavor"],
+    }
+
+
 def asr_runtime_status(root: Path | None = None) -> dict:
     base = Path(root or ROOT)
     state_path = base / "data" / "runtime" / "asr.json"

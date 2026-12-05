@@ -127,6 +127,34 @@ def test_install_asr_runtime_fails_when_verify_fails(tmp_path):
     assert not (tmp_path / "data" / "runtime" / "asr.json").exists()
 
 
+def test_asr_install_state_detects_external_python(tmp_path):
+    python = tmp_path / "external" / "python.exe"
+    python.parent.mkdir(parents=True)
+    python.write_bytes(b"")
+    state = asr_setup.asr_install_state(
+        tmp_path,
+        {"asr": {"python_path": str(python)}},
+    )
+    assert state["external"] is True
+    assert state["managed"] is False
+    assert state["needs_install"] is False
+
+
+def test_asr_install_state_managed(tmp_path):
+    runtime = tmp_path / "data" / "runtime"
+    runtime.mkdir(parents=True)
+    (runtime / "asr.json").write_text(
+        json.dumps({"flavor": "cuda", "python": "data/asr-venv/Scripts/python.exe"}),
+        encoding="utf-8",
+    )
+    python = tmp_path / "data" / "asr-venv" / "Scripts" / "python.exe"
+    python.parent.mkdir(parents=True)
+    python.write_bytes(b"")
+    state = asr_setup.asr_install_state(tmp_path, {})
+    assert state["managed"] is True
+    assert state["needs_install"] is False
+
+
 def test_runtime_status_reads_state(tmp_path):
     runtime = tmp_path / "data" / "runtime"
     runtime.mkdir(parents=True)

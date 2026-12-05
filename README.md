@@ -98,7 +98,7 @@ python tools/ollama_setup.py use-existing --exe E:\Ollama\ollama.exe
 - Python：安装项目自带 Python 3.12。
 - Ollama：按本机显存/内存刷新推荐模型，选择后下载；也可指定已有 Ollama。
 
-安装/下载完成后回到“组件”页点“刷新状态”即可看到结果。
+安装/下载完成后回到“组件”页点“刷新状态”即可看到结果。状态框带独立滚动条；如果检测到已经有 ASR 环境/模型、系统 Python 3.12 或已安装的 Ollama 模型，会先弹确认框，默认选“否”，不会重复下载。
 
 ---
 
@@ -332,6 +332,7 @@ nicemenber 感谢舰长
 - 2026-11-28 翻译前跳过纯标点/无有效字符的 ASR 片段；译文命中 `（无内容）`、`（沉默）`、提示词泄漏等固定说明时也不发送，避免无效弹幕
 - 2026-11-28 提示词要求人名、昵称、地名必须写成中文汉字音译，禁止保留日文假名或英文原文
 - 2026-11-28 发送弹幕前自动去掉译文首尾引号（`“”`、`「」`、`『』`、半角引号等），句中的引号保留；同时兼容“引号包着末尾句号”的情况
+- 2026-12-05 修复“组件”页：状态框增加独立滚动条；安装 ASR、下载 ASR 模型、安装 Python、下载 Ollama 模型前先检查本机是否已有，已有时弹确认框且默认“否”，避免重复下载
 - 2026-12-05 新增首次安装入口 `install.bat` + `tools/bootstrap.py`：检查 Python 3.12、创建机器人 `.venv`、安装 `requirements.txt`（约 260MB）、调用 `init_config.py` 生成配置；然后可在设置窗口“组件”页继续安装 ASR/Ollama
 - 2026-12-05 组件管理第五阶段：设置窗口新增“组件”页，集中显示 ffmpeg/Python/ASR/Ollama 状态；安装/下载按钮会打开命令行窗口显示进度。新增 `tools/python_setup.py`，可下载官方 Python 3.12 并静默安装到 `data/runtime/python312`
 - 2026-12-05 组件管理第三阶段：新增 `tools/ollama_setup.py`，检测 Ollama、读取 `models.json` 按显存/内存/磁盘标注“推荐/可尝试/不适合”，通过 `ollama pull` 下载用户选择的本地模型到 `data/ollama/models`；`OllamaManager` 在未配置路径时自动查找 Ollama，模型目录默认 `data/ollama/models`

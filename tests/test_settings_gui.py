@@ -104,6 +104,145 @@ def test_components_tab_has_buttons(tmp_path):
         root.destroy()
 
 
+def test_components_status_has_scrollbar(tmp_path):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        assert app.comp_status.cget("yscrollcommand")
+    finally:
+        root.destroy()
+
+
+def test_install_asr_skips_existing_external_environment(
+    monkeypatch, tmp_path
+):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        monkeypatch.setattr(
+            gui_mod,
+            "asr_install_state",
+            lambda *_args, **_kwargs: {
+                "managed": False,
+                "external": True,
+                "needs_install": False,
+                "python": r"E:\LiveTranslate\.venv\Scripts\python.exe",
+                "flavor": "",
+            },
+        )
+        monkeypatch.setattr(
+            gui_mod.messagebox, "askyesno", lambda *a, **k: False
+        )
+        calls = []
+        app._run_component_cli = lambda *a: calls.append(a)
+        app._install_asr("cuda")
+        assert calls == []
+    finally:
+        root.destroy()
+
+
+def test_download_asr_model_skips_when_installed(monkeypatch, tmp_path):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        monkeypatch.setattr(
+            gui_mod,
+            "asr_model_status",
+            lambda _path: {
+                "installed": True,
+                "path": "model",
+                "snapshot": "snapshot",
+                "size_bytes": 100,
+            },
+        )
+        monkeypatch.setattr(
+            gui_mod.messagebox, "askyesno", lambda *a, **k: False
+        )
+        calls = []
+        app._run_component_cli = lambda *a: calls.append(a)
+        app._download_asr_model()
+        assert calls == []
+    finally:
+        root.destroy()
+
+
+def test_install_python_skips_when_system_python_exists(
+    monkeypatch, tmp_path
+):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        monkeypatch.setattr(
+            gui_mod,
+            "python_status",
+            lambda _root: {"installed": False, "path": "", "version": ""},
+        )
+        monkeypatch.setattr(
+            gui_mod, "find_python312", lambda _root: ["py", "-3.12"]
+        )
+        messages = []
+        monkeypatch.setattr(
+            gui_mod.messagebox,
+            "showinfo",
+            lambda title, message, **kwargs: messages.append(title),
+        )
+        calls = []
+        app._run_component_cli = lambda *a: calls.append(a)
+        app._install_python()
+        assert calls == []
+        assert messages == ["不需要安装"]
+    finally:
+        root.destroy()
+
+
+def test_download_ollama_model_skips_when_installed(monkeypatch, tmp_path):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app.comp_model.set("qwen3:8b")
+        monkeypatch.setattr(
+            gui_mod, "find_ollama", lambda *_args: "ollama.exe"
+        )
+        monkeypatch.setattr(gui_mod, "ollama_running", lambda: True)
+        monkeypatch.setattr(
+            gui_mod, "installed_models", lambda _exe: ["qwen3:8b"]
+        )
+        monkeypatch.setattr(
+            gui_mod.messagebox, "askyesno", lambda *a, **k: False
+        )
+        calls = []
+        app._run_component_cli = lambda *a: calls.append(a)
+        app._download_selected_model()
+        assert calls == []
+    finally:
+        root.destroy()
+
+
 def test_settings_app_switch_scheme_switches_all_fields(tmp_path):
     prepare(tmp_path)
     try:

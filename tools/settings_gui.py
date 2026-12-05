@@ -23,6 +23,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from src.asr_setup import (  # noqa: E402
+    asr_install_state,
     asr_model_status,
     asr_runtime_status,
     detect_nvidia_gpus,
@@ -45,7 +46,7 @@ from src.ollama_setup import (  # noqa: E402
     recommend_models,
     update_config_ollama,
 )
-from src.python_runtime import python_status  # noqa: E402
+from src.python_runtime import find_python312, python_status  # noqa: E402
 from src.stream_source import ffmpeg_version, resolve_ffmpeg  # noqa: E402
 from src.dpapi import DpapiError  # noqa: E402
 from src.model_schemes import (  # noqa: E402
@@ -1127,7 +1128,22 @@ class SettingsApp(ttk.Frame):
             font=("Consolas", 9),
         )
         self.comp_status.grid(row=0, column=0, sticky="nsew")
-        self.comp_status.configure(state="disabled")
+        status_scroll = ttk.Scrollbar(
+            status_frame, orient="vertical", command=self.comp_status.yview
+        )
+        status_scroll.grid(row=0, column=1, sticky="ns")
+        self.comp_status.configure(
+            state="disabled", yscrollcommand=status_scroll.set
+        )
+
+        def status_wheel(event):
+            step = int(-event.delta / 120) if event.delta else 0
+            if step == 0:
+                step = -1 if event.delta > 0 else 1
+            self.comp_status.yview_scroll(step, "units")
+            return "break"
+
+        self.comp_status.bind("<MouseWheel>", status_wheel)
         ttk.Button(
             status_frame, text="刷新状态", command=self._refresh_components
         ).grid(row=1, column=0, sticky="w", pady=(6, 0))
@@ -1149,16 +1165,12 @@ class SettingsApp(ttk.Frame):
         ttk.Button(
             asr_frame,
             text="安装 ASR 运行时（CUDA）",
-            command=lambda: self._run_component_cli(
-                "asr_setup.py", "install", "--flavor", "cuda"
-            ),
+            command=lambda: self._install_asr("cuda"),
         ).grid(row=0, column=0, sticky="w")
         ttk.Button(
             asr_frame,
             text="安装 ASR 运行时（CPU）",
-            command=lambda: self._run_component_cli(
-                "asr_setup.py", "install", "--flavor", "cpu"
-            ),
+            command=lambda: self._install_asr("cpu"),
         ).grid(row=0, column=1, sticky="w", padx=(8, 0))
         ttk.Button(
             asr_frame,
@@ -1168,9 +1180,7 @@ class SettingsApp(ttk.Frame):
         ttk.Button(
             asr_frame,
             text="下载 ASR 模型",
-            command=lambda: self._run_component_cli(
-                "asr_setup.py", "download-model"
-            ),
+            command=self._download_asr_model,
         ).grid(row=1, column=0, sticky="w", pady=(6, 0))
         ttk.Label(
             asr_frame,
@@ -1182,7 +1192,7 @@ class SettingsApp(ttk.Frame):
         ttk.Button(
             python_frame,
             text="安装 Python 3.12",
-            command=lambda: self._run_component_cli("python_setup.py", "install"),
+            command=self._install_python,
         ).grid(row=0, column=0, sticky="w")
         ttk.Label(
             python_frame,
@@ -1333,6 +1343,95 @@ class SettingsApp(ttk.Frame):
             message = f"当前已是最新：{result['latest']}"
         messagebox.showinfo("ffmpeg 更新", message, parent=self)
 
+    def _install_asr(self, flavor: str) -> None:
+        cfg = self._component_cfg()
+        state = asr_install_state(self.base_dir, cfg)
+        size = "约 5GB" if flavor == "cuda" else "约 1GB"
+        if state["managed"]:
+            if not messagebox.askyesno(
+                "ASR 已安装",
+                f"项目内 ASR 运行时已安装（{state['flavor'] or '未知'}）。\n"
+                f"仍要重新安装（{size}）吗？",
+                parent=self,
+                default=messagebox.NO,
+            ):
+                return
+        elif state["external"]:
+            if not messagebox.askyesno(
+                "已有 ASR 环境",
+                f"检测到已有 ASR 环境：\n{state['python']}\n\n"
+                f"仍要下载安装项目内运行时（{size}）吗？",
+                parent=self,
+                default=messagebox.NO,
+            ):
+                return
+        elif not messagebox.askyesno(
+            "安装 ASR 运行时",
+            f"将下载 {size}，继续吗？",
+            parent=self,
+            default=messagebox.NO,
+        ):
+            return
+        self._run_component_cli(
+            "asr_setup.py", "install", "--flavor", flavor
+        )
+
+    def _download_asr_model(self) -> None:
+        cfg = self._component_cfg()
+        asr_cfg = cfg.get("asr") or {}
+        configured = str(asr_cfg.get("model_path") or "").strip()
+        model_path = (
+            Path(configured)
+            if configured
+            else self.base_dir / "data" / "models" / "iic--SenseVoiceSmall"
+        )
+        status = asr_model_status(model_path)
+        if status["installed"]:
+            size = status["size_bytes"] / (1024 * 1024)
+            if not messagebox.askyesno(
+                "ASR 模型已安装",
+                f"已安装（约 {size:.0f} MB）：\n{status['path']}\n\n"
+                "仍要重新下载（约 897MB）吗？",
+                parent=self,
+                default=messagebox.NO,
+            ):
+                return
+        elif not messagebox.askyesno(
+            "下载 ASR 模型",
+            "将下载 SenseVoiceSmall（约 897MB），继续吗？",
+            parent=self,
+            default=messagebox.NO,
+        ):
+            return
+        self._run_component_cli("asr_setup.py", "download-model")
+
+    def _install_python(self) -> None:
+        status = python_status(self.base_dir)
+        if status["installed"]:
+            messagebox.showinfo(
+                "Python 已安装",
+                f"项目 Python 已安装：\n{status['version'] or status['path']}",
+                parent=self,
+            )
+            return
+        candidate = find_python312(self.base_dir)
+        if candidate:
+            messagebox.showinfo(
+                "不需要安装",
+                f"系统已有 Python 3.12：\n{' '.join(candidate)}\n\n"
+                "不需要再下载项目 Python。",
+                parent=self,
+            )
+            return
+        if not messagebox.askyesno(
+            "安装 Python 3.12",
+            "将下载官方 Python 3.12 安装包（约 25MB），继续吗？",
+            parent=self,
+            default=messagebox.NO,
+        ):
+            return
+        self._run_component_cli("python_setup.py", "install")
+
     def _refresh_component_models(self) -> None:
         try:
             catalog = load_model_catalog(ROOT / "models.json")
@@ -1356,6 +1455,24 @@ class SettingsApp(ttk.Frame):
             messagebox.showwarning(
                 "未选择模型", "请先点“刷新推荐模型”并选择一个。", parent=self
             )
+            return
+        cfg = self._component_cfg()
+        exe = find_ollama(cfg, self.base_dir)
+        if exe and ollama_running():
+            if model in installed_models(exe):
+                if not messagebox.askyesno(
+                    "本地模型已安装",
+                    f"{model} 已安装。\n仍要重新下载/更新吗？",
+                    parent=self,
+                    default=messagebox.NO,
+                ):
+                    return
+        if not messagebox.askyesno(
+            "下载本地模型",
+            f"将下载 {model}，继续吗？",
+            parent=self,
+            default=messagebox.NO,
+        ):
             return
         self._run_component_cli("ollama_setup.py", "pull", "--model", model)
 

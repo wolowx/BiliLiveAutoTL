@@ -8,6 +8,7 @@ import os
 import subprocess
 from pathlib import Path
 
+from src.asr_setup import python_candidates
 from src.components import compare_versions, parse_version
 
 log = logging.getLogger("autotl.python_runtime")
@@ -45,6 +46,31 @@ def _read_version(python: Path, runner=subprocess.run) -> str:
     if getattr(proc, "returncode", 1) != 0:
         return ""
     return str(getattr(proc, "stdout", "") or "").strip()
+
+
+def _is_312(cmd: list[str], runner=subprocess.run) -> bool:
+    try:
+        proc = runner(
+            [
+                *cmd,
+                "-c",
+                "import sys; print('.'.join(map(str, sys.version_info[:2])))",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except Exception:
+        return False
+    return str(getattr(proc, "stdout", "") or "").strip().startswith("3.12")
+
+
+def find_python312(root: Path | None = None, runner=subprocess.run):
+    for candidate in python_candidates(root):
+        if _is_312(candidate, runner):
+            return candidate
+    return None
 
 
 def python_status(root: Path | None = None, version_reader=None) -> dict:
