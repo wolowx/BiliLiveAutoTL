@@ -110,8 +110,8 @@ DEFAULTS: dict = {
         "auth_error_is_fatal": True,
         "failure_cooldown_seconds": 60,
         "max_cooldowns": 3,
-        "ollama_exe": r"E:\Ollama\ollama.exe",
-        "ollama_models_dir": r"E:\LocalMT\models",
+        "ollama_exe": "",
+        "ollama_models_dir": "",
         "ollama_start_timeout_seconds": 30,
         "ollama_keep_alive": "5m",
         "system_prompt": (

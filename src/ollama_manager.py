@@ -16,6 +16,8 @@ from urllib.parse import urlparse
 
 log = logging.getLogger(__name__)
 
+ROOT = Path(__file__).resolve().parents[1]
+
 
 class OllamaStartError(Exception):
     """Ollama 无法启动；message 可直接写进日志/通知。"""
@@ -31,11 +33,18 @@ class OllamaManager:
         clock=time.monotonic,
     ):
         translation = (cfg or {}).get("translation", {})
-        self.exe = str(
-            translation.get("ollama_exe") or r"E:\Ollama\ollama.exe"
-        )
+        exe = str(translation.get("ollama_exe") or "").strip()
+        if not exe:
+            try:
+                from src.ollama_setup import find_ollama
+
+                exe = find_ollama(cfg) or ""
+            except Exception:
+                exe = ""
+        self.exe = exe
         self.models_dir = str(
-            translation.get("ollama_models_dir") or r"E:\LocalMT\models"
+            translation.get("ollama_models_dir")
+            or (ROOT / "data" / "ollama" / "models")
         )
         self.keep_alive = str(
             translation.get("ollama_keep_alive") or "5m"

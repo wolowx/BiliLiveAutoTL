@@ -61,6 +61,21 @@ python tools/asr_setup.py use-existing --python E:\LiveTranslate\.venv\Scripts\p
 - `use-existing`：直接使用已有的 FunASR 环境，不重新下载。
 - 安装成功后自动写入 `config.json` 的 `asr.python_path` / `asr.model_path`。
 
+### 本地翻译 Ollama（可选）
+
+```text
+python tools/ollama_setup.py status
+python tools/ollama_setup.py models
+python tools/ollama_setup.py pull --model hunyuan-mt-7b:q5_k_m
+python tools/ollama_setup.py use-existing --exe E:\Ollama\ollama.exe
+```
+
+- `status`：显示 Ollama 路径、显卡/显存/内存/磁盘、已安装模型。
+- `models`：读取 `models.json`，按当前显存/内存给每个模型标“推荐 / 可尝试（显存不足会变慢）/ 不适合”。
+- `pull`：用 `OLLAMA_MODELS=data/ollama/models` 下载指定模型，并写回配置；不装不影响云端翻译。
+- `use-existing`：复用已经安装的 Ollama。
+- Ollama 自身没装时，按提示访问 `https://ollama.com/download` 安装；本项目不自动执行第三方安装包。
+
 ---
 
 ## 2. 首次配置（只做一次）
@@ -292,6 +307,7 @@ nicemenber 感谢舰长
 - 2026-11-28 翻译前跳过纯标点/无有效字符的 ASR 片段；译文命中 `（无内容）`、`（沉默）`、提示词泄漏等固定说明时也不发送，避免无效弹幕
 - 2026-11-28 提示词要求人名、昵称、地名必须写成中文汉字音译，禁止保留日文假名或英文原文
 - 2026-11-28 发送弹幕前自动去掉译文首尾引号（`“”`、`「」`、`『』`、半角引号等），句中的引号保留；同时兼容“引号包着末尾句号”的情况
+- 2026-12-05 组件管理第三阶段：新增 `tools/ollama_setup.py`，检测 Ollama、读取 `models.json` 按显存/内存/磁盘标注“推荐/可尝试/不适合”，通过 `ollama pull` 下载用户选择的本地模型到 `data/ollama/models`；`OllamaManager` 在未配置路径时自动查找 Ollama，模型目录默认 `data/ollama/models`
 - 2026-12-05 组件管理第二阶段：新增 `tools/asr_setup.py`，可检测 NVIDIA 显卡、创建独立 `data/asr-venv`、按 CUDA/CPU 安装 FunASR 运行时、通过 ModelScope 下载 SenseVoiceSmall（约 897MB），并写回 `config.json`；支持 `use-existing` 复用已有 LiveTranslate 环境。新增 `requirements-asr*.txt`
 - 2026-12-05 组件管理第一阶段：新增 ffmpeg 版本检查/导入/下载安装 CLI（`tools/components.py`），安装到 `data/runtime/ffmpeg/<version>/` 并保留旧版本；新增 `components.json` 清单（版本/地址/SHA256）和 `models.json` 本地模型目录（含 Hunyuan-MT、Qwen3、Gemma3、Aya、Llama 等 20+ 档）。`resolve_ffmpeg` 会优先使用项目管理的版本
 - 2026-12-05 排查拉流断开时增加诊断信息：启动/开播日志记录 ffmpeg 路径和版本，拉流日志记录协议与格式（如 `http_hls/fmp4`），便于对比不同 ffmpeg 版本的稳定性

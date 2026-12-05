@@ -45,6 +45,17 @@ class FakeClock:
         self.t += seconds
 
 
+def test_auto_detects_ollama_when_path_blank(monkeypatch, tmp_path):
+    exe = tmp_path / "ollama.exe"
+    exe.write_bytes(b"")
+    monkeypatch.setattr(
+        "src.ollama_setup.find_ollama", lambda cfg: str(exe)
+    )
+    manager = OllamaManager({"translation": {}})
+    assert manager.exe == str(exe)
+    assert manager.models_dir.endswith("data\\ollama\\models")
+
+
 async def test_reuses_running_ollama():
     calls = {"spawn": 0}
 
