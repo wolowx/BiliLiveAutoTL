@@ -1145,7 +1145,8 @@ class SettingsApp(ttk.Frame):
         ).grid(row=1, column=0, sticky="w", pady=(6, 0))
         _hint_label(
             asr_frame,
-            "运行环境 CUDA 约 5GB、CPU 约 1GB。语音模型约 897MB。",
+            "CUDA 版需要 NVIDIA 显卡。没有 NVIDIA 显卡就用 CPU 版。"
+            "运行环境 CUDA 约 5GB、CPU 约 1GB，语音模型约 897MB。",
         ).grid(row=2, column=0, sticky="ew", pady=(6, 0))
 
         python_frame = ttk.LabelFrame(
@@ -1571,8 +1572,7 @@ class SettingsApp(ttk.Frame):
         self.glossary_label.grid(row=0, column=0, sticky="w")
         _hint_label(
             tab,
-            "每行“日文 中文”或“日文 => 中文”。# 开头的行是注释。"
-            "换房间号后保存时会询问写到哪个文件。",
+            "每行“日文 中文”或“日文 => 中文”。日文可写罗马音。",
         ).grid(row=1, column=0, sticky="ew", pady=(4, 6))
 
         text_frame = ttk.Frame(tab)

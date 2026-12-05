@@ -108,6 +108,7 @@ def test_components_tab_has_buttons(tmp_path):
         ):
             assert title in texts
         assert not any("；" in text for text in texts)
+        assert any("CUDA 版需要 NVIDIA 显卡" in text for text in texts)
     finally:
         root.destroy()
 
@@ -591,6 +592,24 @@ def test_settings_app_delete_scheme(tmp_path, monkeypatch):
 
     store = load_scheme_store(tmp_path)
     assert all(item["id"] != "custom" for item in store["schemes"])
+
+
+def test_glossary_hint_mentions_romaji(tmp_path):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        texts = _widget_texts(app)
+        hints = [text for text in texts if "日文可写罗马音" in text]
+        assert hints
+        assert not any("换房间号后保存" in text for text in texts)
+        assert not any("# 开头的行是注释" in text for text in texts)
+    finally:
+        root.destroy()
 
 
 def test_settings_app_room_combo_lists_history_and_glossaries(tmp_path):
