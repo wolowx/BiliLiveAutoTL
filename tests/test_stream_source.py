@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import asyncio
+import logging
 
 import pytest
 from bilibili_api.live import ScreenResolution
@@ -7,6 +8,7 @@ from bilibili_api.live import ScreenResolution
 from src.stream_source import (
     StreamError,
     _find_stream,
+    _log_quality,
     build_ffmpeg_cmd,
     collect_stderr_tail,
     format_stderr_tail,
@@ -660,3 +662,33 @@ def test_resolve_ffmpeg_prefers_config(tmp_path):
     exe = tmp_path / "ffmpeg.exe"
     exe.write_bytes(b"")
     assert resolve_ffmpeg({"ffmpeg_path": str(exe)}) == str(exe)
+
+
+def test_log_quality_includes_protocol_and_format(caplog):
+    stream = {
+        "qn": 250,
+        "width": 1280,
+        "height": 720,
+        "codec": "avc",
+        "protocol": "http_hls",
+        "format": "fmp4",
+        "host": "example.bilivideo.com",
+        "hosts": ["example.bilivideo.com"],
+    }
+    with caplog.at_level(logging.INFO):
+        _log_quality(stream)
+    assert "http_hls/fmp4" in caplog.text
+
+
+def test_log_quality_marks_missing_protocol(caplog):
+    stream = {
+        "qn": 250,
+        "width": 1280,
+        "height": 720,
+        "codec": "avc",
+        "host": "example.bilivideo.com",
+        "hosts": ["example.bilivideo.com"],
+    }
+    with caplog.at_level(logging.INFO):
+        _log_quality(stream)
+    assert "?/?" in caplog.text

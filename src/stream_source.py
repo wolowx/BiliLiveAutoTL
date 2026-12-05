@@ -264,10 +264,12 @@ def _log_quality(stream: dict) -> None:
     height = stream.get("height")
     size = f"{width}x{height}" if width and height else "未知分辨率"
     log.info(
-        "拉流清晰度：qn=%s（%s，%s，%s）",
+        "拉流清晰度：qn=%s（%s，%s，%s/%s，%s）",
         qn,
         size,
         stream.get("codec") or "?",
+        stream.get("protocol") or "?",
+        stream.get("format") or "?",
         host_text,
     )
 
