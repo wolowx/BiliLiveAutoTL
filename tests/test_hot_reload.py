@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+import logging
+
 from src.hot_reload import HotReloader, read_hot, write_hot
 
 
@@ -148,6 +150,27 @@ def test_prompt_and_glossary_apply_only_for_same_room(tmp_path):
     )
     reloader.poll()
     assert translator.system_prompt == "新提示"
+
+
+def test_logs_specific_applied_parameters(caplog, tmp_path):
+    reloader, _, _, _, _ = make_reloader(tmp_path)
+    write_hot(
+        reloader.path,
+        {
+            "dry_run": False,
+            "danmaku": {"prefix": "["},
+            "vad": {"mode": "fixed"},
+            "translation": {"temperature": 0.8},
+        },
+        scheme_id="scheme-1",
+        room_id=1,
+    )
+    with caplog.at_level(logging.INFO, logger="autotl.hot_reload"):
+        reloader.poll()
+    assert "试运行=关" in caplog.text
+    assert "前缀='['" in caplog.text
+    assert "VAD 模式='fixed'" in caplog.text
+    assert "温度=0.8" in caplog.text
 
 
 def test_invalid_hot_file_is_ignored(tmp_path):

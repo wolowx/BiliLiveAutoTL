@@ -68,6 +68,56 @@ def _number(values: dict, key: str, default=None):
     return value
 
 
+_MISSING = object()
+_TOP_LABELS = {
+    "dry_run": "试运行",
+    "keep_waiting": "结束后继续等待",
+    "poll_interval_seconds": "轮询间隔",
+    "max_wait_for_live_seconds": "最长等待",
+}
+_DANMAKU_LABELS = {
+    "send_interval_min_seconds": "发送间隔最小",
+    "send_interval_max_seconds": "发送间隔最大",
+    "prefix": "前缀",
+    "suffix": "后缀",
+    "max_length": "最大字数",
+    "min_length": "最小字数",
+    "strip_period": "删句号",
+    "repeat_guard_enabled": "重复拦截启用",
+    "repeat_guard_min_length": "重复拦截最少字数",
+    "repeat_guard_max_consecutive": "重复拦截允许次数",
+    "repeat_guard_reset_after": "重复拦截清空上下文",
+}
+_VAD_LABELS = {
+    "mode": "VAD 模式",
+    "energy_threshold": "能量阈值",
+    "noise_margin_db": "自适应灵敏度",
+    "absolute_floor_dbfs": "绝对静音门限",
+    "max_speech_seconds": "最长一句",
+    "silence_seconds": "句末停顿",
+}
+_TRANSLATION_LABELS = {
+    "temperature": "温度",
+    "context_turns": "上下文轮数",
+    "thinking_style": "禁用思考",
+    "streaming": "流式传输",
+    "json_response": "结构化 JSON",
+    "no_system_role": "无 system 角色",
+    "prompt": "提示词",
+    "glossary": "术语表",
+}
+
+
+def _format_value(value) -> str:
+    if isinstance(value, bool):
+        return "开" if value else "关"
+    if isinstance(value, float):
+        return f"{value:g}"
+    if isinstance(value, str):
+        return repr(value)
+    return str(value)
+
+
 class HotReloader:
     """持有运行中对象，按热更新文件修改它们。"""
 
@@ -96,6 +146,7 @@ class HotReloader:
         self.pipeline = None
         self._seq = None
         self._values: dict = {}
+        self._last_values: dict = {}
         self._scheme_id = ""
         self._room_id: int | None = None
         self._task: asyncio.Task | None = None
@@ -112,6 +163,8 @@ class HotReloader:
         if data is None:
             return False
         self._seq = data.get("seq")
+        values = data.get("values")
+        self._last_values = values if isinstance(values, dict) else {}
         return True
 
     def attach_pipeline(self, pipeline) -> None:
@@ -179,25 +232,58 @@ class HotReloader:
                 return False
         return True
 
+    def _diff(
+        self,
+        section: str | None,
+        labels: dict,
+        data: dict,
+        old: dict,
+    ) -> list[str]:
+        old_data = old.get(section) if section else old
+        if not isinstance(old_data, dict):
+            old_data = {}
+        items: list[str] = []
+        for key, label in labels.items():
+            if key not in data:
+                continue
+            value = data[key]
+            if old_data.get(key, _MISSING) == value:
+                continue
+            if section == "translation" and key in ("prompt", "glossary"):
+                items.append(label)
+            else:
+                items.append(f"{label}={_format_value(value)}")
+        return items
+
     def _apply_values(self, values: dict) -> None:
         applied: list[str] = []
+        old = self._last_values if isinstance(self._last_values, dict) else {}
         try:
             dry_run = values.get("dry_run")
             if isinstance(dry_run, bool) and self.sender is not None:
                 self.sender.apply_hot({"dry_run": dry_run})
-                applied.append("试运行")
+                applied += self._diff(
+                    None, {"dry_run": "试运行"}, values, old
+                )
 
             keep_waiting = values.get("keep_waiting")
             if isinstance(keep_waiting, bool):
                 self.keep_waiting = keep_waiting
-                applied.append("结束后继续等待")
+                applied += self._diff(
+                    None, {"keep_waiting": "结束后继续等待"}, values, old
+                )
 
             poll = _number(values, "poll_interval_seconds")
             if poll is not None and self.room_monitor is not None:
                 self.room_monitor.apply_hot(
                     {"poll_interval_seconds": poll}
                 )
-                applied.append("轮询间隔")
+                applied += self._diff(
+                    None,
+                    {"poll_interval_seconds": "轮询间隔"},
+                    values,
+                    old,
+                )
 
             wait = _number(values, "max_wait_for_live_seconds")
             if wait is not None:
@@ -206,7 +292,12 @@ class HotReloader:
                     self.room_monitor.apply_hot(
                         {"max_wait_for_live_seconds": wait}
                     )
-                applied.append("最长等待")
+                applied += self._diff(
+                    None,
+                    {"max_wait_for_live_seconds": "最长等待"},
+                    values,
+                    old,
+                )
 
             danmaku = values.get("danmaku")
             if isinstance(danmaku, dict):
@@ -214,7 +305,9 @@ class HotReloader:
                     self.sender.apply_hot(danmaku)
                 if self.pipeline is not None:
                     self.pipeline.apply_hot_danmaku(danmaku)
-                applied.append("弹幕")
+                applied += self._diff(
+                    "danmaku", _DANMAKU_LABELS, danmaku, old
+                )
 
             vad = values.get("vad")
             if isinstance(vad, dict) and self.pipeline is not None:
@@ -222,37 +315,56 @@ class HotReloader:
                 pipeline_config = getattr(self.pipeline, "config", None)
                 if isinstance(pipeline_config, dict):
                     pipeline_config.setdefault("vad", {}).update(vad)
-                applied.append("VAD")
+                applied += self._diff("vad", _VAD_LABELS, vad, old)
 
             translation = values.get("translation")
-            if isinstance(translation, dict) and self._scheme_matches(
-                translation
-            ):
-                if self.translator is not None:
-                    self.translator.apply_hot(translation)
-                if self.pipeline is not None:
-                    turns = _number(translation, "context_turns")
-                    if turns is not None:
-                        self.pipeline.context_turns = max(0, int(turns))
-                applied.append("翻译参数")
-
-                prompt = translation.get("prompt")
-                glossary = translation.get("glossary")
-                if isinstance(prompt, str) or isinstance(glossary, str):
+            if isinstance(translation, dict):
+                if not self._scheme_matches(translation):
+                    log.info(
+                        "热更新跳过翻译参数：方案、模型或 API 地址"
+                        "与当前运行的不一致"
+                    )
+                else:
                     if self.translator is not None:
-                        room_matches = (
-                            self._room_id is None
-                            or int(self._room_id) == int(self.room_id)
-                        )
-                        self.translator.system_prompt = build_system_prompt(
-                            prompt if isinstance(prompt, str) else "",
-                            glossary
-                            if isinstance(glossary, str) and room_matches
-                            else "",
-                        )
-                        applied.append("提示词/术语表")
+                        self.translator.apply_hot(translation)
+                    if self.pipeline is not None:
+                        turns = _number(translation, "context_turns")
+                        if turns is not None:
+                            self.pipeline.context_turns = max(0, int(turns))
+
+                    prompt = translation.get("prompt")
+                    glossary = translation.get("glossary")
+                    room_matches = (
+                        self._room_id is None
+                        or int(self._room_id) == int(self.room_id)
+                    )
+                    if isinstance(prompt, str) or isinstance(glossary, str):
+                        if self.translator is not None:
+                            self.translator.system_prompt = (
+                                build_system_prompt(
+                                    prompt
+                                    if isinstance(prompt, str)
+                                    else "",
+                                    glossary
+                                    if isinstance(
+                                        glossary, str
+                                    ) and room_matches
+                                    else "",
+                                )
+                            )
+                    labels = dict(_TRANSLATION_LABELS)
+                    if not room_matches:
+                        labels.pop("glossary", None)
+                    applied += self._diff(
+                        "translation", labels, translation, old
+                    )
         except Exception as exc:
             log.warning("热更新应用失败: %s", exc, exc_info=True)
             return
+        self._last_values = json.loads(
+            json.dumps(values, ensure_ascii=False)
+        )
         if applied:
-            log.info("已应用热更新：%s", "、".join(applied))
+            log.info("热更新已应用：%s", "、".join(applied))
+        else:
+            log.info("热更新已应用：可热更新参数无变化")

@@ -213,6 +213,8 @@ class SettingsApp(ttk.Frame):
         self.probe_job = None
         self.probe_started = 0.0
         self.probe_seconds = 0
+        self._change_hint_job = None
+        self._change_hint_active = False
 
         try:
             self.option_add("*Font", _FONT)
@@ -223,6 +225,8 @@ class SettingsApp(ttk.Frame):
         self._build_ui()
         self.pack(fill="both", expand=True)
         self.load()
+        self._bind_change_hints()
+        self._poll_change_hint()
 
     # ---------------------------------------------------------------- 变量
     def _build_variables(self) -> None:
@@ -440,7 +444,7 @@ class SettingsApp(ttk.Frame):
     def _build_run_tab(self) -> None:
         tab = self._new_tab("运行")
         tab.columnconfigure(1, weight=1)
-        ttk.Label(tab, text="直播间号").grid(
+        ttk.Label(tab, text="直播间号（重启生效）").grid(
             row=0, column=0, sticky="w", pady=6
         )
         room_frame = ttk.Frame(tab)
@@ -457,7 +461,7 @@ class SettingsApp(ttk.Frame):
         )
         ttk.Label(
             room_frame,
-            text="（可直接输入，或下拉选择用过的直播间）",
+            text="（可直接输入或下拉选择。修改后需重启机器人）",
             foreground="#666",
             font=_HINT_FONT,
         ).pack(side="left", padx=6)
@@ -502,7 +506,7 @@ class SettingsApp(ttk.Frame):
         )
         ttk.Checkbutton(
             wait_frame,
-            text="提前预加载 ASR 模型（等待开播时占显存，开播即可翻译）",
+            text="提前预加载 ASR 模型（等待开播时占显存，开播即可翻译。重启生效）",
             variable=self.var_preload_asr,
         ).grid(row=2, column=0, columnspan=4, sticky="w", pady=(6, 0))
         ttk.Checkbutton(
@@ -520,7 +524,9 @@ class SettingsApp(ttk.Frame):
             "不勾选预加载时，开播后才加载模型，等待期间更省显存。",
         ).grid(row=4, column=0, columnspan=4, sticky="ew", pady=(4, 0))
 
-        account = ttk.LabelFrame(tab, text="发送账号", padding=8)
+        account = ttk.LabelFrame(
+            tab, text="发送账号（更换需重启）", padding=8
+        )
         account.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(12, 0))
         account.columnconfigure(0, weight=1)
         ttk.Label(account, textvariable=self.account_text).grid(
@@ -541,7 +547,7 @@ class SettingsApp(ttk.Frame):
         _hint_label(
             account,
             "更换账号会删除当前凭据并打开扫码窗口。"
-            "请先关闭正在运行的 DanmakuBot.bat。",
+            "请先关闭正在运行的 DanmakuBot.bat，更换后需要重启机器人。",
         ).grid(row=1, column=0, columnspan=2, sticky="ew", pady=(6, 0))
 
         _hint_label(
@@ -718,7 +724,7 @@ class SettingsApp(ttk.Frame):
         audio_frame = ttk.LabelFrame(tab, text="音频输入", padding=8)
         audio_frame.grid(row=1, column=0, sticky="ew", pady=(0, 8))
         audio_frame.columnconfigure(2, weight=1)
-        ttk.Label(audio_frame, text="音量增益").grid(
+        ttk.Label(audio_frame, text="音量增益（重启生效）").grid(
             row=0, column=0, sticky="w"
         )
         ttk.Spinbox(
@@ -733,7 +739,8 @@ class SettingsApp(ttk.Frame):
         _hint_label(
             audio_frame,
             "原始流通常比播放器听到的声音小。可试 10（约 3 倍），"
-            "自带限幅防削波。0 = 不放大。",
+            "自带限幅防削波。0 = 不放大。保存后需要重启机器人"
+            "（重新打开音频流）才生效。",
         ).grid(row=1, column=0, columnspan=3, sticky="ew", pady=(4, 0))
         measure_frame = ttk.Frame(audio_frame)
         measure_frame.grid(
@@ -907,7 +914,7 @@ class SettingsApp(ttk.Frame):
         tab = self._new_tab("翻译", scrollable=True)
         tab.columnconfigure(1, weight=1)
 
-        ttk.Label(tab, text="翻译方案").grid(
+        ttk.Label(tab, text="翻译方案（切换需重启）").grid(
             row=0, column=0, sticky="w", pady=4
         )
         scheme_frame = ttk.Frame(tab)
@@ -943,7 +950,7 @@ class SettingsApp(ttk.Frame):
         )
         self.scheme_name_entry.grid(row=2, column=1, sticky="ew", pady=4)
 
-        ttk.Label(tab, text="类型").grid(
+        ttk.Label(tab, text="类型（重启生效）").grid(
             row=3, column=0, sticky="w", pady=4
         )
         self.scheme_type_combo = ttk.Combobox(
@@ -959,7 +966,7 @@ class SettingsApp(ttk.Frame):
             lambda _event: self._on_scheme_type_changed(),
         )
 
-        ttk.Label(tab, text="模型名称").grid(
+        ttk.Label(tab, text="模型名称（重启生效）").grid(
             row=4, column=0, sticky="w", pady=4
         )
         self.model_entry = ttk.Entry(
@@ -967,7 +974,7 @@ class SettingsApp(ttk.Frame):
         )
         self.model_entry.grid(row=4, column=1, sticky="ew", pady=4)
 
-        ttk.Label(tab, text="API 地址").grid(
+        ttk.Label(tab, text="API 地址（重启生效）").grid(
             row=5, column=0, sticky="w", pady=4
         )
         self.api_base_entry = ttk.Entry(
@@ -975,7 +982,7 @@ class SettingsApp(ttk.Frame):
         )
         self.api_base_entry.grid(row=5, column=1, sticky="ew", pady=4)
 
-        ttk.Label(tab, text="代理").grid(
+        ttk.Label(tab, text="代理（重启生效）").grid(
             row=6, column=0, sticky="w", pady=4
         )
         proxy_frame = ttk.Frame(tab)
@@ -1069,7 +1076,7 @@ class SettingsApp(ttk.Frame):
         )
         self.no_system_role_check.pack(side="left", padx=(12, 0))
 
-        ttk.Label(tab, text="API Key").grid(
+        ttk.Label(tab, text="API Key（重启生效）").grid(
             row=11, column=0, sticky="w", pady=4
         )
         key_frame = ttk.Frame(tab)
@@ -1093,7 +1100,8 @@ class SettingsApp(ttk.Frame):
         _hint_label(
             tab,
             "所有云端方案的 API Key 都用 Windows 加密保存。"
-            "本地 Ollama 不需要 Key。",
+            "本地 Ollama 不需要 Key。切换翻译方案、类型、模型、"
+            "API 地址、Key 或代理后需要重启机器人。",
         ).grid(row=12, column=0, columnspan=2, sticky="ew", pady=(0, 8))
 
         prompt_frame = ttk.LabelFrame(tab, text="提示词", padding=8)
@@ -1174,7 +1182,8 @@ class SettingsApp(ttk.Frame):
         ).grid(row=0, column=0, sticky="w")
         _hint_label(
             ffmpeg_frame,
-            "检查只提示，不会自动更新。下载地址在 components.json 里配置。",
+            "检查只提示，不会自动更新。下载地址在 components.json 里配置。"
+            "安装或切换后需要重启机器人（或等下次拉流重连）。",
         ).grid(row=1, column=0, sticky="ew", pady=(6, 0))
 
         asr_frame = ttk.LabelFrame(
@@ -1207,7 +1216,8 @@ class SettingsApp(ttk.Frame):
         _hint_label(
             asr_frame,
             "CUDA 版需要 NVIDIA 显卡。没有 NVIDIA 显卡就用 CPU 版。"
-            "运行环境 CUDA 约 5GB、CPU 约 1GB，语音模型约 897MB。",
+            "运行环境 CUDA 约 5GB、CPU 约 1GB，语音模型约 897MB。"
+            "安装或切换后需要重启机器人。",
         ).grid(row=2, column=0, sticky="ew", pady=(6, 0))
 
         python_frame = ttk.LabelFrame(
@@ -1222,7 +1232,8 @@ class SettingsApp(ttk.Frame):
         ).grid(row=0, column=0, sticky="w")
         _hint_label(
             python_frame,
-            "只在系统没有 Python 3.12 时需要。安装到 data/runtime/python312。",
+            "只在系统没有 Python 3.12 时需要。安装到 data/runtime/python312。"
+            "安装 Python 本身不需要重启机器人。",
         ).grid(row=1, column=0, sticky="ew", pady=(6, 0))
 
         ollama_frame = ttk.LabelFrame(
@@ -1250,7 +1261,7 @@ class SettingsApp(ttk.Frame):
         _hint_label(
             ollama_frame,
             "可选组件。绿色版解压到 data/runtime/ollama，不写注册表、不需要管理员。"
-            "不装也能用云端翻译。",
+            "不装也能用云端翻译。安装或切换后需要重启机器人。",
         ).grid(row=2, column=0, sticky="ew", pady=(6, 0))
 
         model_row = ttk.Frame(ollama_frame)
@@ -2945,6 +2956,155 @@ class SettingsApp(ttk.Frame):
             "translation": translation,
         }
 
+    # ------------------------------------------------------- 修改提示（底部）
+    _RESTART_KEYS = (
+        "room_id",
+        "preload_asr",
+        "gain_db",
+        "scheme_id",
+        "scheme_type",
+        "model",
+        "api_base",
+        "proxy",
+        "api_key",
+    )
+    _CHANGE_HOT_KEYS = (
+        "dry_run",
+        "keep_waiting",
+        "wait_minutes",
+        "poll_seconds",
+        "interval_min",
+        "interval_max",
+        "prefix",
+        "suffix",
+        "max_length",
+        "min_length",
+        "strip_period",
+        "repeat_guard_enabled",
+        "repeat_guard_min_length",
+        "repeat_guard_max_consecutive",
+        "repeat_guard_reset_after",
+        "energy_percent",
+        "vad_mode",
+        "noise_margin_db",
+        "absolute_floor_dbfs",
+        "max_speech_seconds",
+        "silence_seconds",
+        "context_turns",
+        "temperature",
+        "thinking",
+        "streaming",
+        "json_response",
+        "no_system_role",
+        "prompt",
+        "glossary",
+    )
+
+    def _bind_change_hints(self) -> None:
+        variables = (
+            self.var_room,
+            self.var_dry,
+            self.var_preload_asr,
+            self.var_stay_after_live,
+            self.var_wait_minutes,
+            self.var_poll_seconds,
+            self.var_interval_min,
+            self.var_interval_max,
+            self.var_prefix,
+            self.var_suffix,
+            self.var_max_len,
+            self.var_min_len,
+            self.var_strip,
+            self.var_repeat_enabled,
+            self.var_repeat_min_len,
+            self.var_repeat_max,
+            self.var_repeat_reset,
+            self.var_energy,
+            self.var_gain_db,
+            self.var_vad_mode,
+            self.var_margin_db,
+            self.var_floor_dbfs,
+            self.var_max_speech,
+            self.var_silence,
+            self.var_scheme_type,
+            self.var_model,
+            self.var_api_base,
+            self.var_proxy,
+            self.var_context,
+            self.var_temperature,
+            self.var_thinking,
+            self.var_streaming,
+            self.var_json_response,
+            self.var_no_system_role,
+            self.var_api_key,
+        )
+        for variable in variables:
+            variable.trace_add(
+                "write", lambda *_args: self._schedule_change_hint()
+            )
+        for widget in (self.prompt_text, self.glossary_text):
+            widget.bind(
+                "<<Modified>>", self._on_change_text_modified, add="+"
+            )
+            widget.edit_modified(False)
+
+    def _on_change_text_modified(self, event=None) -> None:
+        widget = getattr(event, "widget", None)
+        if widget is not None:
+            try:
+                widget.edit_modified(False)
+            except tk.TclError:
+                pass
+        self._schedule_change_hint()
+
+    def _schedule_change_hint(self) -> None:
+        if self.loading or not self.load_ok:
+            return
+        if self._change_hint_job is not None:
+            try:
+                self.after_cancel(self._change_hint_job)
+            except tk.TclError:
+                pass
+        self._change_hint_job = self.after(200, self._update_change_hint)
+
+    def _update_change_hint(self) -> None:
+        self._change_hint_job = None
+        if self.loading or not self.load_ok or not self.original:
+            return
+        if not self._bot_running():
+            if self._change_hint_active:
+                self.status.configure(text="")
+                self._change_hint_active = False
+            return
+        try:
+            current = self._collect()
+        except Exception:
+            return
+        restart_changed = any(
+            current.get(key) != self.original.get(key)
+            for key in self._RESTART_KEYS
+        )
+        hot_changed = any(
+            current.get(key) != self.original.get(key)
+            for key in self._CHANGE_HOT_KEYS
+        )
+        if restart_changed:
+            text = "需关闭机器人重启生效"
+        elif hot_changed:
+            text = "点保存后生效（无需重启机器人）"
+        else:
+            if self._change_hint_active:
+                self.status.configure(text="")
+                self._change_hint_active = False
+            return
+        self.status.configure(text=text)
+        self._change_hint_active = True
+
+    def _poll_change_hint(self) -> None:
+        """机器人可能被外部启动/停止，定时刷新左下角提示。"""
+        self._update_change_hint()
+        self.after(3000, self._poll_change_hint)
+
     # ---------------------------------------------------------------- 保存
     def save(self, quiet: bool = False) -> None:
         if not self.load_ok:
@@ -3205,6 +3365,7 @@ class SettingsApp(ttk.Frame):
             status_text = f"已保存，运行中的机器人已应用可热更新的设置{note}"
         else:
             status_text = f"已保存，可点击“启动机器人”{note}"
+        self._change_hint_active = False
         self.status.configure(text=status_text)
         if not quiet:
             messagebox.showinfo(

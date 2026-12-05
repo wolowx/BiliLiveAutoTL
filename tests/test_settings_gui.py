@@ -161,6 +161,44 @@ def test_danmaku_repeat_guard_controls_and_save_hot_reload(
     assert config["danmaku"]["repeat_guard_reset_after"] == 4
 
 
+def test_change_hint_distinguishes_hot_and_restart(
+    monkeypatch, tmp_path
+):
+    prepare(tmp_path)
+    monkeypatch.setattr(
+        gui_mod.messagebox, "askyesno", lambda *a, **k: True
+    )
+    monkeypatch.setattr(
+        gui_mod.messagebox, "showinfo", lambda *a, **k: None
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        monkeypatch.setattr(app, "_bot_running", lambda: True)
+
+        app.var_interval_min.set("1.5")
+        app._update_change_hint()
+        assert "点保存后生效" in app.status.cget("text")
+
+        app.var_room.set("24481463")
+        app._update_change_hint()
+        assert "需关闭机器人重启生效" in app.status.cget("text")
+
+        app.var_room.set("21399689")
+        app._update_change_hint()
+        assert "点保存后生效" in app.status.cget("text")
+
+        monkeypatch.setattr(app, "_bot_running", lambda: False)
+        app._update_change_hint()
+        assert app.status.cget("text") == ""
+    finally:
+        root.destroy()
+
+
 def test_components_status_has_scrollbar(tmp_path):
     prepare(tmp_path)
     try:
