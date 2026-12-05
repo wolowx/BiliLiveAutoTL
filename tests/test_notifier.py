@@ -48,6 +48,13 @@ def test_dedupes_same_event_within_5_minutes():
     assert len(backend.calls) == 2
 
 
+def test_allows_repeat_translation_event():
+    backend = FakeBackend()
+    n = Notifier(make_cfg(), backend=backend, clock=lambda: 0.0)
+    n.notify("repeat_translation", "已拦截重复译文", "连续第 3 次：测试")
+    assert backend.calls == [("已拦截重复译文", "连续第 3 次：测试", "short")]
+
+
 def test_disabled_does_nothing():
     backend = FakeBackend()
     n = Notifier(make_cfg(enabled=False), backend=backend, clock=lambda: 0.0)

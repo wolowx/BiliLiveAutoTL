@@ -65,6 +65,13 @@ log = logging.getLogger("autotl.main")
 
 DATA_DIR = ROOT / "data"
 
+_EDGE_PUNCTUATION = "。！？!?、，,.;；:：…~～\"'“”‘’（）()【】[]『』〈〉《》"
+
+
+def normalize_repeat_text(text: str) -> str:
+    """去掉空白和首尾标点，用于判断两条译文是否算同一句。"""
+    return "".join(str(text).split()).strip(_EDGE_PUNCTUATION)
+
 
 class PipelineError(Exception):
     pass
@@ -123,6 +130,21 @@ class Pipeline:
         )
         self.translation_failures = 0
         self.translation_cooldowns = 0
+        self.repeat_guard_enabled = bool(
+            dcfg.get("repeat_guard_enabled", True)
+        )
+        self.repeat_guard_min_length = max(
+            1, int(dcfg.get("repeat_guard_min_length", 6))
+        )
+        self.repeat_guard_max_consecutive = max(
+            1, int(dcfg.get("repeat_guard_max_consecutive", 2))
+        )
+        self.repeat_guard_reset_after = max(
+            1, int(dcfg.get("repeat_guard_reset_after", 3))
+        )
+        self._repeat_key: str | None = None
+        self._repeat_count = 0
+        self._repeat_blocked = 0
         audio_cfg = config.get("audio") or {}
         self.audio_stall_seconds = float(audio_cfg.get("stall_seconds", 5.0))
         self.sample_rate = int(audio_cfg.get("sample_rate", 16000))
@@ -347,6 +369,8 @@ class Pipeline:
         if is_model_meta(translated):
             log.info("跳过说明性译文: %s", translated)
             return
+        if self._block_repeated_translation(text, translated):
+            return
 
         await self.deps.sender.enqueue(translated)
         parts = format_texts(translated, **self.fmt)
@@ -357,6 +381,60 @@ class Pipeline:
             self.context = self.context[-self.context_turns :]
         else:
             self.context = []
+
+    def _block_repeated_translation(self, text: str, translated: str) -> bool:
+        """连续出现同一句译文时拦截，避免翻译模型陷入复读刷屏。"""
+        if not self.repeat_guard_enabled:
+            return False
+
+        key = normalize_repeat_text(translated)
+        if len(key) < self.repeat_guard_min_length:
+            self._repeat_key = None
+            self._repeat_count = 0
+            self._repeat_blocked = 0
+            return False
+
+        if key == self._repeat_key:
+            self._repeat_count += 1
+        else:
+            self._repeat_key = key
+            self._repeat_count = 1
+            self._repeat_blocked = 0
+
+        if self._repeat_count <= self.repeat_guard_max_consecutive:
+            return False
+
+        self._repeat_blocked += 1
+        log.warning(
+            "拦截重复译文（连续第 %d 次）: %s | 原文: %s",
+            self._repeat_count,
+            translated,
+            text,
+        )
+        self.deps.notifier.notify(
+            "repeat_translation",
+            "已拦截重复译文",
+            f"连续第 {self._repeat_count} 次，已停止发送：{translated[:20]}",
+        )
+
+        before = len(self.context)
+        self.context = [
+            pair
+            for pair in self.context
+            if normalize_repeat_text(pair[1]) != key
+        ]
+        removed = before - len(self.context)
+        if removed:
+            log.warning("已从上下文移除重复译文 %d 条", removed)
+
+        if self._repeat_blocked >= self.repeat_guard_reset_after:
+            self.context.clear()
+            log.warning(
+                "重复译文已连续拦截 %d 次，清空上下文",
+                self._repeat_blocked,
+            )
+            self._repeat_blocked = 0
+        return True
 
     async def _translate(self, text: str) -> str:
         for attempt in range(2):

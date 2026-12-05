@@ -38,6 +38,10 @@ def test_loads_defaults(tmp_path):
     assert cfg["danmaku"]["send_interval_max_seconds"] == 3.0
     assert cfg["danmaku"]["prefix"] == "【"
     assert cfg["danmaku"]["suffix"] == "】"
+    assert cfg["danmaku"]["repeat_guard_enabled"] is True
+    assert cfg["danmaku"]["repeat_guard_min_length"] == 6
+    assert cfg["danmaku"]["repeat_guard_max_consecutive"] == 2
+    assert cfg["danmaku"]["repeat_guard_reset_after"] == 3
     assert cfg["dry_run"] is True
     assert cfg["preload_asr"] is False
     assert cfg["keep_waiting"] is False
@@ -180,6 +184,30 @@ def test_rejects_invalid_max_audio_reconnect_attempts(tmp_path):
     with pytest.raises(ConfigError) as exc:
         load_config(tmp_path)
     assert exc.value.field == "max_audio_reconnect_attempts"
+
+
+def test_rejects_invalid_repeat_guard_min_length(tmp_path):
+    prepare(tmp_path)
+    data = json.loads((tmp_path / "config.example.json").read_text(encoding="utf-8"))
+    data["danmaku"]["repeat_guard_min_length"] = 0
+    (tmp_path / "config.json").write_text(
+        json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    with pytest.raises(ConfigError) as exc:
+        load_config(tmp_path)
+    assert exc.value.field == "repeat_guard_min_length"
+
+
+def test_rejects_invalid_repeat_guard_max_consecutive(tmp_path):
+    prepare(tmp_path)
+    data = json.loads((tmp_path / "config.example.json").read_text(encoding="utf-8"))
+    data["danmaku"]["repeat_guard_max_consecutive"] = 0
+    (tmp_path / "config.json").write_text(
+        json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    with pytest.raises(ConfigError) as exc:
+        load_config(tmp_path)
+    assert exc.value.field == "repeat_guard_max_consecutive"
 
 
 def test_room_id_falls_back_to_room_url(tmp_path):

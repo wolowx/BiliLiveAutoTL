@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 import asyncio
 import json
+import logging
 import time
 
 import numpy as np
@@ -725,6 +726,88 @@ async def test_model_meta_translation_is_not_sent():
     assert translator.calls == 1
     assert deps.sender.enqueued == []
     assert deps.transcript.logs == []
+
+
+class SequenceTranslator:
+    def __init__(self, results):
+        self.results = list(results)
+        self.calls = 0
+
+    async def translate(self, text, context):
+        result = self.results[min(self.calls, len(self.results) - 1)]
+        self.calls += 1
+        return result
+
+
+REPEATED = "莉多酱一安静下来就不知道该怎么办了，用这招吧！"
+
+
+async def test_repeat_guard_allows_two_then_blocks_third(caplog):
+    translator = FakeTranslator(result=REPEATED)
+    deps = make_deps(audio_factory=lambda: None, translator=translator)
+    pipeline = Pipeline(make_cfg(), deps)
+
+    with caplog.at_level(logging.WARNING):
+        for _ in range(5):
+            await pipeline._handle(np.zeros(1600, dtype=np.float32))
+
+    assert deps.sender.enqueued == [REPEATED, REPEATED]
+    assert len(deps.transcript.logs) == 2
+    assert pipeline.context == []
+    events = [args[0] for args, _ in deps.notifier.calls]
+    assert "repeat_translation" in events
+    assert "拦截重复译文" in caplog.text
+
+
+async def test_repeat_guard_ignores_short_translations():
+    translator = FakeTranslator(result="啊！")
+    deps = make_deps(audio_factory=lambda: None, translator=translator)
+    pipeline = Pipeline(make_cfg(), deps)
+
+    for _ in range(5):
+        await pipeline._handle(np.zeros(1600, dtype=np.float32))
+
+    assert deps.sender.enqueued == ["啊！"] * 5
+
+
+async def test_repeat_guard_resets_after_different_translation():
+    other = "另一句完全不同的长译文"
+    translator = SequenceTranslator(
+        [REPEATED, REPEATED, other, REPEATED, REPEATED, REPEATED]
+    )
+    deps = make_deps(audio_factory=lambda: None, translator=translator)
+    pipeline = Pipeline(make_cfg(), deps)
+
+    for _ in range(6):
+        await pipeline._handle(np.zeros(1600, dtype=np.float32))
+
+    assert deps.sender.enqueued == [REPEATED, REPEATED, other, REPEATED, REPEATED]
+    assert pipeline.context == [("テスト", other)]
+
+
+async def test_repeat_guard_removes_poisoned_context():
+    translator = FakeTranslator(result=REPEATED)
+    deps = make_deps(audio_factory=lambda: None, translator=translator)
+    pipeline = Pipeline(make_cfg(), deps)
+
+    for _ in range(3):
+        await pipeline._handle(np.zeros(1600, dtype=np.float32))
+
+    assert deps.sender.enqueued == [REPEATED, REPEATED]
+    assert pipeline.context == []
+
+
+async def test_repeat_guard_can_be_disabled():
+    cfg = make_cfg()
+    cfg["danmaku"]["repeat_guard_enabled"] = False
+    translator = FakeTranslator(result=REPEATED)
+    deps = make_deps(audio_factory=lambda: None, translator=translator)
+    pipeline = Pipeline(cfg, deps)
+
+    for _ in range(4):
+        await pipeline._handle(np.zeros(1600, dtype=np.float32))
+
+    assert deps.sender.enqueued == [REPEATED] * 4
 
 
 async def test_local_model_service_starts_hunyuan(monkeypatch):

@@ -23,6 +23,7 @@ ALLOWED_EVENTS = {
     "pipeline_error",
     "dry_run",
     "translation_failure",
+    "repeat_translation",
 }
 
 

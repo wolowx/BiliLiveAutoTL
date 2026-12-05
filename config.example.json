@@ -89,7 +89,11 @@
     "max_queue": 50,
     "max_pipeline_age_seconds": 30,
     "send_failure_cooldown_seconds": 300,
-    "send_failure_max_cooldowns": 3
+    "send_failure_max_cooldowns": 3,
+    "repeat_guard_enabled": true,
+    "repeat_guard_min_length": 6,
+    "repeat_guard_max_consecutive": 2,
+    "repeat_guard_reset_after": 3
   },
 
   "notify": {

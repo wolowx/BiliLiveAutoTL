@@ -125,6 +125,10 @@ DEFAULTS: dict = {
         "max_pipeline_age_seconds": 30,
         "send_failure_cooldown_seconds": 300,
         "send_failure_max_cooldowns": 3,
+        "repeat_guard_enabled": True,
+        "repeat_guard_min_length": 6,
+        "repeat_guard_max_consecutive": 2,
+        "repeat_guard_reset_after": 3,
     },
     "notify": {
         "enabled": True,
@@ -568,6 +572,31 @@ def validate_config(cfg: dict) -> None:
         raise ConfigError("最小字数", "必须填正整数")
     if max_length < min_length:
         raise ConfigError("最大字数", "必须大于等于最小字数")
+
+    repeat_enabled = cfg["danmaku"].get("repeat_guard_enabled", True)
+    if not isinstance(repeat_enabled, bool):
+        raise ConfigError("repeat_guard_enabled", "必须是 true 或 false")
+    repeat_min_length = cfg["danmaku"].get("repeat_guard_min_length", 6)
+    if (
+        isinstance(repeat_min_length, bool)
+        or not isinstance(repeat_min_length, int)
+        or not 1 <= repeat_min_length <= 40
+    ):
+        raise ConfigError("repeat_guard_min_length", "必须是 1~40 的整数")
+    repeat_max = cfg["danmaku"].get("repeat_guard_max_consecutive", 2)
+    if (
+        isinstance(repeat_max, bool)
+        or not isinstance(repeat_max, int)
+        or not 1 <= repeat_max <= 20
+    ):
+        raise ConfigError("repeat_guard_max_consecutive", "必须是 1~20 的整数")
+    repeat_reset = cfg["danmaku"].get("repeat_guard_reset_after", 3)
+    if (
+        isinstance(repeat_reset, bool)
+        or not isinstance(repeat_reset, int)
+        or not 1 <= repeat_reset <= 20
+    ):
+        raise ConfigError("repeat_guard_reset_after", "必须是 1~20 的整数")
 
     context_turns = (cfg.get("translation") or {}).get("context_turns", 3)
     if isinstance(context_turns, bool) or not isinstance(context_turns, int):
