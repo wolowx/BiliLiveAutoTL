@@ -1,10 +1,29 @@
 # BiliLiveAutoTL 设计文档
 
-- 日期：2026-10-19
-- 状态：待实现者评审（尚未开始写代码）
-- 项目目录：`E:\BiliLiveAutoTL`（名字可改，下文以此为准）
+- 初次日期：2026-10-19
+- 最近更新：2026-12-06（按已实现版本回填；与代码、git 或 README 不一致时以代码和 git 为准）
+- 状态：已实现并运行；Milestone 0 通过；510 项测试通过；本地分支 `milestone0-api-send`
+- 项目目录：`E:\BiliLiveAutoTL`
 - 正式直播间：`https://live.bilibili.com/21399689`（room_id = 21399689）
 - 开发/测试直播间：`https://live.bilibili.com/24481463`（room_id = 24481463）
+
+---
+
+## 0. 2026-12-06 更新摘要
+
+本文件最初写于 2026-10-19，当时只有“固定 DeepSeek + 固定能量 VAD + 重启生效”的初版设计。此后项目已实现并稳定运行，以下变化已经回填到对应章节：
+
+- **翻译从固定 DeepSeek 改为方案管理器**：`data/翻译方案.json` 保存任意数量 OpenAI 兼容方案（名称、地址、模型、代理、温度、上下文、禁用思考、流式、JSON、无 system 角色），每方案 Key 用 DPAPI 加密存 `data/keys/`；本地 Ollama 为特殊类型；旧四档首次打开自动迁移。代理留空=直连。
+- **保存后热更新**：设置窗口点“保存”时写 `data/热更新.json`，运行中的机器人约 1 秒内应用试运行、弹幕、VAD、当前方案温度/上下文等；提示词/术语表也只在保存后生效；其余重启项仍需重启。启动时不应用旧热更新值。
+- **运行中显示实际值**：机器人启动写 `data/运行中设置.json`（不含 Key）；热更新应用后同步更新。机器人运行时重开设置窗口，重启项显示机器人实际在用的值，文件里的目标值保留到重启；翻译方案/模型/API 与运行不一致时，整块翻译和提示词/术语表按快照显示。
+- **组件化安装**：`install.bat` + 设置窗口“组件”页可安装/更新 ffmpeg、Python 3.12、ASR 运行时（CUDA/CPU）、ASR 模型、Ollama 本体与本地模型；项目内 `data/runtime/` 托管，安装前检查已有环境避免重复下载。
+- **VAD 改为自适应优先**：默认自适应底噪（p20 + 灵敏度 dB + 绝对静音门限，带回滞和语音密度检查），保留固定能量阈值模式；音量增益通过 ffmpeg `volume` + `alimiter` 应用。
+- **拉流默认最低清晰度**：开播瞬间只有 qn=10000 时，每 60 秒复查并自动降档，不占音频重连次数；HLS 正常 `rc=0` 退出被正确识别为重新取流而不是崩溃。
+- **防刷屏**：新增重复译文拦截（连续第 3 次起不发、系统通知、清理上下文），发送前去掉首尾引号；ASR 层过滤 `<|zh|>`/`<|yue|>` 中文标签。
+- **日志与观测**：控制台日志改为后台线程非阻塞写入，避免选中文字冻结机器人；启动记录 git 版本，拉流记录 qn/协议/CDN host，ffmpeg stderr 脱敏保留末尾。
+- **安全与约束不变**：只用小号；Key 不写明文；不修改/启动/停止 `E:\LiveTranslate`；不与现有方案同时运行；git 只在本地分支，不推送。
+
+> 下文保留最初的设计推理；与实际实现冲突的旧描述已在对应章节就地更新。
 
 ---
 
@@ -54,14 +73,15 @@ LiveTranslate（桌面软件，抓系统声音）
    - 还没开播 → 等待，超过等待上限后退出；
    - 直播结束（离线超过 10 分钟）→ 自动退出。
 4. 直接拉取直播流音频，**不开浏览器、不抓系统声音**。
-5. 本地 VAD + SenseVoice Small 做日语 ASR；DeepSeek 做中译。
+5. 本地 VAD（默认自适应，可选固定能量阈值）+ SenseVoice Small 做日语 ASR；翻译支持任意 OpenAI 兼容方案或本机 Ollama，用哪个方案由设置窗口选择。
 6. 小号通过 B站 API 发送直播弹幕。
-7. 弹幕格式与现有方案一致：`【译文】`、正文最多 38 字（含括号 40 字 = B站 80 字符）、超长按标点断句、任意两条弹幕之间统一间隔 2~3 秒、末尾句号删除、15 秒去重、至少 2 字才发。
+7. 弹幕格式可配置：默认 `【译文】`、正文最多 38 字（含括号 40 字 = B站 80 字符）、超长按标点断句、发送间隔可调（默认 2~3 秒）、末尾句号删除、15 秒去重、至少 2 字才发；新增重复译文拦截。
 8. 发送限速、失败重试、连续失败自动暂停。
 9. Windows 弹窗通知关键事件和错误。
 10. 试运行模式：只识别、翻译、写记录，不真正发送。
 11. 关键日志和译文记录落盘，方便回看和排查。
-12. 所有配置、凭据、日志、译文都在新项目目录内，不依赖现有程序的运行状态。
+12. 所有配置、加密凭据、日志、译文都在新项目目录内；API Key 用 Windows DPAPI 加密保存，不写明文，不依赖现有程序的运行状态。
+13. 设置窗口保存后，可热更新的项无需重启机器人即可生效；需重启的项在下次启动按保存值生效。机器人运行时重开窗口显示当前实际生效值，文件里的目标值保留。
 
 ### 2.2 非目标（Non-goals）
 
@@ -81,6 +101,7 @@ LiveTranslate（桌面软件，抓系统声音）
 - 使用用户的大号；必须使用小号。
 - 把 API Key / Cookie 写进日志、控制台输出或设计文档。
 - 因程序 bug 造成刷屏、被禁言或封号。
+- 同一句译文连续刷屏；重复译文拦截必须生效。
 - 让直播间的观众看到两份翻译（与现有方案同时运行）。
 - 修改 `E:\LiveTranslate` 或 `E:\BiliDanmakuBridge` 下的任何文件。
 
@@ -91,24 +112,28 @@ LiveTranslate（桌面软件，抓系统声音）
 ### 3.1 环境
 
 - Windows 10 家庭中文版，当前电脑。
-- Python 3.12（LiveTranslate 的 `.venv` 已就绪）。
-- NVIDIA GPU 可用，`torch 2.9.1+cu126`，`torch.cuda.is_available() == True`。
-- 已安装 `funasr 1.4.16`、`openai 3.29.0`（在 `E:\LiveTranslate\.venv` 内）。
-- SenseVoice Small 模型已存在：
-  `E:\LiveTranslate\models\modelscope\models\iic--SenseVoiceSmall`
-- 系统没有 ffmpeg，需要在项目内提供（推荐 `imageio-ffmpeg` 或单独的 ffmpeg.exe）。
-- 小号已在**网页端手动**验证可以在正式房间 21399689 正常发送弹幕；开发/测试房间 24481463 的发送权限也需要在 Milestone 0 一并确认。**通过 API 发送尚未验证**，这是本项目的第一个硬门槛（见 §14 Milestone 0）。
-- `bilibili-api-python` 是非官方库；其上游 `Nemo2011/bilibili-api` 曾因 B站法律行动关停。2026-10-19 检查：PyPI 仍可访问，最新版本 17.4.2（17.4.1/17.4.2 均可安装）；但**能否真的发送直播弹幕必须在 Milestone 0 实测确认**，不能假设。
-- 网络可以访问 B站 API 和 DeepSeek API；可能存在抖动，需要超时和重试。
+- Python 3.12；`install.bat` 创建项目自己的 `.venv` 并安装 `requirements.txt`（约 260MB），不再依赖现有程序的虚拟环境运行主程序。
+- ASR 运行时二选一：
+  - 新建项目自己的 `data/asr-venv`（有 NVIDIA 显卡装 CUDA 版，没有显卡装 CPU 版）；
+  - 或只读复用现有 `E:\LiveTranslate\.venv` 与模型（`use-existing`），不向其中写入任何文件。
+- SenseVoice Small 模型可放在项目 `data/models`，也可只读使用现有
+  `E:\LiveTranslate\models\modelscope\models\iic--SenseVoiceSmall`。
+- NVIDIA GPU 可选；没有 GPU 时自动使用 CPU 版 ASR，速度变慢但仍可运行。
+- ffmpeg 由项目管理：`data/runtime/ffmpeg/<version>`（当前实测 9.0.2），也可用 `imageio-ffmpeg` 或 `config.ffmpeg_path` 指定。
+- 本地翻译 Ollama 可选：`data/runtime/ollama/<version>` 托管本体，模型放 `data/ollama/models`；不配置时使用云端 OpenAI 兼容方案。
+- 小号通过 API 发送已在 Milestone 0 实测通过；曾因模型重复译文被本房间禁言，已加入重复译文拦截。
+- `bilibili-api-python` 是非官方库；上游曾因 B站法律行动关停，PyPI 仍可访问（17.4.x）。发送路径已验证，但改版风险仍在。
+- 网络可以访问 B站 API、直播流和翻译 API；可能存在抖动，需要超时和重试。代理只在方案里显式填写时使用，留空=直连。
 
 ### 3.2 现有方案不可动
 
-- 不修改 `E:\LiveTranslate` 下的任何文件，包括 `user_settings.json`、`.venv`、`models`、`transcripts`、`logs`。
+- 不修改、不启动、不停止、不写入 `E:\LiveTranslate` 下的任何文件，包括 `user_settings.json`、`.venv`、`models`、`transcripts`、`logs`；只读。
 - 不修改 `E:\BiliDanmakuBridge` 下的任何文件。
-- 可以**只读**使用：
-  - `E:\LiveTranslate\.venv\Scripts\python.exe`（运行 ASR 子进程）；
+- 可以**只读**使用（可选，项目也可以完全自包含）：
+  - `E:\LiveTranslate\.venv\Scripts\python.exe`（复用 ASR 运行环境）；
   - `E:\LiveTranslate\models\modelscope\models\iic--SenseVoiceSmall`（模型）；
   - 现有提示词/翻译逻辑作为参考（复制到新项目，不 import 现有模块，避免耦合）。
+- 两套方案不要同时运行，否则同一房间会出现两份翻译。
 
 ### 3.3 使用约束
 
@@ -117,8 +142,10 @@ LiveTranslate（桌面软件，抓系统声音）
 - 电脑必须处于开机或睡眠可唤醒状态；程序运行期间会阻止系统自动睡眠。
 - 小号必须能正常发弹幕；如果被禁言/限制，程序只报警，不绕过。
 - 接受非官方 API 的封号/法律风险；用户已明确同意。
-- 发送频率保守：任意两条弹幕之间统一间隔 2~3 秒，不区分“同一段译文的分段”和“不同译文”（用户 2026-10-19 明确要求）。
+- 发送频率保守：任意两条弹幕之间统一间隔可配置，默认 2~3 秒（实际使用中可调低到 1~2 秒），不区分“同一段译文的分段”和“不同译文”。
 - 中文弹幕按 B站规则：80 字符 = 40 汉字。
+- 热更新只覆盖可安全切换的项；翻译方案/模型/API/Key/代理、音量增益、预加载、ASR 运行时、组件安装等仍需重启。
+- API Key 只在设置窗口填写，按方案 DPAPI 加密保存；不写明文、不进日志。
 
 ---
 
@@ -131,16 +158,19 @@ LiveTranslate（桌面软件，抓系统声音）
 | 直播间 | 正式 21399689；开发/测试 24481463 |
 | 运行机器 | 当前这台 Windows 电脑 |
 | 启动方式 | 双击 `DanmakuBot.bat` 或设置窗口“启动机器人”，不用任务计划程序 |
-| 是否常驻 | 不常驻；下播后退出 |
-| 发送账号 | 小号 |
+| 是否常驻 | 不常驻；下播后退出，可选“结束后继续等待” |
+| 发送账号 | 小号（必须） |
 | 发送方式 | B站 API（`bilibili-api-python`） |
 | 音频来源 | 直接拉直播流，不抓系统声音 |
-| ASR | 本机 SenseVoice Small |
-| 翻译 | DeepSeek（现有模型/key） |
+| ASR | SenseVoice Small；项目 ASR venv（CUDA/CPU）或只读复用现有环境 |
+| 翻译 | 方案管理器：任意 OpenAI 兼容云方案 / 本地 Ollama；不再固定 DeepSeek |
+| 设置生效 | 保存后热更新可热更项（约 1 秒）；重启项下次启动生效 |
+| 运行值显示 | 机器人运行时重开窗口显示实际生效值，文件目标值保留 |
+| 组件安装 | 项目内托管 ffmpeg / Python 3.12 / ASR / Ollama，安装前检查已有环境 |
 | 通知 | Windows 弹窗 |
 | 与现有方案关系 | 并行的第二种方案，不修改现有链路，不同时运行 |
 | 试运行 | 需要，开发验证阶段只记录不发送 |
-| 弹幕格式 | `【】`、40 字上限、任意两条间隔 2~3 秒、去重、末尾句号删除 |
+| 弹幕格式 | 前后缀/字数/间隔可配，默认 `【】`、40 字、2~3 秒、去重、删末尾句号；有重复译文拦截 |
 
 ---
 
@@ -148,42 +178,52 @@ LiveTranslate（桌面软件，抓系统声音）
 
 ```
 DanmakuBot.bat
-  └─ .venv\Scripts\python.exe src\main.py
-        │
-        ├─ Config               读取 config.json，校验必填项
-        ├─ SingleInstanceLock   msvcrt 文件锁，防止重复启动
-        ├─ Notifier             Windows 弹窗（winotify，失败时 PowerShell 兜底）
-        ├─ LoginManager         扫码登录 / 校验 credential.json
-        ├─ RoomMonitor          轮询配置里的房间（测试 24481463 / 正式 21399689）
-        ├─ AudioSource          取播放地址 → ffmpeg 只拉音频 → PCM
-        ├─ VadSegmenter         能量 VAD 切句 →  utterance 队列
-        ├─ AsrClient            与 ASR 子进程通信（localhost TCP）
-        ├─ Translator           DeepSeek 翻译（async，带上下文）
-        ├─ DanmakuSender        B站 API 发送队列（限速/重试/断句/去重）
-        ├─ TranscriptLogger     原文/译文/时间写文件
-        ├─ Watchdog             组件心跳、断流重连、卡死重启
-        └─ SleepGuard           SetThreadExecutionState 防止系统睡眠
+  ├─ (默认) pythonw tools\settings_gui.py   设置窗口（独立进程）
+  │    ├─ 读写 用户设置.ini / config.json / 翻译方案.json /
+  │    │       提示词.txt / {房间号}术语表.txt / 音频配置.json
+  │    ├─ 点保存 → 写 data/热更新.json
+  │    └─ 机器人运行时读 data/运行中设置.json / audio_status.json
+  └─ (--run / 窗口内“启动机器人”) python src\main.py
+        ├─ Config                 config.json + 用户设置.ini + 方案文件
+        ├─ SingleInstanceLock     msvcrt 文件锁，防止重复启动
+        ├─ RunningState           写 data/运行中设置.json（不含 Key）
+        ├─ Notifier               Windows 弹窗（winotify，失败时 PowerShell 兜底）
+        ├─ Login                  TV 端扫码 / 校验 credential.json
+        ├─ RoomMonitor            开播轮询 / 结束后继续等待
+        ├─ StreamSource           取流（最低清晰度）→ ffmpeg（音量增益/限幅）→ PCM
+        ├─ VadSegmenter           自适应/固定 VAD 切句 → utterance 队列
+        ├─ AsrService/AsrClient   SenseVoice 子进程（项目 ASR venv 或现有环境）
+        ├─ Translator             方案管理器：OpenAI 兼容 / 本地 Ollama
+        ├─ DanmakuSender          B站 API 发送队列（限速/重试/断句/去重/重复拦截）
+        ├─ HotReloader            data/热更新.json 每秒轮询并应用
+        ├─ OllamaManager          本地翻译时自动启动/停止 Ollama
+        ├─ TranscriptLogger       原文/译文/时间写文件
+        ├─ Watchdog               组件心跳、断流重连、卡死重启
+        └─ SleepGuard             SetThreadExecutionState 防止系统睡眠
 ```
 
 ### 5.1 为什么 ASR 用子进程
 
-主程序如果直接 import `funasr`/`torch`，就必须把这两个大依赖装进主程序的虚拟环境。为了同时满足“不动现有环境”和“不重复下载 2GB”：
+主程序如果直接 import `funasr`/`torch`，就必须把这两个大依赖装进主程序的虚拟环境。为了同时满足“主程序轻量”“可完全自包含”和“不重复下载 2GB”：
 
-- **ASR 子进程**使用 `E:\LiveTranslate\.venv\Scripts\python.exe`（只读使用，不安装任何包）；
-- 子进程加载 SenseVoice Small，监听 `127.0.0.1` 的一个随机端口；
-- 主程序把 16kHz 单声道 PCM 发过去，子进程返回 JSON 文本；
-- 主程序自己的虚拟环境只装轻量依赖：`bilibili-api-python`、`openai`、`numpy`、`imageio-ffmpeg`、`winotify`、`qrcode`、`pillow`。
+- **ASR 子进程**优先使用项目自己的 `data/asr-venv`（设置窗口“组件”页按 CUDA/CPU 安装），也可以只读复用 `E:\LiveTranslate\.venv`（不安装任何包）。
+- 子进程加载 SenseVoice Small，监听 `127.0.0.1` 的一个随机端口。
+- 主程序把 16kHz 单声道 PCM 发过去，子进程返回 JSON 文本。
+- 主程序自己的虚拟环境只装轻量依赖：`bilibili-api-python`、`openai`、`numpy`、`imageio-ffmpeg`、`winotify`、`qrcode`、`pillow` 等。
 
-如果以后现有 `.venv` 被删除，配置里可以改成项目自己的完整虚拟环境（需要安装 torch/funasr），程序逻辑不变。
+模型可以下载到项目 `data/models`，也可以只读使用现有 LiveTranslate 模型目录；程序逻辑不变。
 
 ### 5.2 线程/异步模型
 
+- 设置窗口是独立进程（`pythonw`），不阻塞机器人；保存时写文件 + 热更新文件。
 - 主线程：`asyncio` 事件循环，负责房间监控、翻译 HTTP、发送队列、通知。
 - ffmpeg：`asyncio.create_subprocess_exec`，异步读取 stdout。
 - VAD：轻量计算，直接在事件循环里按块处理；如果耗时明显，放到 `asyncio.to_thread`。
 - ASR：独立子进程；主程序通过 TCP 异步请求，单个并发（保持顺序）。
-- 翻译：单个并发（保持顺序），异步 HTTP，超时 15 秒。
-- 发送：异步队列，单个 worker，任意两条之间间隔 2~3 秒。
+- 翻译：单个并发（保持顺序），异步 HTTP，超时按方案配置（默认 15 秒）。
+- 发送：异步队列，单个 worker，任意两条之间按配置间隔。
+- 热更新：`HotReloader` 每秒读一次 `data/热更新.json`，校验后直接改运行中对象，并更新运行快照。
+- 日志：控制台写线程与事件循环分离，避免 Windows 控制台选中文字时阻塞。
 
 ### 5.3 数据流与背压
 
@@ -194,6 +234,7 @@ ffmpeg stdout (PCM)
   → utterance 队列（maxsize=8）
   → ASR 子进程
   → 翻译队列（maxsize=8）
+  → 重复译文拦截 / 断句 / 去重
   → 发送队列（maxsize=50）
   → B站 API
 ```
@@ -203,6 +244,7 @@ ffmpeg stdout (PCM)
 - 发送队列满：丢弃最旧的一条。
 - 任何一条 utterance 从产生到翻译完成超过 `max_pipeline_age_seconds`（默认 30 秒）就丢弃，避免下播后补发一大段。
 - 所有丢弃都写日志；不弹窗（避免噪音），但每秒最多一条汇总日志。
+- 热更新不改变数据流，只修改运行中对象参数；运行快照只读不参与音频链路。
 
 ---
 
@@ -222,21 +264,22 @@ if errorlevel 1 pause
 `main.py` 顺序：
 
 1. 设置控制台 UTF-8。
-2. 读取 `config.json`（高级默认值），再读取 `用户设置.ini`（日常覆盖项；不存在则自动从 `用户设置.example.ini` 复制一份）。
-3. 获取单实例锁；失败则弹窗“已经在运行”并退出。
-4. 初始化日志（文件 + 控制台）。
-5. 校验配置；缺项直接弹窗 + 退出。
-6. 检查 `credential.json`：
-   - 不存在/无效 → 进入扫码登录流程（终端二维码 + 保存 PNG）。
+2. 读取 `config.json`（高级默认值）+ `用户设置.ini`（日常覆盖；不存在则从 example 复制）+ `data/翻译方案.json`（方案与 Key 引用），完成校验。
+3. 创建 `HotReloader` 并 `prime()`：只记录当前 `data/热更新.json` 的 seq，**不应用旧值**，避免覆盖手改配置。
+4. 初始化日志（文件 + 非阻塞控制台）。
+5. 获取单实例锁；失败则提示“已经在运行”并退出。
+6. 写 `data/运行中设置.json`：本次启动实际生效的设置（不含 Key）。
+7. 检查 `credential.json`：
+   - 不存在/无效 → 进入扫码登录流程（终端/PNG 二维码）。
    - 有效 → 继续。
-7. 启动 ASR 子进程并等待就绪（加载模型）。
-8. 进入主循环：
+8. 创建 RoomMonitor、AsrService、Translator、DanmakuSender；按 `preload_asr` 决定是否提前启动 ASR；本地方案时启动 Ollama。
+9. 启动 `HotReloader` 轮询；进入主循环：
    - 查询房间状态；
-   - 未开播 → 等待；
-   - 开播 → 启动 ffmpeg + VAD + 翻译 + 发送；
-   - 离线超过 `offline_exit_seconds` → 退出；
-   - 启动后一直没开播，超过 `max_wait_for_live_seconds` → 退出。
-9. 退出时：停止 ffmpeg、关闭 ASR 子进程、flush 日志、释放锁。
+   - 未开播 → 等待，最长 `max_wait_for_live_seconds`；
+   - 开播 → 启动 ASR（未预加载时）/看门狗/发送队列/ffmpeg/VAD/翻译/发送；
+   - 一场结束：`keep_waiting=false` 退出；`true` 则停服务后继续等待；
+   - 离线超过 `offline_exit_seconds` → 退出。
+10. 退出时：停止 ffmpeg、关闭 ASR 子进程、停止 Ollama（若由本程序启动）、停止热更新任务、flush 日志、释放锁。
 
 退出码：
 
@@ -269,70 +312,89 @@ if errorlevel 1 pause
 
 ### 6.3 开播检测
 
-- 每 `poll_interval_seconds`（默认 30 秒）调用一次直播间信息接口。
+- 每 `poll_interval_seconds`（默认 30 秒，可热更新）调用一次直播间信息接口。
 - 判断 `live_status == 1` 为直播中；`0` 为未开播；`2` 为轮播（按未开播处理）。
 - 状态转换：
   - `offline → live`：写日志、弹窗“开播”、启动管线。
   - `live → offline`：开始计时；超过 `offline_exit_seconds`（默认 600 秒）退出。
   - `offline` 期间短暂回到 `live`：取消退出计时，继续。
-- 接口连续失败 `room_api_fail_threshold`（默认 5 次）：弹窗“无法获取直播间状态”，继续重试；超过 30 分钟仍失败则退出。
+- `keep_waiting`（结束后继续等待）：
+  - 一场正常结束后停止 ASR/看门狗/发送队列/译文文件，保留进程等待下一场；
+  - 等待时长沿用 `max_wait_for_live_seconds`（可热更新）；
+  - 音频连续 8 次重连失败但 B 站状态仍显示开播时，先按“本场结束”处理，等直播间真正下线再等下一场。
+- 接口连续失败：弹窗“无法获取直播间状态”，继续重试；超过 30 分钟仍失败则退出。
 - 不需要连接 `LiveDanmaku`（不监听观众弹幕），只需要房间信息 + 发送 API，减少资源占用。
 
 ### 6.4 取流与音频
 
-- 通过 `LiveRoom` 获取播放地址，优先选择 **DASH 音频流**（audio only），没有则用 FLV/HLS + `-vn`。
-- 播放地址会过期：每次断流重连都重新获取，不缓存超过 10 分钟。
-- ffmpeg 命令（默认低延迟）：
+- 通过 `LiveRoom` 获取播放地址。B 站直播没有纯音频流，当前房间只提供 HLS/fMP4 的 FLV 视频+音频；ffmpeg 用 `-vn` 丢弃视频，音频码率不变。
+- **默认请求最低清晰度**（`qn=250` 等）；开播瞬间如果只返回 `qn=10000`，每 `stream_quality_recheck_seconds`（默认 60 秒）复查一次，发现更低清晰度就在音频流内部重启 ffmpeg 切过去，**不占音频重连次数**。
+- 开播瞬间元数据未就绪（qn=10000、宽高缺失）时最多重试 30 次 × 2 秒，等 B 站生成低清晰度后再开流。
+- 播放地址会过期：每次断流重连都重新获取，不缓存过久。
+- ffmpeg 命令（默认低延迟；有增益时额外加 `volume` + `alimiter`）：
 
 ```
 <ffmpeg> -hide_banner -loglevel warning -nostdin
   -fflags nobuffer -flags low_delay
   -probesize 32 -analyzeduration 0
   -i <stream_url>
-  -vn -ac 1 -ar 16000 -f s16le -acodec pcm_s16le pipe:1
+  -vn -ac 1 -ar 16000
+  [-af "volume=<gain>dB,alimiter=limit=0.95:latency=1:level=0"]
+  -f s16le -acodec pcm_s16le pipe:1
 ```
 
+- `alimiter` 的 `level=0` 必须保留，否则限幅器会自动把音量拉回 0 dBFS。
+- `audio.gain_db` 默认 0；原始流偏小时可试 10（约 3 倍），自带限幅防削波。它不改变人声/BGM 的相对差距。
+- ffmpeg 优先使用项目管理版本（`data/runtime/ffmpeg/<version>`，当前实测 9.0.2），其次 `imageio-ffmpeg`，也可用 `config.ffmpeg_path` 覆盖。启动日志记录 ffmpeg 路径/版本。
 - 读取块大小：100ms（3200 字节 s16le）。
 - ffmpeg 退出：
-  - 直播还在 → 1 秒、2 秒、4 秒、8 秒退避重连，最多 5 次；仍失败则弹窗并退出。
+  - HLS 读到播放列表结尾会正常 `rc=0` 退出，这是直播流常态；按断流重新取流处理，不当作崩溃。
+  - 直播还在 → 1/2/4/…/128 秒退避重连，最多 `max_audio_reconnect_attempts`（默认 8）次；仍失败则确认直播间状态，已下播正常停止，否则报错退出。
   - 直播已结束 → 正常停止。
-- 音频不做降噪/增益；保持原始能量，避免改变 VAD 阈值语义。
 - 可选：`audio.low_latency=false` 时去掉低延迟参数，用于排查花屏/断流。
 
 ### 6.5 VAD
 
-参考现有 `E:\LiveTranslate\vad_processor.py` 的能量检测实现，复制到新项目并简化；**不修改原文件**。
+参考现有 `E:\LiveTranslate\vad_processor.py` 的能量检测实现，复制到新项目并增强；**不修改原文件**。
 
 默认参数（可在 config 覆盖）：
 
 | 参数 | 默认 | 说明 |
 |---|---|---|
+| `mode` | `adaptive` | `adaptive` 自适应底噪；`fixed` 固定能量阈值（旧行为） |
 | `frame_ms` | 30 | 分析帧长 |
-| `energy_threshold` | 0.05 | 内部小数阈值；用户设置.ini 用 `能量阈值百分比`（整数，5 = 5%） |
+| `energy_threshold` | 0.05 | 固定模式的分帧能量阈值；INI 用 `能量阈值百分比`（整数，5 = 5%） |
+| `noise_margin_db` | 5.0 | 自适应：当前帧高于底噪多少 dB 才认为有人声 |
+| `absolute_floor_dbfs` | -55.0 | 自适应：低于这个电平一律不算人声 |
+| `noise_window_seconds` | 10.0 | 自适应：估计底噪的滑动窗口 |
+| `density_min` | 0.25 | 语音密度检查，避免单帧噪声触发 |
 | `min_speech_seconds` | 1.5 | 短于这个不算一句话 |
-| `max_speech_seconds` | 9.0 | 超过强制切段 |
-| `silence_seconds` | 0.8 | 连续静音这么久认为说完 |
+| `max_speech_seconds` | 9.0 | 连续说话超过这个强制切段（INI `最长一句`） |
+| `silence_seconds` | 0.8 | 连续静音这么久认为说完（INI `句末停顿`） |
 | `pre_roll_ms` | 200 | 句首回捞，避免吞字 |
 
-- 输出：float32、16kHz、单声道 numpy 数组。
-- 语音段内如果能量长期低于阈值，不额外处理；由 `silence_seconds` 判断。
-- 本项目固定使用能量检测（默认即能量检测），不提供 Silero 切换，避免游戏 BGM 把 Silero 置信度顶高。
-- BGM/游戏音效仍会触发（和现有方案一样）；只能靠调高 `能量阈值百分比` 减少。
-- 静音段不送 ASR。
+- 自适应模式：用最近窗口的底噪 p20 作为基准，触发线 = 底噪 + `noise_margin_db`，低于 `absolute_floor_dbfs` 一律不算；带 3 dB 回滞和语音密度检查。换直播间通常不用重调。
+- 固定模式保留 `能量阈值百分比`，适合已知环境；`能量阈值百分比` 只存整数，填 5 或 5% 都表示 5%。
+- 不提供 Silero 切换，避免游戏 BGM 把置信度顶高；BGM/音效仍可能触发，只能靠调高灵敏度/门限减少。
+- 输出：float32、16kHz、单声道 numpy 数组；静音段不送 ASR。
+- 设置窗口“识别”页可测量当前直播间音量：机器人未运行时录制 60 秒（可调 10~300），机器人运行时直接读最近 60 秒实时统计；结果自动填入建议的增益/模式/灵敏度/门限。
+- VAD 模式/灵敏度/门限/最长一句/句末停顿支持保存后热更新（`Vad.apply_hot`）。
 
 ### 6.6 ASR 子进程
 
-`asr_worker.py`（放在新项目 `src/` 下，用现有 venv 的 Python 运行）：
+`asr_worker.py`（放在新项目 `src/` 下，用配置的 ASR 虚拟环境运行；项目自带的 `data/asr-venv` 或只读复用现有 `E:\LiveTranslate\.venv` 均可）：
 
 - 启动参数：`--model <path> --device cuda:0 --port <port>`。
+- 安装方式：设置窗口“组件”页可检测 NVIDIA 显卡，按 CUDA/CPU 安装 FunASR/PyTorch 到 `data/asr-venv`，通过 ModelScope 下载 SenseVoiceSmall（约 897MB）到 `data/models`，并写回 `config.json` 的 `asr.python_path`/`asr.model_path`；也支持 `use-existing` 只读复用现有环境。
 - 加载（2026-10-20 冒烟实测）：
   - `model_path` 可能是 ModelScope 的模型根目录（`iic--SenseVoiceSmall/`），真正快照在 `snapshots/*` 下，加载前自动解析到快照目录；
   - `AutoModel(model=snapshot, device=device, disable_update=True, trust_remote_code=True, hub="ms")`；
   - **不要用 `fp16=True`**：FunASR 的 fbank 输出是 float32，和半精度权重不匹配，会报 `mat1 and mat2 must have the same dtype`；用 fp32，SenseVoice Small 在 GPU 上仍然够快。
-- 模型路径默认：
-  `E:\LiveTranslate\models\modelscope\models\iic--SenseVoiceSmall`
+- 模型路径默认可指向项目 `data/models`，也可只读使用
+  `E:\LiveTranslate\models\modelscope\models\iic--SenseVoiceSmall`。
 - 语言固定 `ja`，`use_itn=True`。
 - 去掉 SenseVoice 输出中的 `<|ja|><|NEUTRAL|><|Speech|><|woitn|>` 之类标签；只保留纯文本。
+- **语言标签过滤**：SenseVoice 即使指定 `language="ja"`，原始结果也可能带 `<|zh|>`/`<|yue|>`/`<|ja|>` 标签；解析到 `zh`/`yue` 时返回空文本，不送翻译，避免中文原文被再翻译。正常日语里的“中文版”等词不受影响。
 - 空文本、纯标点、纯数字短句返回空。
 - 协议（localhost TCP，仅本机）：
   - 请求：4 字节大端长度 + PCM int16 数据；
@@ -344,33 +406,32 @@ if errorlevel 1 pause
 
 ### 6.7 翻译
 
-- DeepSeek OpenAI 兼容接口；默认：
-  - `api_base`: `https://api.deepseek.com`
-  - `model`: `deepseek-flash`（与现有设置一致）
-  - `timeout_seconds`: 15
-  - `max_tokens`: 512
-  - `temperature`: 0.3
-  - `thinking_style`: `deepseek` —— 请求体加 `extra_body={"thinking":{"type":"disabled"}}`；否则 deepseek-flash 可能把 token 花在思考上、正文为空（2026-10-20 实测）
-- API Key 放在新项目的 `config.json`，**不读取也不修改** `user_settings.json` 作为运行时依赖；首次配置可以由用户手动复制，或由 `init_config.py` 只读读取现有文件预填（可选，实现者决定）。
-- 系统提示词：以现有 LiveTranslate 的日语→中文提示词为基础，明确：
-  - 只输出译文，不解释、不加引号；
-  - 保留人名/专有名词；
-  - 口语化、短句；
-  - 结合最近 `上下文轮数` 轮上下文（默认 3，可设为 0）。
-  - 支持用户在 `提示词.txt` 中修改，也支持 `提示词 = 文字` 直接覆盖；`@文件名` 表示读取文件。
-  - 根目录存在 `{room_id}术语表.txt` 时，自动追加“日文 => 中文”对照到提示词末尾。
-- 上下文：最近 `context_turns` 轮（用户设置.ini 的 `上下文轮数`）的原文/译文对，作为 user/assistant 消息；不写入系统提示词的长文本。
-- 流式：使用 streaming，累计完整文本后使用；流式只用于降低等待，不把半句送去发送。
+- **方案管理器**（`data/翻译方案.json`，version 2）：保存任意数量的 OpenAI 兼容方案，设置窗口下拉切换；“另存为新方案 / 删除方案”至少保留一个。
+  - 每个方案独立保存：名称、类型（`openai` / `ollama`）、模型、API 地址、代理、温度、上下文轮数、禁用思考方式、流式、结构化 JSON、无 system 角色。
+  - API Key 按方案用 Windows DPAPI 加密保存到 `data/keys/<方案id>.bin`，不写进 JSON、INI、`config.json` 或日志。
+  - 代理留空 = 直连；填了才走代理；不强制代理或直连。
+  - 旧四档（DeepSeek/Gemini/自定义/本地）首次打开设置窗口时自动迁移；`config.json` 的旧字段只在没有方案文件时兼容使用。
+- **云端方案**：任何 OpenAI 兼容接口（DeepSeek、Gemini、SiliconFlow、自建等）。
+  - 默认 DeepSeek：`https://api.deepseek.com`、`deepseek-flash`、`temperature=0.3`、`context_turns=3`、`timeout=15s`。
+  - 禁用思考方式：`auto` / `off` / `deepseek` / `qwen` / `vllm` / `openai`；`auto` 按 API 地址优先、模型名兜底解析。DeepSeek 需 `extra_body={"thinking":{"type":"disabled"}}`，否则可能把 token 花在思考上、正文为空。
+  - 流式：累计完整文本后再发送，不把半句送去弹幕。
+  - 结构化 JSON：请求 JSON 模式并解析 `{"t":"译文"}`。
+  - 无 system 角色：把系统提示词并入 user 消息，兼容不支持 system 的接口。
+- **本地方案**：Ollama 的 OpenAI 兼容接口，固定 `http://127.0.0.1:11434/v1`，无 Key/代理；机器人启动时自动拉起 Ollama，退出时停止（外部已在运行的实例复用、不主动停止）。
+  - 默认 Hunyuan-MT-7B Q5；质量低于云端，仅作备用。
+  - 模型与显存推荐见 `models.json` 和设置窗口“组件”页。
+- 系统提示词：以现有 LiveTranslate 的日语→中文提示词为基础，明确只输出译文、不解释、不加引号、人名/专有名词必须中文汉字音译、中文原文返回空。
+  - 支持 `提示词.txt` 多行编辑，也支持 `提示词 = 文字` 直接覆盖；`@文件名` 表示读取文件。
+  - 根目录存在 `{room_id}术语表.txt` 时自动追加“日文 => 中文”对照；日文可写罗马音。
+- 上下文：最近 `context_turns` 轮原文/译文对作为 user/assistant 消息；每个方案独立保存。
 - 后处理：
-  - `strip()`；
-  - 删除末尾的 `。` / `．`（不含半角 `.`）；
-  - 如果结果为空 → 丢弃并记录；
-  - 如果结果与原文完全相同（人名/语气词）→ 仍然发送（与现有行为一致）。
+  - `strip()`；删除末尾的 `。` / `．`（不含半角 `.`）；去掉译文首尾引号（`“”`、`「」`、`『』`、半角引号等），句中引号保留。
+  - 结果为空 → 丢弃并记录；与原文完全相同（人名/语气词）→ 仍发送。
 - 失败分类：
-  - 401/403、API Key 无效、模型不存在、额度耗尽等配置/认证错误 → **立即停止**，弹窗“翻译配置/认证错误”，退出码 7；不要无限重试。
-  - 429（限流）→ 退避 60 秒后重试；连续 3 次 429 → 弹窗并暂停 5 分钟。
-  - 超时/网络错误/5xx → 重试 1 次；仍失败 → 丢弃该句，写日志；连续 5 次失败 → 弹窗“翻译连续失败”，暂停 60 秒后继续。
-  - 本场累计 3 次“连续 5 次失败”的暂停 → 弹窗并退出码 7，避免整场无输出还一直空转。
+  - 401/403、API Key 无效、模型不存在、额度耗尽等配置/认证错误 → **立即停止**，弹窗“翻译配置/认证错误”，退出码 7。
+  - 429（限流）→ 退避后重试；连续多次 → 暂停。
+  - 超时/网络错误/5xx → 重试 1 次；仍失败 → 丢弃该句；连续 5 次失败 → 弹窗并暂停 60 秒。
+  - 本场累计 3 次暂停 → 弹窗并退出码 7。
 - 不在日志里打印 API Key；请求头不记录。
 
 ### 6.8 弹幕发送
@@ -378,15 +439,16 @@ if errorlevel 1 pause
 - 使用 `bilibili-api-python` 的 `live.LiveRoom(room_display_id=config["room_id"], credential=cred)` 和 `send_danmaku`（开发/测试 24481463，正式 21399689）。
 - 发送前在本地完成：
   1. 空文本/少于 `min_length`（默认 2）→ 不发；
-  2. 加 `【】`；
+  2. 去掉译文首尾引号；加 `【】`（前后缀可配置）；
   3. 超过 `max_length=40` 按现有规则断句（优先 `。！？；…`，其次 `，、`，最后硬切）；
   4. 每段单独入队；发送间隔由队列统一控制（见下），不再区分“同一句的分段”和“不同译文”；
   5. 同一原文/译文在 `dedupe_seconds=15` 内只发一次；
-  6. 从产生到发送超过 `max_pipeline_age_seconds=30` → 丢弃。
+  6. **重复译文拦截**：同一句译文连续第 `repeat_guard_max_consecutive+1` 次（默认第 3 次）起不发送，写 WARNING 日志、弹 `repeat_translation` 系统通知，并从上下文移除该译文的旧条目；连续拦截 `repeat_guard_reset_after`（默认 3）次后清空上下文。只对达到 `repeat_guard_min_length`（默认 6 字）的译文生效，避免误伤“嗯/啊”。
+  7. 从产生到发送超过 `max_pipeline_age_seconds=30` → 丢弃。
 - 发送队列：
   - 单 worker；
-  - **任意两条弹幕之间统一间隔 2~3 秒**（用户 2026-10-19 明确要求，不区分分段和新译文）；
-  - 每次发送前在 `send_interval_min_seconds` ~ `send_interval_max_seconds` 之间随机取值，默认 2.0~3.0 秒；
+  - 任意两条弹幕之间统一间隔，默认 `send_interval_min_seconds` ~ `send_interval_max_seconds` = 2.0~3.0 秒，可在设置窗口调低；不区分分段和新译文；
+  - 每次发送前在区间内随机取值；
   - 分段的后一段优先于后续新译文，保证同一句的两段按顺序发出；
   - 每次发送失败重试 `retry_count=2`，退避 1s/2s；
   - 认证类错误（未登录/CSRF/封禁）→ 立即停止，弹窗，退出码 3；
@@ -408,13 +470,20 @@ if errorlevel 1 pause
 ```
 data/
 ├─ credential.json          小号凭据（敏感）
-├─ config.json             实际配置（含 API Key，敏感）
+├─ config.json              实际配置（API Key 已清空；敏感项走 DPAPI/方案 Key）
+├─ 翻译方案.json            方案列表与当前方案（不含 Key）
+├─ keys/<方案id>.bin        每方案 API Key（Windows DPAPI 加密）
+├─ 热更新.json              设置窗口保存后写给机器人的热更新
+├─ 运行中设置.json          机器人本次启动实际生效的值（不含 Key）
+├─ audio_status.json        最近 60 秒音频电平统计与当前增益/VAD
+├─ 音频配置.json            按房间保存的音量增益/VAD 参数
+├─ 直播间历史.json         用过的直播间
 ├─ logs/
 │  └─ autotl_YYYYMMDD.log
 ├─ transcripts/
 │  └─ live_YYYYMMDD_HHMMSS.txt
 ├─ login_qr.png             登录二维码（登录后删除）
-└─ bot.lock                单实例锁
+└─ bot.lock                 单实例锁
 ```
 
 译文记录格式（与现有习惯接近，便于对照）：
@@ -427,9 +496,12 @@ data/
 
 - 日志级别：INFO 正常、DEBUG 调试；默认 INFO。
 - 日志轮转：单文件 5MB，保留 5 个。
-- 译文记录按场次一个文件，退出时关闭。
+- 控制台日志由后台线程 + 有界队列写入，避免 Windows 控制台选中文字时冻结事件循环；文件日志不受影响。
+- 启动记录 git 版本；拉流记录 qn/分辨率/协议/CDN host；ffmpeg 退出记录脱敏后的最后 30 行 stderr。
+- 热更新日志逐项列出参数和新值，例如 `热更新已应用：试运行=关、发送间隔最小=1.5、VAD 模式='adaptive'`；翻译方案/模型/API 不匹配时记录“跳过翻译参数”。
+- 译文记录按场次一个文件，退出时关闭；默认保留 30 天。
 - 不写 `E:\LiveTranslate\transcripts`。
-- 日志中不出现 Cookie、API Key、完整请求头。
+- 日志中不出现 Cookie、API Key、完整请求头；URL 查询参数脱敏。
 
 ### 6.10 通知（Windows 弹窗）
 
@@ -445,6 +517,8 @@ data/
 | 登录失效 | 启动校验失败 / 发送认证错误 | “小号登录失效，请运行 login.bat”（事件 `auth_error`） |
 | 发送失败 | 连续 5 条失败 | “弹幕连续发送失败，已暂停 5 分钟”（事件 `send_failure`） |
 | 发送停止 | 一场累计 3 次冷却 | “发送持续被限制，已停止”（事件 `send_stopped`） |
+| 重复译文 | 连续重复达到阈值 | “检测到重复译文，已停止发送该句”（事件 `repeat_translation`） |
+| 下播确认 | 音频重连耗尽且确认下播 | “已确认下播，机器人停止翻译”（事件 `live_end`） |
 | 管线异常 | ffmpeg/ASR 重启失败 | “音频或识别组件异常，已停止” |
 | 试运行 | 启动时 | “试运行模式，不会真的发弹幕” |
 
@@ -457,7 +531,7 @@ data/
 | 组件 | 监控 | 处理 |
 |---|---|---|
 | 房间监控 | 连续 API 失败 | 退避重试；30 分钟仍失败 → 弹窗 + 退出 |
-| ffmpeg | 进程退出 / 5 秒无音频 | 重新取流地址并重连，最多 5 次 |
+| ffmpeg | 进程退出（含 HLS 正常 `rc=0`）/ 5 秒无音频 | 重新取流地址并重连，最多 8 次；`qn=10000` 时每 60 秒复查更低清晰度并原地切换 |
 | ASR | 心跳 3 次无响应 | 杀掉子进程，重新启动并加载模型 |
 | 翻译 | 连续 5 次失败 / 认证错误 | 失败：暂停 60 秒，累计 3 次 → 弹窗 + 退出 7；认证/配置错误：立即弹窗 + 退出 7 |
 | 发送 | 连续 5 条失败 / 认证错误 | 失败：暂停管线 5 分钟，累计 3 次 → 弹窗 + 退出 6；认证错误：立即弹窗 + 退出 3 |
@@ -472,210 +546,214 @@ data/
 - 不阻止屏幕关闭；只保证系统不进入睡眠。
 - 程序不会把自己注册为开机启动；用户手动启动。
 
+### 6.13 热更新与运行快照（2026-12-05 新增）
+
+#### 热更新（`data/热更新.json`）
+
+- 设置窗口点“保存”时，先写真实文件，再原子写 `data/热更新.json`（version、seq、scheme_id、room_id、values）。
+- 机器人 `HotReloader` 每秒轮询；seq 变化才应用，直接修改运行中的 sender / pipeline / VAD / translator / room monitor。
+- 启动时 `prime()` 只记录已有 seq 和基线，**不应用旧热更新值**，防止旧配置覆盖手动修改。
+- 可热更新：试运行、结束后继续等待、最长等待、轮询间隔、发送间隔/前后缀/字数/删句号/重复拦截、VAD 模式/灵敏度/门限/最长一句/句末停顿、当前方案温度/上下文/禁用思考/流式/JSON/无 system 角色。
+- 翻译热更新只在 `scheme_id`、`model`、`api_base` 与运行中的翻译器一致时应用，避免切方案时套到旧翻译器。
+- 提示词、术语表只在点保存后生效；术语表还要求保存的 room_id 与运行房间一致。
+- 仍需重启：直播间号、发送账号、提前预加载、ASR 运行时/模型、音量增益、组件安装、翻译方案/类型/模型/API/地址/Key/代理切换。
+- 机器人运行时设置窗口左下角提示：只改可热更新项 → “点保存后生效（无需重启机器人）”；改了需重启项 → “需关闭机器人重启生效”；机器人未运行时不显示。
+- 日志逐项列出实际应用的值。
+
+#### 运行快照（`data/运行中设置.json`）
+
+- 机器人获取单实例锁后写完整快照：房间、试运行、预加载、等待参数、增益、弹幕、VAD、翻译方案/类型/模型/API/代理、提示词原文、术语表原文；**不含任何 Key/Cookie/凭据**。
+- 热更新应用后，`update_running_state` 把真正应用成功的值深合并进快照；被跳过的翻译不写入。
+- 设置窗口重开时，若机器人正在运行且快照房间与文件房间一致：
+  - 重启项（预加载、增益、翻译方案/类型/模型/API/代理）显示机器人实际在用的值；
+  - 翻译方案/模型/API 与运行不一致时，整块翻译和提示词/术语表按快照显示（因为热更新被跳过）；
+  - 热更新项直接显示文件保存值（保存后约 1 秒生效）；
+  - 文件里等待重启的目标值保留：保存时未改动对应字段就写回目标值，改过才以窗口为准；
+  - 换房间或换翻译方案时退出运行视图，恢复文件里的目标值；
+  - 旧版本机器人没有快照时，只回退读 `audio_status.json` 的 15 秒内实时增益。
+- 重启机器人后，启动快照按新目标值写入，窗口加载的就是重启后的当前值。
+- 例外：运行中的房间与文件目标房间不同时，窗口显示目标房间的保存值，不套用另一房间的运行值；API Key 不能从快照显示，方案 Key 字段仍显示该方案保存的 Key（掩码）。
+
 ---
 
 ## 7. 配置
 
 ### 7.1 `config.example.json`
 
-> 日常修改请看 §7.2 的 `用户设置.ini`；这里只是完整的高级配置，通常不需要动。
+完整字段以项目根目录的 `config.example.json` 为准；日常修改请看 §7.2 的 `用户设置.ini`。与 2026-10-19 初版相比，新增/变化的关键字段：
+
+| 字段 | 作用 |
+|---|---|
+| `keep_waiting` | 一场结束后继续等待下一场 |
+| `preload_asr` | 等待开播时是否提前加载 ASR |
+| `max_audio_reconnect_attempts` | 音频重连上限，默认 8 |
+| `stream_quality_recheck_seconds` | `qn=10000` 时复查更低清晰度的间隔（秒），默认 60，0 关闭 |
+| `components.*` | 组件检查开关、清单地址、ffmpeg 自动检查/跳过版本 |
+| `ffmpeg_path` | 指定 ffmpeg；空则用托管版本或 imageio-ffmpeg |
+| `audio.gain_db` | 音量增益 dB，配合 `alimiter` 限幅 |
+| `vad.mode` | `adaptive` 自适应 / `fixed` 固定 |
+| `vad.noise_margin_db` / `absolute_floor_dbfs` | 自适应灵敏度 / 绝对静音门限 |
+| `vad.noise_window_seconds` / `density_min` | 底噪滑动窗口 / 语音密度检查 |
+| `translation.ollama_exe` / `ollama_models_dir` / `ollama_start_timeout_seconds` / `ollama_keep_alive` | 本地 Ollama 自动启停与模型目录 |
+| `translation.thinking_style` / `streaming` / `json_response` / `no_system_role` | 方案级模型行为默认值 |
+| `danmaku.repeat_guard_enabled` / `repeat_guard_min_length` / `repeat_guard_max_consecutive` / `repeat_guard_reset_after` | 重复译文拦截 |
+| `logging.transcript_retention_days` | 译文记录保留天数，默认 30 |
+
+新增段的示例（完整文件以 `config.example.json` 为准）：
 
 ```json
 {
-  "room_id": 21399689,
-  "room_url": "https://live.bilibili.com/21399689",
-  "poll_interval_seconds": 30,
-  "max_wait_for_live_seconds": 7200,
-  "offline_exit_seconds": 600,
-  "keep_waiting": false,
-  "dry_run": true,
-
-  "expected_uid": 0,
-  "expected_uname": "",
-
-  "ffmpeg_path": "",
-
-  "audio": {
-    "sample_rate": 16000,
-    "channels": 1,
-    "chunk_ms": 100,
-    "low_latency": true,
-    "stall_seconds": 5.0
+  "preload_asr": false,
+  "max_audio_reconnect_attempts": 8,
+  "stream_quality_recheck_seconds": 60,
+  "components": {
+    "check_on_startup": true,
+    "manifest_url": "",
+    "ffmpeg": {"auto_check": true, "skipped_version": ""}
   },
-
+  "audio": {"gain_db": 0.0},
   "vad": {
-    "frame_ms": 30,
-    "energy_threshold": 0.05,
-    "min_speech_seconds": 1.5,
-    "max_speech_seconds": 9.0,
-    "silence_seconds": 0.8,
-    "pre_roll_ms": 200
+    "mode": "adaptive",
+    "noise_margin_db": 5.0,
+    "absolute_floor_dbfs": -55.0,
+    "noise_window_seconds": 10.0,
+    "density_min": 0.25
   },
-
-  "asr": {
-    "python_path": "E:\\LiveTranslate\\.venv\\Scripts\\python.exe",
-    "model_path": "E:\\LiveTranslate\\models\\modelscope\\models\\iic--SenseVoiceSmall",
-    "device": "cuda:0",
-    "language": "ja",
-    "language_filter": true,
-    "startup_timeout_seconds": 120
-  },
-
-  "translation": {
-    "api_base": "https://api.deepseek.com",
-    "api_key": "",
-    "model": "deepseek-flash",
-    "timeout_seconds": 15,
-    "context_turns": 3,
-    "max_tokens": 512,
-    "temperature": 0.3,
-    "thinking_style": "deepseek",
-    "auth_error_is_fatal": true,
-    "failure_cooldown_seconds": 60,
-    "max_cooldowns": 3,
-    "system_prompt": "你是一个日语直播同传翻译。把用户给出的日语翻译成自然、口语化的简体中文。只输出译文，不要解释、不要引号、不要加括号。保留人名和专有名词。"
-  },
-
   "danmaku": {
-    "prefix": "【",
-    "suffix": "】",
-    "max_length": 40,
-    "min_length": 2,
-    "strip_period": true,
-    "send_interval_min_seconds": 2.0,
-    "send_interval_max_seconds": 3.0,
-    "retry_count": 2,
-    "dedupe_seconds": 15,
-    "max_queue": 50,
-    "max_pipeline_age_seconds": 30,
-    "send_failure_cooldown_seconds": 300,
-    "send_failure_max_cooldowns": 3
-  },
-
-  "notify": {
-    "enabled": true,
-    "duration": "short",
-    "dedupe_seconds": 300
-  },
-
-  "logging": {
-    "level": "INFO",
-    "max_bytes": 5242880,
-    "backup_count": 5,
-    "transcript_retention_days": 30
+    "repeat_guard_enabled": true,
+    "repeat_guard_min_length": 6,
+    "repeat_guard_max_consecutive": 2,
+    "repeat_guard_reset_after": 3
   }
 }
 ```
 
+- 翻译方案的模型/API/代理/温度/上下文等不再写死在这里的主字段里，而是保存在 `data/翻译方案.json`；`config.json` 的旧字段只在没有方案文件时兼容。
+- API Key 不写进 `config.json`；设置窗口按方案 DPAPI 加密保存到 `data/keys/`。
+
 ### 7.2 用户设置.ini（日常只改这个）
 
-`config.json` 是完整的高级配置，内容多，不需要经常动。日常要改的东西放在项目根目录的 `用户设置.ini`，用记事本打开就能改，带中文注释；程序启动时用它覆盖 `config.json` 的同名项。
-
-文件编码 UTF-8（带 BOM 也可以），换行 CRLF。首次启动如果文件不存在，程序从 `用户设置.example.ini` 复制一份。
+完整字段以 `用户设置.example.ini` 为准；首次启动不存在时自动复制。当前主要项：
 
 ```ini
-# ============================================================
-#  BiliLiveAutoTL 用户设置
-#  改完保存，重启 DanmakuBot.bat 生效
-#  只改等号右边的值，不要改键名
-# ============================================================
-
 [弹幕]
 # 两条弹幕之间隔多久（秒），会在这个范围里随机
 发送间隔最小 = 2.0
 发送间隔最大 = 3.0
 
-# 弹幕前后加的符号（想改成 『』 就改这里；都不想要就都留空）
+# 弹幕前后加的符号
 前缀 = 【
 后缀 = 】
 
 # 每条弹幕最多多少个汉字（含前后缀）；B站上限是 40
 最大字数 = 40
-
-# 少于这个字数的译文不发
 最小字数 = 2
-
-# 删除译文末尾的句号：是 / 否
 删除末尾句号 = 是
 
 [运行]
-# 试运行：是 = 只识别/翻译/写日志，不真的发弹幕；否 = 真的发
+# 试运行：是 = 只识别/翻译/写日志，不真的发弹幕
 试运行 = 是
-
-# 直播间号（开发/测试改成 24481463，正式用 21399689）
+提前预加载模型 = 否
+结束后继续等待 = 否
 直播间号 = 21399689
 
+[音频]
+# 原始流偏小时可试 10（约 3 倍），自带限幅
+音量增益 = 0
+
 [识别]
-# 本项目固定使用能量检测（默认，适合有游戏 BGM 的直播），没有 Silero 切换。
-# 能量阈值百分比：整数，填 5 或 5% 都表示 5%（等价于原来的 0.05）。越大越不灵敏。
+阈值模式 = 自适应
+自适应灵敏度 = 5
+绝对静音门限 = -55
+最长一句 = 9
+句末停顿 = 0.8
 能量阈值百分比 = 5
 
 [翻译]
-# 翻译模型（一般不用改）
-模型 = deepseek-flash
-
-# 提示词：@ 开头表示读取文件；也可以直接写文字。
+翻译方案 = DeepSeek
 提示词 = @提示词.txt
-
-# 上下文轮数：带最近几轮原文+译文给模型；0 = 不带上下文。
 上下文轮数 = 3
+本地上下文轮数 = 3
+温度 = 0.3
 ```
+
+> 翻译方案名称、地址、模型、代理、温度、上下文、禁用思考、流式、JSON、无 system 角色保存在 `data/翻译方案.json`；Key 在 `data/keys/`。日常请用设置窗口选择/新增/删除方案。
 
 对应关系（程序内部字段）：
 
-| 用户设置.ini | config.json |
+| 用户设置.ini | config.json / 方案文件 |
 |---|---|
-| 发送间隔最小 | `danmaku.send_interval_min_seconds` |
-| 发送间隔最大 | `danmaku.send_interval_max_seconds` |
-| 前缀 | `danmaku.prefix` |
-| 后缀 | `danmaku.suffix` |
-| 最大字数 | `danmaku.max_length` |
-| 最小字数 | `danmaku.min_length` |
+| 发送间隔最小 / 最大 | `danmaku.send_interval_min_seconds` / `...max...` |
+| 前缀 / 后缀 | `danmaku.prefix` / `danmaku.suffix` |
+| 最大字数 / 最小字数 | `danmaku.max_length` / `danmaku.min_length` |
 | 删除末尾句号 | `danmaku.strip_period` |
 | 试运行 | `dry_run` |
+| 提前预加载模型 | `preload_asr` |
+| 结束后继续等待 | `keep_waiting` |
 | 直播间号 | `room_id` |
-| 能量阈值百分比 | `vad.energy_threshold`（INI 填整数 5，内部存 0.05） |
+| 音量增益 | `audio.gain_db` |
+| 阈值模式 | `vad.mode` |
+| 自适应灵敏度 | `vad.noise_margin_db` |
+| 绝对静音门限 | `vad.absolute_floor_dbfs` |
+| 最长一句 | `vad.max_speech_seconds` |
+| 句末停顿 | `vad.silence_seconds` |
+| 能量阈值百分比 | `vad.energy_threshold`（INI 填整数 5，内部 0.05） |
+| 翻译方案 | `data/翻译方案.json` 的当前方案名称 |
 | 提示词 | `translation.system_prompt`（`@文件` 表示读取文件） |
-| 上下文轮数 | `translation.context_turns` |
-| 模型 | `translation.model` |
+| 上下文轮数 / 温度 | 当前方案的 `context_turns` / `temperature` |
 
 规则：
 
-- 文件不存在 → 首次启动从 `用户设置.example.ini` 复制一份；复制失败则全部使用 `config.json` 的值，不报错。
-- 某一项写错（例如字数不是数字、最大间隔小于最小间隔）→ 启动时弹窗指出是哪一项，并退出，避免带错运行。
-- 中文键名固定，不要改键名，只改等号右边的值。
-- 修改后重启 `DanmakuBot.bat` 生效；不做热加载，避免直播中途行为突变。
-- API Key 不放在这个文件里；放在 `config.json` 或环境变量 `DEEPSEEK_API_KEY`。
-- `提示词 = @提示词.txt`：首次启动若 `提示词.txt` 不存在，从 `提示词.example.txt` 复制；提示词文件必须是 UTF-8，可自由换行。
-- 旧的 `能量阈值` 键已改名为 `能量阈值百分比`；旧键会被忽略并在日志里提示，避免把 `0.05` 当成 `0.05%`。
-- `能量阈值百分比` 只存整数；如果写了小数（如 40.6），启动时按四舍五入取整（41%）。
-- 根目录存在 `{room_id}术语表.txt` 时自动追加到提示词；每行 `日文 中文`，`#` 开头为注释。
+- 文件不存在 → 首次启动从 `用户设置.example.ini` 复制；复制失败则全部使用 `config.json` 的值。
+- 某一项写错 → 启动时弹窗指出哪一项并退出，避免带错运行。
+- 中文键名固定，只改等号右边的值。
+- **保存后生效**：在设置窗口点保存，可热更新项约 1 秒内生效，重启项下次启动生效；直接改 INI 后需重启机器人（或重新打开设置窗口点保存）。
+- 提示词/术语表只在保存后生效；`提示词 = @提示词.txt` 支持换行，UTF-8。
+- `{房间号}术语表.txt` 自动追加到提示词；每行“日文 中文”或“日文 => 中文”，`#` 开头为注释，日文可写罗马音。
+- 旧 `能量阈值` 键已改名为 `能量阈值百分比`；旧键忽略并在日志提示，避免把 0.05 当 0.05%。
+- 能量阈值百分比只存整数；小数按四舍五入。
 
 ### 7.3 配置规则
 
 - `room_id` 与 `room_url` 至少填一个；两者都有时以 `room_id` 为准。
 - `expected_uid` / `expected_uname`：小号身份校验。留空则首次登录成功后要求人工确认，并自动写入；填写后每次启动必须匹配。
-- `send_interval_min_seconds` / `send_interval_max_seconds`：任意两条弹幕之间的随机间隔，默认 2.0~3.0 秒；`max` 必须大于等于 `min`。
-- `api_key` 为空时启动报错并弹窗；也可以在环境变量 `DEEPSEEK_API_KEY` 中提供（优先使用环境变量，避免写进配置文件）。
-- `dry_run` 默认 `true`；用户明确改成 `false` 才会真实发送。
-- `keep_waiting=false`：下播后退出；`true`：下播后继续等下一场（本期默认关闭）。
-- `max_wait_for_live_seconds`：启动后一直没开播的等待上限，默认 2 小时。
+- `send_interval_min_seconds` / `send_interval_max_seconds`：任意两条弹幕之间的随机间隔，默认 2.0~3.0 秒；`max` 必须大于等于 `min`；可热更新。
+- API Key 按方案 DPAPI 加密保存在 `data/keys/<方案id>.bin`；`config.json` 的 `translation.api_key` 会被清空。方案 Key 为空时，兼容读取环境变量 `OPENAI_API_KEY`（GUI 提示）或旧 `DEEPSEEK_API_KEY`。
+- 代理：方案里留空 = 直连；填了才走代理；不强制代理或直连。
+- `dry_run` 默认 `true`；用户明确改成 `false` 才会真实发送；可热更新。
+- `keep_waiting=false`：下播后退出；`true`：下播后继续等下一场；可热更新。
+- `preload_asr`：等待开播时是否提前加载 ASR；需重启生效。
+- `max_wait_for_live_seconds`：启动后一直没开播的等待上限，默认 2 小时；可热更新。
+- `max_audio_reconnect_attempts`：音频重连上限，默认 8；耗尽后确认直播间状态，已下播正常停止，否则报错退出。
+- `stream_quality_recheck_seconds`：`qn=10000` 时复查更低清晰度的间隔，默认 60 秒；0 关闭。
+- VAD：默认 `adaptive`；`fixed` 使用 `energy_threshold`。自适应参数为 `noise_margin_db`、`absolute_floor_dbfs`、`noise_window_seconds`、`density_min`；VAD 参数可热更新。
+- `audio.gain_db`：音量增益，范围 -30~30 dB；需重启生效。
+- 重复译文拦截：`danmaku.repeat_guard_*`，默认启用、最少 6 字、允许连续 2 次、连续拦截 3 次清空上下文；可热更新。
 - 所有时间单位为秒，除非字段名写明 `_ms`。
-- `room_id`：开发/测试用 24481463，正式用 21399689；切换只改这一项（`用户设置.ini` 的“直播间号”）。
-- 配置修改后重启生效；不做热加载。
+- `room_id`：开发/测试用 24481463，正式用 21399689；切换只改这一项（`用户设置.ini` 的“直播间号”）；需重启生效。
+- 生效方式：设置窗口保存后可热更新项约 1 秒生效；重启项下次启动生效；直接改 JSON/INI 后需重启机器人（或重开设置窗口点保存）。启动时不会应用旧的热更新文件，避免覆盖手改配置。
 
 ### 7.4 设置窗口（`DanmakuBot.bat`）
 
-- 技术：Python 自带 Tkinter，不新增依赖；`pythonw.exe` 启动，不弹黑框。
-- 读写真实文件：`用户设置.ini`、`提示词.txt`、`{房间号}术语表.txt`、`config.json` 的 `translation.api_key`；**不读写 `.example` 模板**。
-- 分页：运行（直播间号/试运行/发送账号）、弹幕（间隔/前后缀/字数/删句号）、识别（能量阈值百分比）、翻译（模型/上下文/API Key/提示词）、术语表。
-- 发送账号：只显示 `config.json` 的 `expected_uname`/`expected_uid`，不读取或显示 `credential.json`；点“更换账号（扫码）”启动 `change_account.bat`（新控制台），完成后自动刷新。
-- INI 用按行更新，保留注释、空行和未知项；缺的键补进对应段。
+- 技术：Python 自带 Tkinter，不新增依赖；`pythonw.exe` 启动，不弹黑框；页签可滚动。
+- 读写真实文件：`用户设置.ini`、`config.json`、`data/翻译方案.json`、`data/keys/`、`提示词.txt`、`{房间号}术语表.txt`、`data/音频配置.json`；点保存写 `data/热更新.json`；运行中读 `data/运行中设置.json` / `audio_status.json`。**不读写 `.example` 模板**。
+- 分页：
+  - **运行**：直播间号（下拉历史）、试运行、提前预加载、结束后继续等待、最长等待、轮询间隔、发送账号/更换账号。
+  - **弹幕**：发送间隔、前后缀、最大/最小字数、删句号、重复译文拦截（启用/最少字数/允许连续次数/连续拦截后清空上下文）。
+  - **识别**：音量增益、测量当前直播间音量、VAD 模式（自适应/固定）、灵敏度、绝对静音门限、最长一句、句末停顿、能量阈值百分比。
+  - **翻译**：方案下拉、方案名称/类型/模型/API地址/代理/API Key、温度、上下文、禁用思考、流式、JSON、无 system 角色、提示词；另存为/删除方案。
+  - **术语表**：按房间自动切换，日文可写罗马音。
+  - **组件**：ffmpeg / Python 3.12 / ASR（CUDA/CPU/模型）/ Ollama（本体/推荐模型）状态与安装按钮；已存在时先确认，避免重复下载。
+- 发送账号：只显示 `config.json` 的 `expected_uname`/`expected_uid`，不读取或显示 `credential.json`；点“更换账号（扫码）”启动 `change_account.bat`（新控制台），完成后自动刷新。换号前应先关闭机器人。
+- INI 按行更新，保留注释、空行和未知项；缺的键补进对应段。
 - 顶部横幅实时显示“试运行：只翻译”或“真实发送：会发弹幕”；`试运行=否` 保存时二次确认。
-- API Key 掩码显示；为空时提醒可能无法启动。
-- 提示词支持多行编辑和“恢复默认”；原提示词写在 INI 里时，保存后迁到 `提示词.txt` 并改为 `@提示词.txt`。
-- 换房间号时，保存术语表前询问写到新房间还是旧房间。
+- API Key 掩码显示；每方案独立加密保存；为空时提醒可能无法启动。
+- 提示词支持多行编辑；原提示词写在 INI 里时，保存后迁到 `提示词.txt` 并改为 `@提示词.txt`。
+- 换房间号或术语表时，按房间分别保存，不把 A 房间的术语写到 B 房间。
+- 机器人运行时左下角显示修改提示：只改热更新项 → “点保存后生效（无需重启机器人）”；改了重启项 → “需关闭机器人重启生效”；机器人未运行时不显示。
+- 机器人运行时重开窗口显示当前实际生效值（见 §6.13）。
 - 保存后可点击“启动机器人”直接运行；有未保存修改时先询问是否保存，真实发送模式再次确认。
+- 滚轮悬停在 Combobox/Spinbox 上只滚页面、不改值；说明文字统一为灰色 9pt、按窗口宽度换行、不用分号。
 
 ---
 
@@ -683,20 +761,23 @@ data/
 
 ```
 [启动]
-  → 配置/锁/日志
+  → 配置/锁/日志/写运行快照
   → 凭据校验
       ├─ 无效 → 扫码登录（等待）
       └─ 有效
-  → ASR 子进程启动
+  → 提前预加载 ASR？是 → 启动；否 → 等开播再启动
   → [等待开播] --live_status=1--> [运行中]
         │                              │
         │ 超过等待上限                  │ live_status=0 持续 10 分钟
         ▼                              ▼
-     [退出 0]                       [退出 0]
+     [退出 0]                       [退出 0] / keep_waiting → 停服务 → 回等待
 
 [运行中]
-  ├─ ffmpeg 断流 → 重连（最多 5 次）
+  ├─ 热更新每秒轮询 → 应用可热更新项 → 更新运行快照
+  ├─ ffmpeg 断流 → 重新取流并重连（最多 8 次）
+  ├─ qn=10000 → 每 60 秒复查更低清晰度并原地切换
   ├─ ASR 卡死 → 重启子进程
+  ├─ 重复译文 → 拦截 + 通知 + 清理上下文
   ├─ 发送认证错误 → 暂停 + 弹窗 → [退出 3]
   └─ Ctrl+C → 清理 → [退出 0]
 ```
@@ -707,10 +788,10 @@ data/
 
 ### 9.1 主程序虚拟环境（轻量）
 
-在 `E:\BiliLiveAutoTL\.venv` 中安装：
+`install.bat` 创建 `E:\BiliLiveAutoTL\.venv` 并安装 `requirements.txt`：
 
 ```
-bilibili-api-python>=17.4.0
+bilibili-api-python==17.4.2
 httpx
 aiohttp
 openai>=1.0
@@ -719,28 +800,42 @@ imageio-ffmpeg
 winotify
 qrcode
 pillow
+qrcode-terminal
 ```
 
-> `numpy` 很小；不要在主环境安装 torch/funasr。
+开发测试另装 `requirements-dev.txt`（pytest、pytest-asyncio）。
 
-### 9.2 ASR 子进程环境（复用现有，不安装）
+> 主环境不安装 torch/funasr；它们只在 ASR 子进程环境里。
 
-- Python：`E:\LiveTranslate\.venv\Scripts\python.exe`
-- 已具备：torch 2.9.1+cu126、funasr 1.4.16、numpy。
-- 模型：`E:\LiveTranslate\models\modelscope\models\iic--SenseVoiceSmall`
-- 不向该环境写入任何文件/包。
+### 9.2 ASR 子进程环境
+
+二选一：
+
+- 项目自己的 `data/asr-venv`：
+  - 有 NVIDIA 显卡：`requirements-asr-cuda.txt`（torch 2.9.1+cu126、torchaudio、funasr 1.4.16、modelscope）；
+  - 无显卡：`requirements-asr-cpu.txt`（torch 2.9.1+cpu）；
+  - 模型下载到 `data/models`（SenseVoiceSmall，约 897MB）。
+- 只读复用现有 `E:\LiveTranslate\.venv`（torch 2.9.1+cu126、funasr 1.4.16）与模型目录，不写入任何文件/包。
+
+> 没有 NVIDIA 显卡时用 CPU 版；速度会慢一些，但可运行。
 
 ### 9.3 ffmpeg
 
-- 优先 `imageio_ffmpeg.get_ffmpeg_exe()` 返回的二进制。
-- 如果 `config.ffmpeg_path` 非空，使用指定路径。
-- 两者都不可用 → 启动时报错并弹窗。
+- 查找顺序：`config.ffmpeg_path` → 项目托管 `data/runtime/ffmpeg/<version>/current.json` → `imageio_ffmpeg.get_ffmpeg_exe()`。
+- 设置窗口“组件”页可检查/下载 ffmpeg；当前实测 9.0.2。
+- 都不可用 → 启动时报错并弹窗。
 
-### 9.4 网络
+### 9.4 本地翻译 Ollama（可选）
 
-- 访问 B站 API、直播流、DeepSeek API。
-- 需要允许 Python/ffmpeg 出站；不使用系统代理时，走系统默认。
-- 如使用代理，遵循系统环境变量（不硬编码代理）。
+- 设置窗口“组件”页可安装官方 Windows 绿色版 Ollama 到 `data/runtime/ollama/<version>/`，模型放 `data/ollama/models`。
+- 选择本地方案时，机器人自动启动/停止由本程序拉起的 Ollama；外部已在运行的实例复用。
+- 不配置路径时自动查找已安装 Ollama。
+
+### 9.5 网络
+
+- 访问 B站 API、直播流、翻译 API；本地方案只访问 `127.0.0.1:11434`。
+- 需要允许 Python/ffmpeg 出站。
+- 代理只在方案里显式填写时使用；留空=直连；不硬编码代理，不强制代理或直连。
 
 ---
 
@@ -748,81 +843,90 @@ pillow
 
 ```
 E:\BiliLiveAutoTL\
-├─ DanmakuBot.bat
-├─ login.bat
-├─ init_config.bat              (调用 tools/init_config.py)
-├─ requirements.txt
-├─ config.example.json
-├─ config.json                 (运行时生成，含密钥，gitignore)
-├─ 用户设置.example.ini         (带中文注释的模板)
-├─ 用户设置.ini                 (日常修改，UTF-8 BOM/CRLF，gitignore)
+├─ DanmakuBot.bat               默认打开设置窗口；--run 启动机器人
+├─ install.bat                  首次安装：检查 Python 3.12、建 .venv、装 requirements、生成配置
+├─ init_config.bat
+├─ login.bat / change_account.bat
+├─ measure_audio.bat            命令行音量测量（GUI 内也可测）
+├─ requirements.txt / requirements-dev.txt
+├─ requirements-asr.txt / requirements-asr-cuda.txt / requirements-asr-cpu.txt
+├─ config.example.json          高级配置模板
+├─ components.example.json      组件清单（ffmpeg/Python/ASR/Ollama）
+├─ models.json                  本地翻译模型目录与显存建议
+├─ 用户设置.example.ini         日常设置模板（带中文注释）
+├─ 提示词.example.txt
 ├─ README.md
 ├─ docs/
-│  └─ superpowers/specs/
-│     └─ 2026-10-19-bili-live-auto-translate-design.md
+│  └─ superpowers/specs/        设计文档与验收清单
 ├─ src/
-│  ├─ main.py                  入口/生命周期
-│  ├─ config.py                配置读取与校验
-│  ├─ lock.py                  单实例锁
-│  ├─ logging_setup.py         日志
-│  ├─ notifier.py              Windows 弹窗
-│  ├─ login.py                 扫码登录
-│  ├─ credential_store.py      凭据读写
-│  ├─ room_monitor.py          开播检测
-│  ├─ stream_source.py         取流地址 + ffmpeg
-│  ├─ vad.py                   能量 VAD
-│  ├─ asr_client.py            与子进程通信
-│  ├─ asr_worker.py            子进程（用现有 venv 运行）
-│  ├─ translator.py            DeepSeek 翻译
-│  ├─ text_split.py            断句/格式（参考 sender_server 规则）
-│  ├─ danmaku_sender.py        B站发送队列
-│  ├─ transcript_logger.py     译文记录
-│  ├─ watchdog.py              组件看门狗
-│  └─ sleep_guard.py           防睡眠
+│  ├─ main.py                   入口/生命周期/Pipeline/运行快照
+│  ├─ config.py                 配置读取、校验、方案覆盖、提示词/术语表
+│  ├─ settings_store.py         INI 读写、parse_settings、超时/重复拦截
+│  ├─ model_schemes.py          翻译方案存储/迁移/校验/方案 Key
+│  ├─ secret_store.py / dpapi.py / credential_store.py   加密与登录凭据
+│  ├─ hot_reload.py             热更新文件轮询/应用/运行快照合并
+│  ├─ running_state.py          运行快照读写
+│  ├─ room_monitor.py           开播轮询/继续等待
+│  ├─ stream_source.py          取流、最低清晰度、自动降档、ffmpeg、增益/限幅
+│  ├─ vad.py                    自适应/固定 VAD、电平统计
+│  ├─ asr_client.py / asr_worker.py / asr_setup.py   SenseVoice 子进程与安装
+│  ├─ translator.py             OpenAI 兼容/本地 Ollama、思考/流式/JSON
+│  ├─ danmaku_sender.py         发送队列、去重、重复拦截
+│  ├─ text_split.py             断句/格式
+│  ├─ transcript_logger.py      译文记录
+│  ├─ audio_profile.py / audio_stats.py / room_history.py
+│  ├─ components.py / ollama_setup.py / ollama_manager.py / python_runtime.py
+│  ├─ watchdog.py / sleep_guard.py / lock.py / logging_setup.py / notifier.py / version.py
+│  └─ login.py
 ├─ tools/
-│  ├─ init_config.py           复制配置模板（避免 .bat 中文文件名）
-│  ├─ asr_smoke.py             人工验证 SenseVoice
-│  └─ spike_send_danmaku.py    Milestone 0 验证脚本
-├─ tests/
-│  ├─ test_config.py
-│  ├─ test_text_split.py
-│  ├─ test_logging_setup.py
-│  ├─ test_lock.py
-│  ├─ test_notifier.py
-│  ├─ test_credential_store.py
-│  ├─ test_asr_client.py
-│  ├─ test_stream_source.py
-│  ├─ test_vad.py
-│  ├─ test_translator.py
-│  ├─ test_danmaku_sender.py
-│  ├─ test_room_monitor.py
-│  ├─ test_transcript_logger.py
-│  ├─ test_watchdog.py
-│  ├─ test_sleep_guard.py
-│  └─ test_main.py
-└─ data/                       (运行时生成，gitignore)
+│  ├─ settings_gui.py           设置窗口（运行/弹幕/识别/翻译/术语表/组件）
+│  ├─ bootstrap.py              首次安装入口
+│  ├─ init_config.py            复制配置模板
+│  ├─ audio_probe.py            音量测量 CLI
+│  ├─ components.py             ffmpeg 检查/安装 CLI
+│  ├─ asr_setup.py              ASR 运行时/模型安装 CLI
+│  ├─ ollama_setup.py           Ollama 本体/模型安装 CLI
+│  ├─ python_setup.py           Python 3.12 下载安装
+│  ├─ asr_smoke.py              人工验证 SenseVoice
+│  └─ spike_send_danmaku.py     Milestone 0 发送验证
+├─ tests/                       510 项测试（配置/GUI/热更新/运行快照/ASR/拉流/VAD/翻译/发送等）
+└─ data/                        运行时生成，gitignore
    ├─ credential.json
+   ├─ 翻译方案.json
+   ├─ keys/<方案id>.bin
+   ├─ 热更新.json
+   ├─ 运行中设置.json
+   ├─ audio_status.json
+   ├─ 音频配置.json
+   ├─ 直播间历史.json
    ├─ logs/
    ├─ transcripts/
+   ├─ runtime/                  ffmpeg / Python / ASR / Ollama 托管
    └─ bot.lock
 ```
-
----
 
 ## 11. 测试与验收
 
 ### 11.1 单元测试
 
-- 断句：40 字上限、标点优先、括号、两段/三段、空文本。
-- 配置：缺 `api_key`、缺房间号、非法 URL、默认值。
-- 账号身份：`expected_uid` 不匹配时拒绝启动（用模拟凭据）。
-- VAD：合成的静音 + 正弦波/语音样本，验证切句边界。
-- 队列：限速、去重、过期丢弃、队列满丢最旧。
-- 凭据：日志中不出现 Cookie/Key（用假值断言）。
+当前 **510 项**测试通过（`.venv\Scripts\python.exe -m pytest -q`），覆盖：
+
+- 断句：40 字上限、标点优先、括号、两段/三段、空文本、去首尾引号。
+- 配置：缺 Key、缺房间号、非法 URL、默认值、INI 覆盖、旧键迁移。
+- 设置读写：`parse_settings`、INI 注释保留、超时、重复拦截、账号。
+- 方案管理：方案存储/迁移/校验/加密 Key；旧四档迁移。
+- 账号身份：`expected_uid` 不匹配时拒绝启动（模拟凭据）。
+- VAD：自适应/固定切句边界、电平统计、热更新。
+- 队列：限速、去重、过期丢弃、队列满丢最旧、重复译文拦截。
+- 拉流：清晰度选择、qn=10000 复查、ffmpeg 命令、增益/限幅。
+- 热更新：写文件、轮询应用、方案不匹配跳过、提示词/术语表房间校验、启动不应用旧值、逐项日志。
+- 运行快照：启动写全量、热更新合并、设置窗口显示运行值、保存保留目标值、换房间/换方案退出运行视图。
+- GUI：加载/保存、组件页、测量、运行提示。
+- 凭据/日志：日志中不出现 Cookie/Key（假值断言）。
 
 ### 11.2 集成测试（不发送）
 
-- `dry_run=true`，用一段本地录制的直播音频作为输入（`--input-file` 调试参数），验证：
+- `dry_run=true`，用本地录制的直播音频/合成音频验证：
   - ffmpeg 读取/解码；
   - VAD 切句；
   - ASR 文本；
@@ -830,16 +934,18 @@ E:\BiliLiveAutoTL\
   - 断句与日志；
   - 不调用发送 API。
 - 用真实直播流跑 10 分钟，观察延迟、内存、日志。
+- 机器人运行中保存设置，确认热更新约 1 秒应用、日志列出参数、运行快照同步。
 
 ### 11.3 真机验收（用户在场）
 
 - 开发阶段在测试房间 24481463 实际发送 3~5 条；正式验收在 21399689 再发 3~5 条。确认：
   - 内容正确、无截断、无重复；
-  - 任意相邻两条弹幕（不管是不是同一句的分段）间隔 2~3 秒；
+  - 任意相邻两条弹幕（不管是不是同一句的分段）按配置间隔发送（默认 2~3 秒）；
   - 发送频率不触发限制；
   - 用户能在直播间看到。
-- 验证 Windows 弹窗：开播/下播/登录失效（可模拟）。
-- 验证下播 10 分钟后自动退出。
+- 验证重复译文拦截：连续重复达到阈值时不再发送并弹通知。
+- 验证 Windows 弹窗：开播/下播/登录失效/重复译文（可模拟）。
+- 验证下播 10 分钟后自动退出；开启“结束后继续等待”时停服务后继续等待。
 - 验证单实例、Ctrl+C 正常退出。
 - 验证 `E:\LiveTranslate` 与 `E:\BiliDanmakuBridge` 下没有任何文件被修改（记录测试前后 mtime/哈希）。
 
@@ -849,9 +955,10 @@ E:\BiliLiveAutoTL\
   - 目标：中位数 ≤ 4 秒，p90 ≤ 8 秒（这是目标，不是硬性验收门槛）。
   - 另外记录“从说话开始算”的延迟，但长句（语速慢/句子长）超过 6 秒不视为失败；不允许为了赶时间发送半句。
 - 连续运行 2 小时：内存无持续增长；无重复发送；无崩溃。
-- 断流后 30 秒内自动恢复。
+- 断流后 30 秒内自动恢复；`qn=10000` 时能在 60 秒内自动降档。
 - 登录失效时 5 秒内弹窗。
 - 试运行模式确实零发送。
+- 保存可热更新项后约 1 秒生效；重启项在下次启动生效；重开设置窗口显示机器人当前实际使用值。
 
 ---
 
@@ -859,50 +966,66 @@ E:\BiliLiveAutoTL\
 
 | 风险 | 影响 | 对策 |
 |---|---|---|
-| B站非官方 API 失效/改版 | 发不出弹幕 | **首要风险**：Milestone 0 先实测 API 发送；失败就停下来重新评估，不要在未验证前投入完整管线；保留现有油猴方案 |
-| `bilibili-api-python` 上游已关停/不可安装 | 整个发送模块不可用 | 锁定可用的 fork/版本；Milestone 0 验证；失败则改回浏览器方案或自研协议（需用户重新拍板） |
-| 小号被禁言/封号 | 无法发送 | 小号、低频率、不刷屏；连续失败立即停 |
-| Cookie 过期 | 启动/中途失效 | 启动校验 + 弹窗 + `login.bat` |
-| 直播流地址变化 | 拉不到音频 | 每次重连重新取地址；退避重试 |
-| BGM/游戏音效误触发 | 翻译无关内容 | 能量 VAD 阈值可调；与现有方案一致，无法完全消除 |
-| ASR 模型加载失败/显存不足 | 无法识别 | CUDA 失败退回 CPU；弹窗 |
-| 翻译 API 超时/限流 | 延迟/丢句 | 15 秒超时、重试 1 次、连续失败暂停 |
+| B站非官方 API 失效/改版 | 发不出弹幕 | Milestone 0 已验证；保留现有油猴方案；改版时重新评估 |
+| `bilibili-api-python` 上游关停/不可安装 | 整个发送模块不可用 | 锁定 17.4.2；失败则改回浏览器方案或自研协议（需用户重新拍板） |
+| 小号被禁言/封号 | 无法发送 | 只用小号、低频率；重复译文拦截（连续第 3 次起不发 + 通知 + 清理上下文）；连续失败立即停 |
+| 模型反复输出同一句译文 | 刷屏/禁言 | 重复拦截 + 去重 + 上下文清理；必要时换方案/模型 |
+| Cookie 过期 | 启动/中途失效 | 启动校验 + 弹窗 + `login.bat`；换号需先关机器人 |
+| 直播流地址变化 | 拉不到音频 | 每次重连重新取地址；最多 8 次退避重连 |
+| HLS 读到列表结尾正常退出 | 误判断线/重连风暴 | 按设计重新取流，不当崩溃；日志区分 |
+| 开播瞬间只有原画 | 整场带宽浪费 | 默认最低清晰度；qn=10000 每 60 秒复查并原地降档 |
+| BGM/游戏音效误触发 | 翻译无关内容 | 自适应 VAD + 灵敏度/门限可调；无法完全消除 |
+| ASR 模型加载失败/显存不足 | 无法识别 | CUDA 失败退回 CPU；组件页可装 CPU 版；弹窗 |
+| 本地模型质量低于云端 | 译文质量下降 | 仅作备用；默认云端方案；实测后再切换 |
+| 翻译 API 超时/限流 | 延迟/丢句 | 超时、重试 1 次、连续失败暂停；认证错误立即停 |
+| 热更新套用到旧方案 | 参数错乱 | 翻译热更新校验 scheme_id/model/api_base；不匹配时跳过并记日志 |
+| 运行快照显示与文件目标值不同 | 用户误以为已生效 | 重启项显示运行值；未改字段保存时保留目标值；换房间/方案回到目标值；启动不应用旧热更新 |
 | 程序未启动/电脑睡眠 | 整场没有弹幕 | 用户手动启动；运行期防睡眠；弹窗日志 |
-| 与现有方案同时运行 | 双份翻译 | 文档约定 + README 醒目提示 |
-| 日志泄露密钥 | 账号风险 | 统一脱敏；不打印请求头；日志级别默认 INFO |
+| 与现有方案同时运行 | 双份翻译 | 文档约定 + README 醒目提示；不启动 `E:\LiveTranslate` |
+| 日志/快照泄露密钥 | 账号风险 | 快照只写非敏感字段；Key 走 DPAPI；日志统一脱敏；不打印请求头 |
+| 组件重复下载 | 时间和磁盘浪费 | 安装前检查已有环境，已存在时确认且默认“否” |
 | 磁盘增长 | 空间不足 | 日志轮转；译文按天保留 30 天 |
 
 ---
 
-## 13. 留给实现者的决定（Builder calls）
+## 13. 实现者已决定的细节（Builder calls，已落地）
 
-这些是实现细节，设计文档不替实现者做死；实现者可以按常识决定并在代码注释里说明：
-
-1. 主程序虚拟环境用 `uv` 还是 `venv`；包版本锁定方式。
-2. `winotify` 还是 PowerShell Toast 作为首选。
-3. ASR 子进程的 TCP 协议细节（端口选择、超时、重连）。
-4. SenseVoice 标签清理的具体正则（按模型实际输出调整）。
-5. 能量 VAD 的具体实现（RMS 还是平均绝对值；是否做噪声底自适应）。
-6. `init_config.py` 是否从现有 `user_settings.json` 只读预填 API Key（不修改原文件）。
-7. 日志/译文的保留天数是否按 30 天。
-8. ffmpeg 低延迟参数在某些流上是否要关闭。
-9. 试运行模式的调试输入文件参数（`--input-file`）是否保留。
-10. 是否增加一个 `status.html` 本地只读状态页（本期非目标，可后续）。
-11. `用户设置.ini` 的解析用标准库 `configparser`（推荐）还是手写 key=value；中文键名到内部字段的映射表放在 `config.py`。
+| 事项 | 已实现的选择 |
+|---|---|
+| 主程序虚拟环境 | `install.bat` 创建项目 `.venv`，用 `requirements.txt`；`bilibili-api-python` 锁 17.4.2 |
+| 通知 | 首选 `winotify`，失败退回 PowerShell Toast |
+| ASR TCP 协议 | 4 字节大端长度 + PCM；响应一行 JSON；随机端口；10 秒心跳，3 次无响应重启 |
+| SenseVoice 标签清理 | 在 `asr_client` 中解析 `<|ja|>`/`<|zh|>`/`<|yue|>` 等标签；zh/yue 返回空 |
+| VAD | 自适应：最近 10 秒底噪 p20 + 灵敏度 dB + 绝对门限 + 3 dB 回滞 + 密度检查；固定模式用分帧能量 |
+| 初始化 API Key | 不从现有 `user_settings.json` 预填；设置窗口按方案 DPAPI 加密保存 |
+| 日志/译文保留 | 日志轮转 5MB×5；译文默认保留 30 天 |
+| ffmpeg 低延迟 | `audio.low_latency` 可配；默认开启 |
+| 本地音频调试输入 | 未实现 `--input-file`，仍是非目标 |
+| 本地状态页 | 未实现 `status.html`，仍是非目标 |
+| INI 解析 | 标准库 `configparser`（`interpolation=None`、`optionxform=str`），中文键映射在 `config.py` |
+| 翻译方案 | `data/翻译方案.json` version 2；每方案 DPAPI Key；旧四档自动迁移 |
+| 运行时显示 | 运行快照 + 热更新合并；窗口显示当前生效值，目标值保留到重启 |
 
 ---
 
-## 14. 实施顺序建议（不是正式计划）
+## 14. 实施顺序与当前进度
 
-0. **Milestone 0（硬门槛）**：在现有环境安装 `bilibili-api-python`，用小号扫码登录，调用 `LiveRoom(24481463).send_danmaku` 在**测试房间**发一条测试弹幕，确认 API 路径真的可用。**失败就停在这里**，先和用户重新定方案；不要在未验证发送路径前写完整管线。
-1. 骨架：`config.json` + `用户设置.ini`、日志、单实例、通知、凭据存储。
-2. 扫码登录 + 账号身份校验 + 房间状态轮询。
-3. 取流 + ffmpeg + VAD（先用本地文件/静音测试）。
-4. ASR 子进程 + 翻译（dry-run，写译文记录）。
-5. 断句 + 发送队列 + API 发送（先用 dry-run，再小号实测 3~5 条）。
-6. 看门狗、重连、退出逻辑、Windows 弹窗。
-7. 用真实直播跑 2 小时，观察延迟/内存/重复。
-8. 交付 README：怎么启动、怎么重新登录、怎么改阈值、怎么切回现有方案。
+0. **Milestone 0（硬门槛）**：已通过，小号通过 API 在测试房间成功发送弹幕。
+1. 骨架：配置/INI/日志/单实例/通知/凭据 —— 已完成。
+2. 扫码登录 + 账号身份校验 + 房间状态轮询 —— 已完成。
+3. 取流 + ffmpeg + VAD —— 已完成，后续加入最低清晰度/自动降档/音量增益。
+4. ASR 子进程 + 翻译（dry-run、译文记录）—— 已完成，后续加入语言标签过滤。
+5. 断句 + 发送队列 + API 发送 —— 已完成；后续加入重复译文拦截、去首尾引号。
+6. 看门狗、重连、退出逻辑、Windows 弹窗 —— 已完成。
+7. 真实直播跑 2 小时观察延迟/内存/重复 —— 已多次实测。
+8. README/设置窗口/组件页 —— 已完成。
+9. 后续里程碑（均已落地）：
+   - 自适应 VAD + 音量增益 + 按房间音频配置 + 窗口内测量。
+   - 翻译方案管理器（任意 OpenAI 兼容方案 + 本地 Ollama + DPAPI Key）。
+   - 设置窗口保存后热更新（`data/热更新.json`），重启项提示。
+   - 运行快照（`data/运行中设置.json`），重开窗口显示当前生效值。
+   - 组件管理（ffmpeg / Python 3.12 / ASR / Ollama）与首次安装入口。
+   - 重复译文拦截、ASR 中文标签过滤、非阻塞控制台日志、ffmpeg 9 对比。
 
 ---
 
@@ -921,14 +1044,16 @@ E:\BiliLiveAutoTL\
 
 - Milestone 0 通过：小号通过 API 成功发送至少一条弹幕。
 - 启动时能识别并拒绝非指定小号。
-- 用户能在 `用户设置.ini` 里修改发送间隔、弹幕前缀/后缀、字数上限、试运行开关，重启后生效。
-- 用户双击 `DanmakuBot.bat`，程序启动并弹窗提示状态。
-- 主播开播后，机器人自动拉流并开始发送翻译弹幕。
-- 弹幕格式、长度、分段、去重、限速符合本文档。
-- 下播 10 分钟后程序自动退出。
-- 登录失效、连续发送失败、管线异常时，用户能在 Windows 弹窗看到。
+- 用户能在设置窗口/`用户设置.ini` 修改发送间隔、前后缀、字数、试运行、VAD、音量增益、翻译方案；可热更新项保存后约 1 秒生效，重启项下次启动生效。
+- 用户双击 `DanmakuBot.bat`，设置窗口打开；点“启动机器人”后弹窗提示状态。
+- 主播开播后，机器人自动拉流并开始发送翻译弹幕；开播只有原画时能自动降档。
+- 弹幕格式、长度、分段、去重、限速、重复译文拦截符合本文档。
+- 下播 10 分钟后程序自动退出；开启继续等待时停服务后等待下一场。
+- 机器人运行时重开设置窗口显示当前实际生效值；未改字段保存时保留文件目标值；换房间/换方案回到目标值。
+- 热更新日志逐项列出参数；翻译方案/模型/API 不一致时跳过并记日志。
+- 登录失效、连续发送失败、重复译文、管线异常时，用户能在 Windows 弹窗看到。
 - 发送连续失败会暂停/退出并弹窗，不会静默空转。
 - 试运行模式零发送。
-- 现有两套程序的文件和运行状态没有被修改。
+- 现有两套程序的文件和运行状态没有被修改；不与现有方案同时运行。
 - 连续运行 2 小时无崩溃、无重复、无明显内存增长。
-- README 能让用户在忘记步骤时独立启动和重新登录。
+- 510 项测试通过；README 能让用户独立启动、重新登录、改设置和排查问题。
