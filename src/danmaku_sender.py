@@ -50,6 +50,15 @@ class DanmakuSender:
         self.max_length = int(dcfg.get("max_length", 40))
         self.min_length = int(dcfg.get("min_length", 2))
         self.strip_period = bool(dcfg.get("strip_period", True))
+        self.repeat_guard_enabled = bool(
+            dcfg.get("repeat_guard_enabled", True)
+        )
+        self.repeat_guard_min_length = max(
+            1, int(dcfg.get("repeat_guard_min_length", 6))
+        )
+        self.repeat_guard_max_consecutive = max(
+            1, int(dcfg.get("repeat_guard_max_consecutive", 2))
+        )
 
         self.dry_run = bool(self.cfg.get("dry_run", True))
         self.min_interval = float(dcfg.get("send_interval_min_seconds", 2.0))
@@ -77,6 +86,8 @@ class DanmakuSender:
         self._running = False
         self._last_send_at: float | None = None
         self._last_enqueue: dict[str, float] = {}
+        self._last_part: str | None = None
+        self._part_repeat_count = 0
 
         self.exit_code = 0
         self.sent_count = 0
@@ -104,6 +115,19 @@ class DanmakuSender:
         strip = values.get("strip_period")
         if isinstance(strip, bool):
             self.strip_period = strip
+        enabled = values.get("repeat_guard_enabled")
+        if isinstance(enabled, bool):
+            self.repeat_guard_enabled = enabled
+            if not enabled:
+                self._last_part = None
+                self._part_repeat_count = 0
+        for key, attr in (
+            ("repeat_guard_min_length", "repeat_guard_min_length"),
+            ("repeat_guard_max_consecutive", "repeat_guard_max_consecutive"),
+        ):
+            value = values.get(key)
+            if isinstance(value, int) and not isinstance(value, bool):
+                setattr(self, attr, max(1, value))
         for key, attr in (
             ("send_interval_min_seconds", "min_interval"),
             ("send_interval_max_seconds", "max_interval"),
@@ -118,6 +142,36 @@ class DanmakuSender:
         dedupe = values.get("dedupe_seconds")
         if isinstance(dedupe, (int, float)) and not isinstance(dedupe, bool):
             self.dedupe_seconds = max(0.0, float(dedupe))
+
+    def _part_body(self, part: str) -> str:
+        body = part
+        if self.prefix and body.startswith(self.prefix):
+            body = body[len(self.prefix) :]
+        if self.suffix and body.endswith(self.suffix):
+            body = body[: -len(self.suffix)]
+        return body
+
+    def _drop_repeated_parts(self, parts: list[str]) -> list[str]:
+        """相同分段连续超过允许次数后丢弃，兜底模型复读被切段。"""
+        if not self.repeat_guard_enabled:
+            return parts
+        kept: list[str] = []
+        for part in parts:
+            if part == self._last_part:
+                self._part_repeat_count += 1
+            else:
+                self._last_part = part
+                self._part_repeat_count = 1
+            body = self._part_body(part)
+            if (
+                len(body) >= self.repeat_guard_min_length
+                and self._part_repeat_count
+                > self.repeat_guard_max_consecutive
+            ):
+                log.warning("拦截连续重复分段: %s", part)
+                continue
+            kept.append(part)
+        return kept
 
     @property
     def consecutive_failures(self) -> int:
@@ -134,6 +188,9 @@ class DanmakuSender:
             min_length=self.min_length,
             strip_period=self.strip_period,
         )
+        if not parts:
+            return
+        parts = self._drop_repeated_parts(parts)
         if not parts:
             return
 
@@ -201,6 +258,8 @@ class DanmakuSender:
         self._idle.set()
         self._last_send_at = None
         self._last_enqueue.clear()
+        self._last_part = None
+        self._part_repeat_count = 0
         self.exit_code = 0
         self.send_failure_count = 0
         self.cooldown_count = 0

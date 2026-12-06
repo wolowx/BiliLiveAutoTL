@@ -53,6 +53,7 @@ from src.text_split import (  # noqa: E402
     format_texts,
     has_translatable_content,
     is_model_meta,
+    is_runaway_repetition,
 )
 from src.version import describe_version  # noqa: E402
 from src.transcript_logger import TranscriptLogger  # noqa: E402
@@ -113,6 +114,11 @@ class Deps:
     session_live_seen: bool = False
     started_notified: bool = False
     audio_session_end: bool = False
+
+
+# 2026-12-06 全量转录统计：正常译文最多 3 段（36155 条中仅 8 条），
+# 4 段及以上全部是模型复读或翻译说明。超过 3 段直接整条丢弃。
+_MAX_DANMAKU_PARTS = 3
 
 
 class Pipeline:
@@ -401,11 +407,13 @@ class Pipeline:
         if is_model_meta(translated):
             log.info("跳过说明性译文: %s", translated)
             return
+        parts = format_texts(translated, **self.fmt)
+        if self._block_abnormal_translation(translated, parts):
+            return
         if self._block_repeated_translation(text, translated):
             return
 
         await self.deps.sender.enqueue(translated)
-        parts = format_texts(translated, **self.fmt)
         self.deps.transcript.log(text, translated, parts)
 
         self.context.append((text, translated))
@@ -413,6 +421,32 @@ class Pipeline:
             self.context = self.context[-self.context_turns :]
         else:
             self.context = []
+
+    def _block_abnormal_translation(
+        self, translated: str, parts: list[str]
+    ) -> bool:
+        """拦截分段过多或模型复读的译文，整条不发送、不写上下文。"""
+        if len(parts) > _MAX_DANMAKU_PARTS:
+            log.warning(
+                "拦截异常长译文（%d 段）: %s",
+                len(parts),
+                translated[:60],
+            )
+            self.deps.notifier.notify(
+                "repeat_translation",
+                "已拦截异常译文",
+                f"分段过多（{len(parts)} 段），已停止发送：{translated[:20]}",
+            )
+            return True
+        if is_runaway_repetition(translated):
+            log.warning("拦截异常复读译文: %s", translated[:60])
+            self.deps.notifier.notify(
+                "repeat_translation",
+                "已拦截异常译文",
+                f"疑似复读，已停止发送：{translated[:20]}",
+            )
+            return True
+        return False
 
     def _block_repeated_translation(self, text: str, translated: str) -> bool:
         """连续出现同一句译文时拦截，避免翻译模型陷入复读刷屏。"""

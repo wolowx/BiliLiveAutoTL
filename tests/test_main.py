@@ -903,3 +903,50 @@ def test_pipeline_apply_hot_danmaku_updates_format_and_guard():
     assert pipeline.repeat_guard_min_length == 8
     assert pipeline.repeat_guard_max_consecutive == 1
     assert pipeline.repeat_guard_reset_after == 5
+
+
+async def test_pipeline_drops_translation_split_into_four_or_more_parts(caplog):
+    four_parts = ("あ" * 30 + "。") * 4
+    translator = FakeTranslator(result=four_parts)
+    deps = make_deps(audio_factory=lambda: None, translator=translator)
+    pipeline = Pipeline(make_cfg(), deps)
+
+    with caplog.at_level(logging.WARNING):
+        await pipeline._handle(np.zeros(1600, dtype=np.float32))
+
+    assert deps.sender.enqueued == []
+    assert deps.transcript.logs == []
+    assert "拦截异常长译文" in caplog.text
+    events = [args[0] for args, _ in deps.notifier.calls]
+    assert "repeat_translation" in events
+
+
+async def test_pipeline_drops_runaway_translation_even_within_three_parts(caplog):
+    # 38 + 38 + 24 = 3 段，分段数没超限，但内容本身是 100 个「喂」
+    translator = FakeTranslator(result="喂" * 100)
+    deps = make_deps(audio_factory=lambda: None, translator=translator)
+    pipeline = Pipeline(make_cfg(), deps)
+
+    with caplog.at_level(logging.WARNING):
+        await pipeline._handle(np.zeros(1600, dtype=np.float32))
+
+    assert deps.sender.enqueued == []
+    assert deps.transcript.logs == []
+    assert "异常复读译文" in caplog.text
+
+
+async def test_pipeline_keeps_legitimate_three_part_translation():
+    text = (
+        "我其实更想看的是那些山峦，但是实在太困了……"
+        "虽然可以休息一会儿，不过结婚还是不行呢。"
+        "不过，请一定要好好休息，每晚都要充分休息哦"
+    )
+    translator = FakeTranslator(result=text)
+    deps = make_deps(audio_factory=lambda: None, translator=translator)
+    pipeline = Pipeline(make_cfg(), deps)
+
+    await pipeline._handle(np.zeros(1600, dtype=np.float32))
+
+    assert deps.sender.enqueued == [text]
+    assert len(deps.transcript.logs) == 1
+    assert len(deps.transcript.logs[0][2]) == 3

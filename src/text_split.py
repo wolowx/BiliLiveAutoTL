@@ -51,6 +51,47 @@ def has_translatable_content(text: str) -> bool:
     return bool(_TRANSLATABLE_RE.search(text or ""))
 
 
+# 复读判定边界来自 2026-12-06 对 130 个转录文件、36589 条记录的全量统计：
+# 正常译文最长同字连续 24（拟声词），没有 4 段以上的正常译文。
+_RUNAWAY_MIN_LENGTH = 60
+_RUNAWAY_MAX_SAME_CHAR_RUN = 40
+_RUNAWAY_PATTERN_RATIO = 0.8
+_RUNAWAY_MAX_PERIOD = 8
+
+
+def _longest_same_char_run(text: str) -> int:
+    best = 1 if text else 0
+    run = 1
+    for prev, char in zip(text, text[1:]):
+        run = run + 1 if char == prev else 1
+        best = max(best, run)
+    return best
+
+
+def is_runaway_repetition(text: str) -> bool:
+    """模型陷入复读：同字连续过长，或同一短模式占满全文。"""
+    body = "".join(str(text).split())
+    if not body:
+        return False
+    if _longest_same_char_run(body) >= _RUNAWAY_MAX_SAME_CHAR_RUN:
+        return True
+    if len(body) < _RUNAWAY_MIN_LENGTH:
+        return False
+    for period in range(1, _RUNAWAY_MAX_PERIOD + 1):
+        if len(body) < period * 2:
+            continue
+        unit = body[:period]
+        covered = 0
+        while body.startswith(unit, covered):
+            covered += period
+        if (
+            covered >= _RUNAWAY_MIN_LENGTH
+            and covered / len(body) >= _RUNAWAY_PATTERN_RATIO
+        ):
+            return True
+    return False
+
+
 def is_model_meta(text: str) -> bool:
     """识别模型输出的说明/助手口吻；只匹配固定短语，避免误伤正常台词。"""
     body = (text or "").strip().strip(EDGE_QUOTES).strip()

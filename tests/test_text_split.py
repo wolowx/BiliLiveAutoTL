@@ -3,6 +3,7 @@ from src.text_split import (
     format_texts,
     has_translatable_content,
     is_model_meta,
+    is_runaway_repetition,
 )
 
 
@@ -126,3 +127,27 @@ def test_is_model_meta_keeps_normal_translation():
     assert is_model_meta("我会完成我们的使命") is False
     assert is_model_meta("请随时告诉我") is False
     assert is_model_meta("（笑）") is False
+
+
+def test_runaway_repetition_detects_same_char_flood():
+    assert is_runaway_repetition("喂" * 512) is True
+    assert is_runaway_repetition("嘀" * 40) is True
+
+
+def test_runaway_repetition_detects_repeated_phrase():
+    assert is_runaway_repetition("好的" * 200) is True
+
+
+def test_runaway_repetition_allows_long_onomatopoeia():
+    # 历史正常译文里最长出现过 24 个连续同字
+    assert is_runaway_repetition("哎呀呀呀呀呀呀呀呀呀呀呀呀呀呀呀呀呀呀呀呀呀呀呀") is False
+    assert is_runaway_repetition("嘀嘀嘀嘀嘀嘀嘀嘀嘀嘀嘀嘀嘀嘀嘀嘀嘀嘀嘀嘀嘀嘀") is False
+
+
+def test_runaway_repetition_allows_normal_long_translation():
+    text = (
+        "我其实更想看的是那些山峦，但是实在太困了……"
+        "虽然可以休息一会儿，不过结婚还是不行呢。"
+        "不过，请一定要好好休息，每晚都要充分休息哦"
+    )
+    assert is_runaway_repetition(text) is False

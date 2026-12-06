@@ -329,3 +329,62 @@ def test_apply_hot_updates_send_settings():
     assert sender.strip_period is False
     assert sender.min_interval == 1.5
     assert sender.max_interval == 1.5
+
+
+async def test_sender_drops_consecutive_duplicate_parts():
+    clock = FakeClock()
+    rec = Recorder(clock)
+    sender = DanmakuSender(
+        make_cfg(), rec, FakeNotifier(), clock=clock, sleep=clock.sleep, rng=random.Random(0)
+    )
+
+    # 120 字 -> 38 + 38 + 38 + 6，前三段完全相同
+    await sender.enqueue("あ" * 120)
+    await run_sender(sender)
+
+    assert len(rec.sent) == 3
+    assert rec.sent[0] == rec.sent[1]
+    assert rec.sent[2] != rec.sent[1]
+
+
+async def test_sender_allows_two_identical_parts():
+    clock = FakeClock()
+    rec = Recorder(clock)
+    sender = DanmakuSender(
+        make_cfg(), rec, FakeNotifier(), clock=clock, sleep=clock.sleep, rng=random.Random(0)
+    )
+
+    await sender.enqueue("あ" * 76)  # 38 + 38，恰好在允许的两次以内
+    await run_sender(sender)
+
+    assert len(rec.sent) == 2
+    assert rec.sent[0] == rec.sent[1]
+
+
+async def test_sender_hot_reload_repeat_guard_limit():
+    clock = FakeClock()
+    rec = Recorder(clock)
+    sender = DanmakuSender(
+        make_cfg(), rec, FakeNotifier(), clock=clock, sleep=clock.sleep, rng=random.Random(0)
+    )
+    sender.apply_hot({"repeat_guard_max_consecutive": 1})
+
+    await sender.enqueue("あ" * 76)
+    await run_sender(sender)
+
+    assert len(rec.sent) == 1
+
+
+async def test_sender_part_guard_can_be_disabled():
+    cfg = make_cfg()
+    cfg["danmaku"]["repeat_guard_enabled"] = False
+    clock = FakeClock()
+    rec = Recorder(clock)
+    sender = DanmakuSender(
+        cfg, rec, FakeNotifier(), clock=clock, sleep=clock.sleep, rng=random.Random(0)
+    )
+
+    await sender.enqueue("あ" * 120)
+    await run_sender(sender)
+
+    assert len(rec.sent) == 4
