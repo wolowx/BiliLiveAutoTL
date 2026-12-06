@@ -88,6 +88,7 @@ DEFAULTS: dict = {
         "api_key": "",
         "model": "deepseek-flash",
         "timeout_seconds": 15,
+        "deadline_seconds": 12,
         "context_turns": 3,
         "local_context_turns": 3,
         "max_tokens": 512,

@@ -41,6 +41,10 @@ class TranslationAuthError(TranslationError):
     pass
 
 
+class TranslationTimeout(TranslationError):
+    """单次请求超时；直播场景不重试，直接丢弃这一句。"""
+
+
 def strip_trailing_period(text: str) -> str:
     return text.rstrip(TRAILING_PERIODS).rstrip()
 
@@ -282,7 +286,7 @@ class Translator:
                 except (AttributeError, IndexError, TypeError):
                     content = ""
         except asyncio.TimeoutError as exc:
-            raise TranslationError("翻译超时") from exc
+            raise TranslationTimeout("翻译超时") from exc
         except Exception as exc:
             status = getattr(exc, "status_code", None)
             if status is None:

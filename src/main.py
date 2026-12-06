@@ -60,6 +60,7 @@ from src.transcript_logger import TranscriptLogger  # noqa: E402
 from src.translator import (  # noqa: E402
     TranslationAuthError,
     TranslationError,
+    TranslationTimeout,
     Translator,
 )
 from src.vad import EnergyVad  # noqa: E402
@@ -138,6 +139,17 @@ class Pipeline:
             min_length=int(dcfg.get("min_length", 2)),
             strip_period=bool(dcfg.get("strip_period", True)),
         )
+        try:
+            self.translation_deadline = max(
+                0.01,
+                float(
+                    (config.get("translation") or {}).get(
+                        "deadline_seconds", 12
+                    )
+                ),
+            )
+        except (TypeError, ValueError):
+            self.translation_deadline = 12.0
         self.translation_failures = 0
         self.translation_cooldowns = 0
         self.repeat_guard_enabled = bool(
@@ -514,11 +526,34 @@ class Pipeline:
         return True
 
     async def _translate(self, text: str) -> str:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.translation_deadline
         for attempt in range(2):
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                log.warning(
+                    "翻译超过 %.1f 秒，丢弃本句: %s",
+                    self.translation_deadline,
+                    text[:40],
+                )
+                return ""
             try:
-                result = await self.deps.translator.translate(text, self.context)
+                result = await asyncio.wait_for(
+                    self.deps.translator.translate(text, self.context),
+                    timeout=remaining,
+                )
                 self.translation_failures = 0
                 return result
+            except asyncio.TimeoutError:
+                log.warning(
+                    "翻译超过 %.1f 秒，丢弃本句: %s",
+                    self.translation_deadline,
+                    text[:40],
+                )
+                return ""
+            except TranslationTimeout as exc:
+                log.warning("翻译超时，丢弃本句: %s", exc)
+                return ""
             except TranslationAuthError:
                 self.deps.notifier.notify(
                     "translation_failure",
@@ -527,9 +562,17 @@ class Pipeline:
                 )
                 raise TranslationFatalError("翻译认证失败")
             except TranslationError as exc:
+                if exc.retry_after is not None:
+                    log.warning(
+                        "翻译限流（%.0f 秒），丢弃本句: %s",
+                        float(exc.retry_after),
+                        text[:40],
+                    )
+                    return ""
                 if attempt == 0:
-                    wait = exc.retry_after if exc.retry_after is not None else 1.0
-                    await self.deps.sleep(wait)
+                    wait = min(1.0, max(0.0, deadline - loop.time()))
+                    if wait > 0:
+                        await self.deps.sleep(wait)
                     continue
                 self.translation_failures += 1
                 log.warning(
