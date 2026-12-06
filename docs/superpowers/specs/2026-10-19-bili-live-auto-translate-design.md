@@ -2,7 +2,7 @@
 
 - 初次日期：2026-10-19
 - 最近更新：2026-12-06（按已实现版本回填；与代码、git 或 README 不一致时以代码和 git 为准）
-- 状态：已实现并运行；Milestone 0 通过；521 项测试通过；本地分支 `milestone0-api-send`
+- 状态：已实现并运行；Milestone 0 通过；524 项测试通过；本地分支 `milestone0-api-send`
 - 项目目录：`E:\BiliLiveAutoTL`
 - 正式直播间：`https://live.bilibili.com/21399689`（room_id = 21399689）
 - 开发/测试直播间：`https://live.bilibili.com/24481463`（room_id = 24481463）
@@ -444,7 +444,7 @@ if errorlevel 1 pause
   4. 每段单独入队；发送间隔由队列统一控制（见下），不再区分“同一句的分段”和“不同译文”；
   5. 同一原文/译文在 `dedupe_seconds=15` 内只发一次；
   6. **重复译文拦截**：同一句译文连续第 `repeat_guard_max_consecutive+1` 次（默认第 3 次）起不发送，写 WARNING 日志、弹 `repeat_translation` 系统通知，并从上下文移除该译文的旧条目；连续拦截 `repeat_guard_reset_after`（默认 3）次后清空上下文。只对达到 `repeat_guard_min_length`（默认 6 字）的译文生效，避免误伤“嗯/啊”。
-  6.1 **异常复读与超长译文拦截**：模型陷入复读时（同字连续 ≥40，或同一短模式占全文 ≥80% 且总长 ≥60 字），整条译文丢弃、不写上下文。单条译文被切成 **4 段及以上**时整条丢弃；依据 2026-12-06 对 3.6 万条历史转录的统计，正常译文最多 3 段（仅 8 条），4 段以上全部是模型复读或翻译说明。发送器另对相同分段做连续去重，超过 `repeat_guard_max_consecutive` 次的分段不再入队。
+  6.1 **异常复读与超长译文拦截**：模型陷入复读时（同字连续 ≥40，或同一短模式占全文 ≥80% 且总长 ≥60 字），整条译文丢弃、不写上下文。单条译文被切成 **4 段及以上**时整条丢弃；依据 2026-12-06 对 3.6 万条历史转录的统计，正常译文最多 3 段（仅 8 条），4 段以上全部是模型复读或翻译说明。**只要触发一次异常拦截，就清空翻译上下文并重置整句重复计数**，避免旧内容继续诱发复读。发送器另对相同分段做连续去重，超过 `repeat_guard_max_consecutive` 次的分段不再入队。
   7. 从产生到发送超过 `max_pipeline_age_seconds=30` → 丢弃。
 - 发送队列：
   - 单 worker；
@@ -890,7 +890,7 @@ E:\BiliLiveAutoTL\
 │  ├─ python_setup.py           Python 3.12 下载安装
 │  ├─ asr_smoke.py              人工验证 SenseVoice
 │  └─ spike_send_danmaku.py     Milestone 0 发送验证
-├─ tests/                       521 项测试（配置/GUI/热更新/运行快照/ASR/拉流/VAD/翻译/发送等）
+├─ tests/                       524 项测试（配置/GUI/热更新/运行快照/ASR/拉流/VAD/翻译/发送等）
 └─ data/                        运行时生成，gitignore
    ├─ credential.json
    ├─ 翻译方案.json
@@ -910,7 +910,7 @@ E:\BiliLiveAutoTL\
 
 ### 11.1 单元测试
 
-当前 **521 项**测试通过（`.venv\Scripts\python.exe -m pytest -q`），覆盖：
+当前 **524 项**测试通过（`.venv\Scripts\python.exe -m pytest -q`），覆盖：
 
 - 断句：40 字上限、标点优先、括号、两段/三段、空文本、去首尾引号。
 - 配置：缺 Key、缺房间号、非法 URL、默认值、INI 覆盖、旧键迁移。
@@ -1057,4 +1057,4 @@ E:\BiliLiveAutoTL\
 - 试运行模式零发送。
 - 现有两套程序的文件和运行状态没有被修改；不与现有方案同时运行。
 - 连续运行 2 小时无崩溃、无重复、无明显内存增长。
-- 521 项测试通过；README 能让用户独立启动、重新登录、改设置和排查问题。
+- 524 项测试通过；README 能让用户独立启动、重新登录、改设置和排查问题。

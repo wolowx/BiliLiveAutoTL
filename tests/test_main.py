@@ -950,3 +950,45 @@ async def test_pipeline_keeps_legitimate_three_part_translation():
     assert deps.sender.enqueued == [text]
     assert len(deps.transcript.logs) == 1
     assert len(deps.transcript.logs[0][2]) == 3
+
+
+async def test_runaway_translation_clears_context_immediately():
+    translator = SequenceTranslator([REPEATED, "喂" * 100])
+    deps = make_deps(audio_factory=lambda: None, translator=translator)
+    pipeline = Pipeline(make_cfg(), deps)
+
+    await pipeline._handle(np.zeros(1600, dtype=np.float32))
+    assert pipeline.context == [( "テスト", REPEATED)]
+
+    await pipeline._handle(np.zeros(1600, dtype=np.float32))
+    assert deps.sender.enqueued == [REPEATED]
+    assert pipeline.context == []
+
+
+async def test_too_many_parts_clears_context_immediately():
+    four_parts = ("あ" * 30 + "。") * 4
+    translator = SequenceTranslator([REPEATED, four_parts])
+    deps = make_deps(audio_factory=lambda: None, translator=translator)
+    pipeline = Pipeline(make_cfg(), deps)
+
+    await pipeline._handle(np.zeros(1600, dtype=np.float32))
+    assert pipeline.context == [("テスト", REPEATED)]
+
+    await pipeline._handle(np.zeros(1600, dtype=np.float32))
+    assert deps.sender.enqueued == [REPEATED]
+    assert pipeline.context == []
+
+
+async def test_abnormal_translation_resets_repeat_guard_state():
+    translator = SequenceTranslator(
+        [REPEATED, REPEATED, "喂" * 100, REPEATED]
+    )
+    deps = make_deps(audio_factory=lambda: None, translator=translator)
+    pipeline = Pipeline(make_cfg(), deps)
+
+    for _ in range(4):
+        await pipeline._handle(np.zeros(1600, dtype=np.float32))
+
+    # 异常后计数重置，第三次 REPEATED 按第一次重新算，不触发整句拦截
+    assert deps.sender.enqueued == [REPEATED, REPEATED, REPEATED]
+    assert pipeline.context == [("テスト", REPEATED)]

@@ -422,6 +422,15 @@ class Pipeline:
         else:
             self.context = []
 
+    def _clear_context_after_abnormal(self) -> None:
+        """异常译文出现一次就清空上下文，避免旧内容继续诱发复读。"""
+        if self.context:
+            log.warning("异常译文后清空上下文（%d 条）", len(self.context))
+            self.context.clear()
+        self._repeat_key = None
+        self._repeat_count = 0
+        self._repeat_blocked = 0
+
     def _block_abnormal_translation(
         self, translated: str, parts: list[str]
     ) -> bool:
@@ -437,6 +446,7 @@ class Pipeline:
                 "已拦截异常译文",
                 f"分段过多（{len(parts)} 段），已停止发送：{translated[:20]}",
             )
+            self._clear_context_after_abnormal()
             return True
         if is_runaway_repetition(translated):
             log.warning("拦截异常复读译文: %s", translated[:60])
@@ -445,6 +455,7 @@ class Pipeline:
                 "已拦截异常译文",
                 f"疑似复读，已停止发送：{translated[:20]}",
             )
+            self._clear_context_after_abnormal()
             return True
         return False
 
