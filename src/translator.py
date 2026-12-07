@@ -6,7 +6,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
 
 import httpx
 from openai import AsyncOpenAI
@@ -42,44 +41,8 @@ class TranslationAuthError(TranslationError):
     pass
 
 
-class TranslationTimeout(TranslationError):
-    """单次请求超时；直播场景不重试，直接丢弃这一句。"""
-
-
 def strip_trailing_period(text: str) -> str:
     return text.rstrip(TRAILING_PERIODS).rstrip()
-
-
-_THINK_BLOCK_RE = re.compile(r"(?is)<think\b[^>]*>.*?</think\s*>")
-_THINK_TAG_RE = re.compile(r"(?i)</?think[^>]*>")
-
-
-def clean_thinking(text: str) -> str:
-    """清理供应商泄漏到正文里的思考标签，例如 `</think>`。
-
-    天翼AI 等推理模型即使关闭思考，偶尔仍会把 `</think>` 和思考草稿
-    混在 `delta.content` 里。优先保留最后一个 `</think>` 之后的内容
-    （最终答案）；标签在末尾时保留前面的译文；标签单独出现则返回空。
-    """
-    if not text:
-        return text
-    original = text
-    text = _THINK_BLOCK_RE.sub("", text)
-    end = text.lower().rfind("</think")
-    if end >= 0:
-        close = text.find(">", end)
-        if close >= 0:
-            after = text[close + 1 :].strip()
-            before = text[:end].strip()
-            text = after or before
-    text = _THINK_TAG_RE.sub("", text).strip()
-    if text != original.strip():
-        log.warning(
-            "译文包含思考标签，已清理（%d -> %d 字）",
-            len(original),
-            len(text),
-        )
-    return text
 
 
 def resolve_thinking_style(style: str, api_base: str, model: str) -> str:
@@ -319,7 +282,7 @@ class Translator:
                 except (AttributeError, IndexError, TypeError):
                     content = ""
         except asyncio.TimeoutError as exc:
-            raise TranslationTimeout("翻译超时") from exc
+            raise TranslationError("翻译超时") from exc
         except Exception as exc:
             status = getattr(exc, "status_code", None)
             if status is None:
@@ -358,4 +321,4 @@ class Translator:
 
         if self.json_response:
             content = _extract_json_text(content)
-        return strip_trailing_period(clean_thinking(content))
+        return strip_trailing_period(content.strip())
