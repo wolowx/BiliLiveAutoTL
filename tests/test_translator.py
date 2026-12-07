@@ -8,6 +8,7 @@ from src.translator import (
     TranslationAuthError,
     TranslationError,
     Translator,
+    clean_thinking,
     strip_trailing_period,
 )
 
@@ -323,3 +324,41 @@ def test_apply_hot_updates_translation_parameters():
     assert translator.streaming is False
     assert translator.json_response is True
     assert translator.no_system_role is True
+
+
+def test_clean_thinking_strips_trailing_tag():
+    assert clean_thinking("译文\n</think>") == "译文"
+
+
+def test_clean_thinking_keeps_final_answer_after_tag():
+    assert clean_thinking("draft\n</think>final") == "final"
+
+
+def test_clean_thinking_drops_tag_only():
+    assert clean_thinking("</think>") == ""
+
+
+def test_clean_thinking_strips_think_block():
+    assert clean_thinking("<think>reasoning</think>译文") == "译文"
+
+
+def test_clean_thinking_keeps_normal_text():
+    assert clean_thinking("正常译文") == "正常译文"
+
+
+async def test_translate_cleans_think_tag_non_stream():
+    fake = FakeClient(content="译文\n</think>")
+    translator = Translator(make_cfg(), client=fake)
+    assert await translator.translate("テスト", []) == "译文"
+
+
+async def test_translate_cleans_think_tag_stream():
+    fake = FakeClient(stream_chunks=["我觉得", "\n</think>", "我觉得"])
+    translator = Translator(make_cfg(streaming=True), client=fake)
+    assert await translator.translate("テスト", []) == "我觉得"
+
+
+async def test_translate_tag_only_returns_empty():
+    fake = FakeClient(content="</think>")
+    translator = Translator(make_cfg(), client=fake)
+    assert await translator.translate("テスト", []) == ""
