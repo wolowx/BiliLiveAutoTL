@@ -218,3 +218,34 @@ def json_files_root():
     from pathlib import Path
 
     return Path(__file__).resolve().parents[1]
+
+
+def test_example_manifest_has_fast_python_mirror():
+    data = load_manifest(json_files_root() / "components.example.json")
+    python = data["python"]
+    assert "huaweicloud.com" in python["url"]
+    assert (
+        python["sha256"]
+        == "67b5635e80ea51072b87941312d00ec8927c4db9ba18938f7ad2d27b328b95fb"
+    )
+    assert python["size"] == 26964224
+    assert data["ollama"]["mirror"].startswith("https://gh-proxy.com/")
+    assert (
+        data["ollama"]["sha256"]
+        == "fa72024c5efea1161a595d09838e045f2a100feb8ab0c01f4d5b3c9d92c64130"
+    )
+
+
+def test_requirements_use_domestic_indexes():
+    root = json_files_root()
+    for name in (
+        "requirements.txt",
+        "requirements-asr-cuda.txt",
+        "requirements-asr-cpu.txt",
+    ):
+        text = (root / name).read_text(encoding="utf-8")
+        assert "pypi.tuna.tsinghua.edu.cn" in text
+    cuda = (root / "requirements-asr-cuda.txt").read_text(encoding="utf-8")
+    cpu = (root / "requirements-asr-cpu.txt").read_text(encoding="utf-8")
+    assert "mirrors.nju.edu.cn/pytorch/whl/cu126" in cuda
+    assert "mirrors.nju.edu.cn/pytorch/whl/cpu" in cpu

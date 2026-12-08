@@ -76,6 +76,7 @@ def test_install_asr_runtime_creates_venv_and_writes_state(tmp_path):
     assert state["python"] == "data/asr-venv/Scripts/python.exe"
     commands = [" ".join(cmd) for cmd, _ in runner.calls]
     assert any("requirements-asr-cuda.txt" in cmd for cmd in commands)
+    assert any(asr_setup.PIP_INDEX in cmd for cmd in commands)
 
 
 def test_install_asr_runtime_cpu_uses_cpu_requirements(tmp_path):

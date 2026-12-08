@@ -1,3 +1,5 @@
+-i https://pypi.tuna.tsinghua.edu.cn/simple
+--extra-index-url https://pypi.org/simple
 bilibili-api-python==17.4.2
 httpx
 aiohttp

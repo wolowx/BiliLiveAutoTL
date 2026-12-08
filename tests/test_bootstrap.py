@@ -45,6 +45,7 @@ def test_ensure_bot_venv_creates_and_installs(tmp_path):
     commands = [" ".join(cmd) for cmd, _ in runner.calls]
     assert any("requirements.txt" in cmd for cmd in commands)
     assert any("pip" in cmd and "install" in cmd for cmd in commands)
+    assert any(bootstrap.PIP_INDEX in cmd for cmd in commands)
 
 
 def test_bootstrap_reports_missing_python(tmp_path):

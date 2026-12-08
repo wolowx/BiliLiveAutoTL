@@ -17,6 +17,7 @@ log = logging.getLogger("autotl.asr_setup")
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MODEL_ID = "iic/SenseVoiceSmall"
 FLAVORS = ("cuda", "cpu")
+PIP_INDEX = "https://pypi.tuna.tsinghua.edu.cn/simple"
 
 
 class AsrSetupError(Exception):
@@ -137,13 +138,31 @@ def ensure_asr_runtime(
 
     _run_checked(
         runner,
-        [str(python), "-m", "pip", "install", "--upgrade", "pip"],
+        [
+            str(python),
+            "-m",
+            "pip",
+            "install",
+            "--upgrade",
+            "pip",
+            "-i",
+            PIP_INDEX,
+        ],
         capture=capture,
         cwd=base,
     )
     _run_checked(
         runner,
-        [str(python), "-m", "pip", "install", "-r", str(requirements)],
+        [
+            str(python),
+            "-m",
+            "pip",
+            "install",
+            "-r",
+            str(requirements),
+            "-i",
+            PIP_INDEX,
+        ],
         capture=capture,
         cwd=base,
     )

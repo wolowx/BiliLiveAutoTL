@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from src.asr_setup import python_candidates  # noqa: E402
+from src.asr_setup import PIP_INDEX, python_candidates  # noqa: E402
 
 
 class BootstrapError(Exception):
@@ -95,13 +95,31 @@ def ensure_bot_venv(
 
     _run_checked(
         runner,
-        [str(python), "-m", "pip", "install", "--upgrade", "pip"],
+        [
+            str(python),
+            "-m",
+            "pip",
+            "install",
+            "--upgrade",
+            "pip",
+            "-i",
+            PIP_INDEX,
+        ],
         capture=capture,
         cwd=base,
     )
     _run_checked(
         runner,
-        [str(python), "-m", "pip", "install", "-r", str(requirements)],
+        [
+            str(python),
+            "-m",
+            "pip",
+            "install",
+            "-r",
+            str(requirements),
+            "-i",
+            PIP_INDEX,
+        ],
         capture=capture,
         cwd=base,
     )
