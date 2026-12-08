@@ -6,11 +6,14 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import hashlib
 import json
 import logging
 import re
 import shutil
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -137,6 +140,172 @@ def check_ffmpeg_update(current_version: str, manifest: dict) -> dict:
     }
 
 
+_PARALLEL_MIN_BYTES = 8 * 1024 * 1024
+_CHUNK_BYTES = 256 * 1024
+
+
+def _content_length(response: httpx.Response) -> int | None:
+    try:
+        value = int(response.headers.get("content-length", "0"))
+    except (TypeError, ValueError):
+        return None
+    return value or None
+
+
+def _content_range_total(value: str | None) -> int | None:
+    match = re.search(r"/(\d+)\s*$", str(value or ""))
+    return int(match.group(1)) if match else None
+
+
+def _probe_ranges(client: httpx.Client, url: str) -> tuple[bool, int | None]:
+    with client.stream(
+        "GET", url, headers={"Range": "bytes=0-0"}
+    ) as response:
+        if response.status_code == 206:
+            total = _content_range_total(
+                response.headers.get("content-range")
+            )
+            for _ in response.iter_bytes(1):
+                break
+            return True, total
+        if response.status_code == 200:
+            return False, _content_length(response)
+        response.raise_for_status()
+    return False, None
+
+
+def _make_emit(progress, on_stats, total: int | None, started: float):
+    last = [0.0]
+
+    def emit(done: int, force: bool = False) -> None:
+        if progress is not None:
+            progress(done)
+        if on_stats is None:
+            return
+        now = time.monotonic()
+        if not force and now - last[0] < 0.5:
+            return
+        last[0] = now
+        elapsed = max(0.0, now - started)
+        speed = done / elapsed if elapsed > 0 else 0.0
+        remaining = max(0, int(total or 0) - done)
+        eta = remaining / speed if speed > 0 and total else 0.0
+        on_stats(done, int(total or 0), speed, eta)
+
+    return emit
+
+
+def _download_stream(
+    client: httpx.Client,
+    url: str,
+    part: Path,
+    total: int | None,
+    *,
+    resume: bool,
+    emit,
+) -> int:
+    existing = part.stat().st_size if resume and part.is_file() else 0
+    if total is not None and existing > total:
+        part.unlink(missing_ok=True)
+        existing = 0
+    headers = {}
+    mode = "wb"
+    if existing:
+        headers["Range"] = f"bytes={existing}-"
+        mode = "ab"
+    with client.stream("GET", url, headers=headers) as response:
+        if (
+            response.status_code == 416
+            and total is not None
+            and existing == total
+        ):
+            emit(existing, force=True)
+            return existing
+        if response.status_code == 206:
+            mode = "ab" if existing else "wb"
+        elif response.status_code == 200:
+            mode = "wb"
+            existing = 0
+        else:
+            response.raise_for_status()
+        with part.open(mode) as handle:
+            for chunk in response.iter_bytes(_CHUNK_BYTES):
+                if not chunk:
+                    continue
+                handle.write(chunk)
+                existing += len(chunk)
+                emit(existing)
+    emit(existing, force=True)
+    return existing
+
+
+def _download_parallel(
+    client: httpx.Client,
+    url: str,
+    part: Path,
+    total: int,
+    connections: int,
+    *,
+    emit,
+) -> int:
+    count = max(1, min(8, int(connections)))
+    base = total // count
+    ranges: list[tuple[int, int, int]] = []
+    for index in range(count):
+        start = index * base
+        end = total - 1 if index == count - 1 else start + base - 1
+        if start <= end:
+            ranges.append((index, start, end))
+    parts = [part.with_name(part.name + f".{index}") for index, _, _ in ranges]
+    for item in parts:
+        item.unlink(missing_ok=True)
+
+    lock = threading.Lock()
+    done = [0]
+
+    def worker(index: int, start: int, end: int) -> None:
+        target = part.with_name(part.name + f".{index}")
+        with client.stream(
+            "GET", url, headers={"Range": f"bytes={start}-{end}"}
+        ) as response:
+            if response.status_code != 206:
+                response.raise_for_status()
+                raise ComponentError("服务器不支持分段下载")
+            with target.open("wb") as handle:
+                for chunk in response.iter_bytes(_CHUNK_BYTES):
+                    if not chunk:
+                        continue
+                    handle.write(chunk)
+                    with lock:
+                        done[0] += len(chunk)
+                        emit(done[0])
+
+    try:
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=len(ranges)
+        ) as pool:
+            futures = [pool.submit(worker, *item) for item in ranges]
+            for future in futures:
+                future.result()
+        with part.open("wb") as output:
+            for item in parts:
+                with item.open("rb") as source:
+                    shutil.copyfileobj(source, output)
+    finally:
+        for item in parts:
+            item.unlink(missing_ok=True)
+    emit(done[0], force=True)
+    return done[0]
+
+
+def _hash_file(path: Path) -> str:
+    hasher = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
 def download_to_file(
     url: str,
     dest: Path,
@@ -145,63 +314,122 @@ def download_to_file(
     expected_size: int | None = None,
     client: httpx.Client | None = None,
     progress=None,
+    mirrors=None,
+    connections: int = 4,
+    resume: bool = True,
+    on_stats=None,
 ) -> Path:
-    """下载到 dest；校验失败会删除临时文件并抛 ComponentError。"""
+    """下载到 dest；支持镜像回退、断点续传、多连接和速度统计。"""
     url = _check_url(url, "下载地址")
     if not url:
         raise ComponentError("下载地址为空")
+    if isinstance(mirrors, str):
+        mirrors = [mirrors]
+    candidates = [url] + [item for item in (mirrors or []) if item]
+    candidates = list(dict.fromkeys(candidates))
+    connections = max(1, min(8, int(connections)))
+    expected_size = (
+        int(expected_size)
+        if isinstance(expected_size, int) and expected_size > 0
+        else None
+    )
 
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
-    hasher = hashlib.sha256()
-    total = 0
+    marker = part.with_name(part.name + ".url")
+
+    def cleanup() -> None:
+        part.unlink(missing_ok=True)
+        marker.unlink(missing_ok=True)
+        for item in dest.parent.glob(part.name + ".*"):
+            item.unlink(missing_ok=True)
 
     own_client = client is None
     if own_client:
         client = httpx.Client(
-            timeout=httpx.Timeout(60.0, connect=30.0),
+            timeout=httpx.Timeout(60.0, connect=15.0),
             follow_redirects=True,
             trust_env=False,
         )
+
+    last_error: Exception | None = None
     try:
-        with client.stream("GET", url) as response:
-            response.raise_for_status()
-            with part.open("wb") as handle:
-                for chunk in response.iter_bytes(256 * 1024):
-                    if not chunk:
-                        continue
-                    handle.write(chunk)
-                    hasher.update(chunk)
-                    total += len(chunk)
-                    if progress is not None:
-                        progress(total)
-    except Exception as exc:
-        part.unlink(missing_ok=True)
-        if isinstance(exc, ComponentError):
-            raise
-        raise ComponentError(f"下载失败: {exc}") from exc
+        for candidate in candidates:
+            if part.exists():
+                same_source = (
+                    marker.is_file()
+                    and marker.read_text(encoding="utf-8").strip()
+                    == candidate
+                )
+                if not resume or not same_source:
+                    cleanup()
+            if not resume:
+                cleanup()
+            marker.write_text(candidate, encoding="utf-8")
+            started = time.monotonic()
+            try:
+                total = expected_size
+                supports_ranges = False
+                if connections > 1 or total is None:
+                    supports_ranges, probed_total = _probe_ranges(
+                        client, candidate
+                    )
+                    if total is None:
+                        total = probed_total
+                emit = _make_emit(progress, on_stats, total, started)
+                if (
+                    supports_ranges
+                    and connections > 1
+                    and total is not None
+                    and total >= _PARALLEL_MIN_BYTES
+                ):
+                    _download_parallel(
+                        client,
+                        candidate,
+                        part,
+                        total,
+                        connections,
+                        emit=emit,
+                    )
+                else:
+                    _download_stream(
+                        client,
+                        candidate,
+                        part,
+                        total,
+                        resume=resume,
+                        emit=emit,
+                    )
+            except Exception as exc:
+                last_error = exc
+                cleanup()
+                continue
+
+            actual_size = part.stat().st_size if part.is_file() else 0
+            if expected_size is not None and actual_size != expected_size:
+                last_error = ComponentError(
+                    f"文件大小不符：期望 {expected_size} 字节，实际 {actual_size} 字节"
+                )
+                cleanup()
+                continue
+            expected = str(expected_sha256 or "").strip().lower()
+            if expected:
+                actual = _hash_file(part)
+                if actual != expected:
+                    last_error = ComponentError(
+                        f"SHA256 校验失败：期望 {expected}，实际 {actual}"
+                    )
+                    cleanup()
+                    continue
+            part.replace(dest)
+            marker.unlink(missing_ok=True)
+            return dest
     finally:
         if own_client:
             client.close()
 
-    if expected_size is not None and total != expected_size:
-        part.unlink(missing_ok=True)
-        raise ComponentError(
-            f"文件大小不符：期望 {expected_size} 字节，实际 {total} 字节"
-        )
-
-    expected_sha256 = str(expected_sha256 or "").strip().lower()
-    if expected_sha256:
-        actual = hasher.hexdigest()
-        if actual != expected_sha256:
-            part.unlink(missing_ok=True)
-            raise ComponentError(
-                f"SHA256 校验失败：期望 {expected_sha256}，实际 {actual}"
-            )
-
-    part.replace(dest)
-    return dest
+    raise ComponentError(f"下载失败: {last_error}")
 
 
 def install_ffmpeg(

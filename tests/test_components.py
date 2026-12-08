@@ -249,3 +249,125 @@ def test_requirements_use_domestic_indexes():
     cpu = (root / "requirements-asr-cpu.txt").read_text(encoding="utf-8")
     assert "mirrors.nju.edu.cn/pytorch/whl/cu126" in cuda
     assert "mirrors.nju.edu.cn/pytorch/whl/cpu" in cpu
+
+
+def test_download_to_file_falls_back_to_mirror(tmp_path):
+    payload = b"mirror-data"
+
+    def handler(request):
+        if request.url.path == "/bad":
+            return httpx.Response(500)
+        return httpx.Response(200, content=payload)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    dest = tmp_path / "component.bin"
+
+    download_to_file(
+        "https://example.com/bad",
+        dest,
+        mirrors=["https://example.com/good"],
+        client=client,
+        connections=1,
+    )
+    assert dest.read_bytes() == payload
+
+
+def test_download_to_file_resumes_partial(tmp_path):
+    payload = b"0123456789"
+    part = tmp_path / "component.bin.part"
+    part.write_bytes(payload[:5])
+    (tmp_path / "component.bin.part.url").write_text(
+        "https://example.com/file", encoding="utf-8"
+    )
+    seen_ranges = []
+
+    def handler(request):
+        header = request.headers.get("range", "")
+        seen_ranges.append(header)
+        if header == "bytes=5-":
+            return httpx.Response(
+                206,
+                headers={"Content-Range": "bytes 5-9/10"},
+                content=payload[5:],
+            )
+        return httpx.Response(200, content=payload)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    dest = tmp_path / "component.bin"
+
+    download_to_file(
+        "https://example.com/file",
+        dest,
+        expected_size=len(payload),
+        client=client,
+        connections=1,
+        resume=True,
+    )
+    assert dest.read_bytes() == payload
+    assert "bytes=5-" in seen_ranges
+
+
+def test_download_to_file_parallel_ranges(tmp_path, monkeypatch):
+    import src.components as components
+
+    monkeypatch.setattr(components, "_PARALLEL_MIN_BYTES", 1)
+    payload = bytes(range(256)) * 64
+    ranges = []
+
+    def handler(request):
+        header = request.headers.get("range", "")
+        ranges.append(header)
+        if not header.startswith("bytes="):
+            return httpx.Response(200, content=payload)
+        spec = header[len("bytes=") :]
+        start_text, end_text = spec.split("-", 1)
+        start = int(start_text)
+        end = int(end_text) if end_text else len(payload) - 1
+        end = min(end, len(payload) - 1)
+        if start > end:
+            return httpx.Response(416)
+        body = payload[start : end + 1]
+        return httpx.Response(
+            206,
+            headers={
+                "Content-Range": f"bytes {start}-{end}/{len(payload)}"
+            },
+            content=body,
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    dest = tmp_path / "component.bin"
+
+    download_to_file(
+        "https://example.com/ranges",
+        dest,
+        expected_size=len(payload),
+        client=client,
+        connections=4,
+    )
+    assert dest.read_bytes() == payload
+    part_ranges = [item for item in ranges if item and item != "bytes=0-0"]
+    assert len(part_ranges) >= 4
+
+
+def test_download_to_file_reports_stats(tmp_path):
+    payload = b"x" * 1000
+    stats = []
+
+    def handler(request):
+        return httpx.Response(200, content=payload)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    dest = tmp_path / "component.bin"
+
+    download_to_file(
+        "https://example.com/stats",
+        dest,
+        client=client,
+        connections=1,
+        on_stats=lambda done, total, speed, eta: stats.append(
+            (done, total)
+        ),
+    )
+    assert stats
+    assert stats[-1] == (len(payload), len(payload))
