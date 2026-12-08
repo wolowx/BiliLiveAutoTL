@@ -298,6 +298,21 @@ def _download_parallel(
     return done[0]
 
 
+def format_download_stats(
+    done: int, total: int, speed: float, eta: float
+) -> str:
+    """人类可读的下载进度，供 CLI 每秒打印一次。"""
+    done_mb = done / (1024 * 1024)
+    speed_mb = speed / (1024 * 1024)
+    if total:
+        total_mb = total / (1024 * 1024)
+        return (
+            f"已下载 {done_mb:.1f}/{total_mb:.1f} MB，"
+            f"{speed_mb:.2f} MB/s，剩余 {eta:.0f} 秒"
+        )
+    return f"已下载 {done_mb:.1f} MB，{speed_mb:.2f} MB/s"
+
+
 def _hash_file(path: Path) -> str:
     hasher = hashlib.sha256()
     with path.open("rb") as handle:

@@ -24,8 +24,17 @@ from src.asr_setup import python_candidates  # noqa: E402
 from src.components import (  # noqa: E402
     ComponentError,
     download_to_file,
+    format_download_stats,
     load_manifest,
 )
+
+
+def _print_stats(done, total, speed, eta) -> None:
+    print(
+        "\r" + format_download_stats(done, total, speed, eta),
+        end="",
+        flush=True,
+    )
 from src.python_runtime import (  # noqa: E402
     PythonSetupError,
     check_python_update,
@@ -89,7 +98,12 @@ def cmd_install(args) -> int:
             installer,
             expected_sha256=sha256,
             expected_size=size or None,
+            mirrors=entry.get("mirror"),
+            connections=4,
+            resume=True,
+            on_stats=_print_stats,
         )
+        print()
         print("静默安装到", managed_python(ROOT).parent)
         python = install_python(
             installer,

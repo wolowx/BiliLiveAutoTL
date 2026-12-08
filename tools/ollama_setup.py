@@ -23,8 +23,17 @@ if str(ROOT) not in sys.path:
 from src.components import (  # noqa: E402
     ComponentError,
     download_to_file,
+    format_download_stats,
     load_manifest,
 )
+
+
+def _print_stats(done, total, speed, eta) -> None:
+    print(
+        "\r" + format_download_stats(done, total, speed, eta),
+        end="",
+        flush=True,
+    )
 from src.ollama_setup import (  # noqa: E402
     DEFAULT_MODELS_DIR,
     OllamaSetupError,
@@ -156,25 +165,17 @@ def cmd_install(args) -> int:
     )
     print(f"下载 Ollama {version} 绿色版……")
     print(f"地址：{url}")
-    last = [-1]
-
-    def progress(done: int) -> None:
-        if size <= 0:
-            return
-        pct = min(100, int(done * 100 / size))
-        if pct != last[0]:
-            last[0] = pct
-            print(f"\r下载进度：{pct}%", end="", flush=True)
-
     download_to_file(
         url,
         archive,
         expected_sha256=str(entry.get("sha256") or ""),
         expected_size=size or None,
-        progress=progress,
+        mirrors=entry.get("mirror"),
+        connections=4,
+        resume=True,
+        on_stats=_print_stats,
     )
-    if size > 0:
-        print()
+    print()
     print("解压并安装到 data/runtime/ollama ……")
     exe = install_ollama(archive, version)
     update_config_ollama(ROOT / "config.json", exe=exe)

@@ -24,10 +24,19 @@ from src.components import (  # noqa: E402
     ComponentError,
     check_ffmpeg_update,
     download_to_file,
+    format_download_stats,
     install_ffmpeg,
     load_manifest,
     managed_ffmpeg,
 )
+
+
+def _print_stats(done, total, speed, eta) -> None:
+    print(
+        "\r" + format_download_stats(done, total, speed, eta),
+        end="",
+        flush=True,
+    )
 from src.stream_source import ffmpeg_version, resolve_ffmpeg  # noqa: E402
 
 
@@ -89,21 +98,17 @@ def cmd_install(args) -> int:
     dest_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest_dir) as temp_dir:
         dest = Path(temp_dir) / "ffmpeg.exe"
-        last_report = [0]
-
-        def progress(total: int) -> None:
-            mb = total // (1024 * 1024)
-            if mb >= last_report[0] + 10:
-                last_report[0] = mb
-                print(f"已下载 {mb} MB", flush=True)
-
         download_to_file(
             args.url,
             dest,
             expected_sha256=args.sha256,
             expected_size=args.size or None,
-            progress=progress,
+            mirrors=getattr(args, "mirror", None),
+            connections=4,
+            resume=True,
+            on_stats=_print_stats,
         )
+        print()
         target = install_ffmpeg(
             dest,
             args.version,
@@ -151,6 +156,7 @@ def main() -> int:
 
     install = sub.add_parser("install", help="下载并安装 ffmpeg")
     install.add_argument("--url", required=True)
+    install.add_argument("--mirror", action="append", default=[])
     install.add_argument("--version", required=True)
     install.add_argument("--sha256", default="")
     install.add_argument("--size", type=int, default=0)
