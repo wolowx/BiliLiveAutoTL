@@ -43,6 +43,8 @@ python tools/components.py models
 - `models`：列出 `models.json` 里的本地翻译模型清单（大小为近似值，显存不足会回退到内存）。
 - ffmpeg 查找顺序：`config.json` 的 `ffmpeg_path` → `data/runtime/current.json` → `imageio-ffmpeg`。
 
+**下载提速（2026-12-09）**：组件下载默认走国内镜像：Python 用华为、pip 用清华、PyTorch 用南大、ASR 模型用 ModelScope。大文件自动 **4 连接 + 断点续传 + 镜像回退**，命令行会显示 MB/s 和剩余时间。Ollama 模型优先从 ModelScope 下载 GGUF 再 `ollama create`，不再走慢速 `registry.ollama.ai`。Ollama 本体仍只有 GitHub / gh-proxy 源（约 1.7GB），没有找到国内快源；建议复用已有 Ollama，或在网络好的时候下载。ffmpeg 默认使用 `imageio-ffmpeg` 自带的版本，不需要单独下载。
+
 ### Python 3.12（项目自带）
 
 ```text
@@ -68,7 +70,7 @@ python tools/asr_setup.py use-existing --python E:\LiveTranslate\.venv\Scripts\p
 ```
 
 - `status`：显示显卡、ASR Python、运行时类型、模型路径和大小。
-- `install`：自动创建 `data/asr-venv`，安装 `requirements-asr-cuda.txt`（约 5GB）或 `requirements-asr-cpu.txt`（约 1GB）；检测到 NVIDIA 显卡默认 CUDA，否则 CPU。
+- `install`：自动创建 `data/asr-venv`，安装 `requirements-asr-cuda.txt`（约 5GB）或 `requirements-asr-cpu.txt`（约 1GB）；检测到 NVIDIA 显卡默认 CUDA，否则 CPU。pip 使用清华 index，PyTorch 使用南大镜像。
 - `download-model`：用 ModelScope 下载 `iic/SenseVoiceSmall`（约 897MB）到 `data/models`。
 - `use-existing`：直接使用已有的 FunASR 环境，不重新下载。
 - 安装成功后自动写入 `config.json` 的 `asr.python_path` / `asr.model_path`。
@@ -86,7 +88,7 @@ python tools/ollama_setup.py use-existing --exe E:\Ollama\ollama.exe
 - `status`：显示 Ollama 路径、版本、显卡/显存/内存/磁盘、已安装模型。
 - `models`：读取 `models.json`，按当前显存/内存给每个模型标“推荐 / 可尝试（显存不足会变慢）/ 不适合”。
 - `install`：从 `components.json` 的 `ollama` 段下载官方 Windows 绿色版 zip（约 1.7GB），解压到 `data/runtime/ollama/<版本>/` 并写回 `config.json`。绿色版不写注册表、不需要管理员权限。
-- `pull`：用 `OLLAMA_MODELS=data/ollama/models` 下载指定模型，并写回配置；不装不影响云端翻译。
+- `pull`：优先从 ModelScope 下载 GGUF（Hunyuan-MT-7B 各量化）并用 `ollama create` 导入；没有 ModelScope 配置的模型回退 `ollama pull`。模型目录仍由 `OLLAMA_MODELS=data/ollama/models` 控制。
 - `use-existing`：复用已经安装的 Ollama。
 - Ollama 查找顺序：`config.json` 的 `ollama_exe` → PATH → `data/runtime/ollama/current.json` → 常见安装位置。
 
@@ -333,7 +335,7 @@ nicemenber 感谢舰长
 ## 10. 当前状态
 
 - Milestone 0 已验证：小号通过 API 在测试房间 24481463 成功发送两条测试弹幕（2026-10-19）
-- 代码与单元测试已完成（524 项通过）
+- 代码与单元测试已完成（537 项通过）
 - 2026-10-20 用户设置新增：`提示词.txt`、`上下文轮数`、`能量阈值百分比`；`{直播间号}术语表.txt` 自动加载
 - 2026-10-20 新增 `DanmakuBot.bat` 设置窗口：运行/弹幕/识别/翻译/术语表，含 API Key 掩码编辑；保存后保留 INI 注释
 - 2026-10-20 能量阈值百分比改为整数；设置窗口新增发送账号显示与扫码更换（`change_account.bat`）
@@ -386,5 +388,6 @@ nicemenber 感谢舰长
 - 2026-12-05 运行中实际值扩展到所有值（提交 `ad3c301`）：重开窗口时，重启项（提前预加载、音量增益、翻译方案/类型/模型/API/代理）显示机器人实际在用的值；保存的翻译方案/模型/API 与运行中不一致时，整块翻译连同提示词、术语表都按运行快照显示；热更新项直接显示保存值（约 1 秒生效）。保存时未改动的字段继续保留文件里的目标值，改过才以窗口为准；换房间或换翻译方案时回到文件里的目标值。测试 510 项通过。
 - 2026-12-06 设计文档按已实现版本回填：更新翻译方案管理器、保存后热更新、运行快照、自适应 VAD、组件安装、拉流自动降档、重复译文拦截、配置/依赖/项目结构/测试/风险/完成定义等章节；完整字段仍以 `config.example.json` / `用户设置.example.ini` 为准。
 - 2026-12-06 修复单条译文复读刷屏：模型输出 512 个「喂」被切成 14 条弹幕，原有重复拦截只看整条译文、看不到分段，全部放行。新增三层防护：异常复读检测（同字连续 ≥40 或重复模式占全文 ≥80%）、单条译文 **4 段及以上整条丢弃**（历史 3.6 万条正常译文最多 3 段，仅 8 条）、发送器对相同分段连续去重；异常触发一次即清空上下文并重置整句重复计数，避免旧内容持续诱发复读。测试 524 项通过。
+- 2026-12-09 组件下载提速：Python 改华为镜像、pip 改清华 index、PyTorch 改南大镜像；`download_to_file` 支持镜像回退、4 连接 Range 下载、单流断点续传和 MB/s/ETA 显示；Ollama 模型改从 ModelScope 下载 GGUF 后 `ollama create`。实测 Python 0.46→8 MB/s（多连接）、PyPI 0.07→6.4、PyTorch 0.5→1.8、Ollama 模型 0.19→8.3 MB/s；Ollama 本体仍只有 GitHub/gh-proxy 源。测试 537 项通过。
 - 真实直播的端到端联调仍需要有推流的房间；正式验收清单见
   `docs\superpowers\specs\2026-10-19-acceptance-checklist.md`

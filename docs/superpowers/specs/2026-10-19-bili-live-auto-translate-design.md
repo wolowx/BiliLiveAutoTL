@@ -2,7 +2,7 @@
 
 - 初次日期：2026-10-19
 - 最近更新：2026-12-06（按已实现版本回填；与代码、git 或 README 不一致时以代码和 git 为准）
-- 状态：已实现并运行；Milestone 0 通过；524 项测试通过；本地分支 `milestone0-api-send`
+- 状态：已实现并运行；Milestone 0 通过；537 项测试通过；本地分支 `milestone0-api-send`
 - 项目目录：`E:\BiliLiveAutoTL`
 - 正式直播间：`https://live.bilibili.com/21399689`（room_id = 21399689）
 - 开发/测试直播间：`https://live.bilibili.com/24481463`（room_id = 24481463）
@@ -17,6 +17,7 @@
 - **保存后热更新**：设置窗口点“保存”时写 `data/热更新.json`，运行中的机器人约 1 秒内应用试运行、弹幕、VAD、当前方案温度/上下文等；提示词/术语表也只在保存后生效；其余重启项仍需重启。启动时不应用旧热更新值。
 - **运行中显示实际值**：机器人启动写 `data/运行中设置.json`（不含 Key）；热更新应用后同步更新。机器人运行时重开设置窗口，重启项显示机器人实际在用的值，文件里的目标值保留到重启；翻译方案/模型/API 与运行不一致时，整块翻译和提示词/术语表按快照显示。
 - **组件化安装**：`install.bat` + 设置窗口“组件”页可安装/更新 ffmpeg、Python 3.12、ASR 运行时（CUDA/CPU）、ASR 模型、Ollama 本体与本地模型；项目内 `data/runtime/` 托管，安装前检查已有环境避免重复下载。
+- **下载提速**：Python 用华为镜像、pip 用清华 index、PyTorch 用南大镜像、ASR 模型用 ModelScope；`download_to_file` 支持镜像回退、4 连接 Range 下载、单流断点续传和速度/ETA；Ollama 模型优先从 ModelScope 下载 GGUF 后 `ollama create`，Ollama 本体仍走 GitHub/gh-proxy。
 - **VAD 改为自适应优先**：默认自适应底噪（p20 + 灵敏度 dB + 绝对静音门限，带回滞和语音密度检查），保留固定能量阈值模式；音量增益通过 ffmpeg `volume` + `alimiter` 应用。
 - **拉流默认最低清晰度**：开播瞬间只有 qn=10000 时，每 60 秒复查并自动降档，不占音频重连次数；HLS 正常 `rc=0` 退出被正确识别为重新取流而不是崩溃。
 - **防刷屏**：新增重复译文拦截（连续第 3 次起不发、系统通知、清理上下文），发送前去掉首尾引号；ASR 层过滤 `<|zh|>`/`<|yue|>` 中文标签。
@@ -820,6 +821,14 @@ qrcode-terminal
 
 > 没有 NVIDIA 显卡时用 CPU 版；速度会慢一些，但可运行。
 
+### 9.2.1 国内镜像与下载器（2026-12-09）
+
+- Python 3.12：默认华为镜像，失败回退 python.org。
+- pip：默认清华 index；PyTorch CUDA/CPU 使用南大镜像（写在 `requirements-asr-*.txt` 的 extra index）。
+- `download_to_file`：大文件先探测 Range，支持时分 4 连接下载；单流中断后可用 `.part` 续传；`url` 失败后依次尝试 `mirrors`；`on_stats` 供 CLI 打印 MB/s/ETA。
+- ASR 模型：继续用 ModelScope `snapshot_download`。
+- Ollama 模型：`models.json` 的 `download.kind=modelscope` 时下载 GGUF 并 `ollama create`，否则回退 `ollama pull`。Ollama 本体仍只有 GitHub/gh-proxy 源（约 1.7GB），没有找到国内快源。
+
 ### 9.3 ffmpeg
 
 - 查找顺序：`config.ffmpeg_path` → 项目托管 `data/runtime/ffmpeg/<version>/current.json` → `imageio_ffmpeg.get_ffmpeg_exe()`。
@@ -890,7 +899,7 @@ E:\BiliLiveAutoTL\
 │  ├─ python_setup.py           Python 3.12 下载安装
 │  ├─ asr_smoke.py              人工验证 SenseVoice
 │  └─ spike_send_danmaku.py     Milestone 0 发送验证
-├─ tests/                       524 项测试（配置/GUI/热更新/运行快照/ASR/拉流/VAD/翻译/发送等）
+├─ tests/                       537 项测试（配置/GUI/热更新/运行快照/ASR/拉流/VAD/翻译/发送等）
 └─ data/                        运行时生成，gitignore
    ├─ credential.json
    ├─ 翻译方案.json
@@ -910,7 +919,7 @@ E:\BiliLiveAutoTL\
 
 ### 11.1 单元测试
 
-当前 **524 项**测试通过（`.venv\Scripts\python.exe -m pytest -q`），覆盖：
+当前 **537 项**测试通过（`.venv\Scripts\python.exe -m pytest -q`），覆盖：
 
 - 断句：40 字上限、标点优先、括号、两段/三段、空文本、去首尾引号。
 - 配置：缺 Key、缺房间号、非法 URL、默认值、INI 覆盖、旧键迁移。
@@ -1057,4 +1066,4 @@ E:\BiliLiveAutoTL\
 - 试运行模式零发送。
 - 现有两套程序的文件和运行状态没有被修改；不与现有方案同时运行。
 - 连续运行 2 小时无崩溃、无重复、无明显内存增长。
-- 524 项测试通过；README 能让用户独立启动、重新登录、改设置和排查问题。
+- 537 项测试通过；README 能让用户独立启动、重新登录、改设置和排查问题。
