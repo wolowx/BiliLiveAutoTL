@@ -12,6 +12,7 @@ import subprocess
 import zipfile
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 
 from src.asr_setup import detect_nvidia_gpus
 
@@ -308,6 +309,84 @@ def pull_model(
     )
     if getattr(proc, "returncode", 1) != 0:
         raise OllamaSetupError(f"ollama pull 失败: {model_id}")
+
+
+def model_download_url(entry: dict) -> str:
+    """ModelScope 文件直链；没有 download 配置时返回空字符串。"""
+    source = (entry or {}).get("download") or {}
+    if source.get("kind") != "modelscope":
+        return ""
+    repo = str(source.get("repo") or "").strip()
+    file = str(source.get("file") or "").strip()
+    revision = str(source.get("revision") or "master").strip()
+    if not repo or not file:
+        return ""
+    return (
+        "https://modelscope.cn/api/v1/models/"
+        f"{repo}/repo?Revision={quote(revision, safe='')}"
+        f"&FilePath={quote(file, safe='/')}"
+    )
+
+
+def _safe_model_name(model_id: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", str(model_id))
+
+
+def ensure_model(
+    model_id: str,
+    *,
+    ollama_exe: str,
+    models_dir: Path,
+    catalog: list[dict] | None = None,
+    runner=subprocess.run,
+    downloader=None,
+    progress=None,
+) -> str:
+    """有 ModelScope GGUF 配置时下载并 ollama create，否则回退 ollama pull。"""
+    models_dir = Path(models_dir)
+    models_dir.mkdir(parents=True, exist_ok=True)
+    entries = {
+        str(item.get("id")): item for item in (catalog or []) if item.get("id")
+    }
+    entry = entries.get(model_id)
+    url = model_download_url(entry or {})
+    if not url:
+        pull_model(ollama_exe, model_id, models_dir, runner)
+        return model_id
+
+    source = entry["download"]
+    filename = Path(str(source.get("file") or "")).name
+    gguf = models_dir / "gguf" / filename
+    if downloader is None:
+        from src.components import download_to_file
+
+        downloader = download_to_file
+    downloader(
+        url,
+        gguf,
+        connections=4,
+        resume=True,
+        progress=progress,
+    )
+
+    modelfile = models_dir / "modelfiles" / (
+        _safe_model_name(model_id) + ".Modelfile"
+    )
+    modelfile.parent.mkdir(parents=True, exist_ok=True)
+    modelfile.write_text(
+        f'FROM "{gguf.as_posix()}"\n', encoding="utf-8"
+    )
+
+    env = os.environ.copy()
+    env["OLLAMA_MODELS"] = str(models_dir)
+    proc = runner(
+        [ollama_exe, "create", model_id, "-f", str(modelfile)],
+        env=env,
+        check=False,
+    )
+    if getattr(proc, "returncode", 1) != 0:
+        raise OllamaSetupError(f"ollama create 失败: {model_id}")
+    return model_id
 
 
 def _total_ram_gb() -> float:

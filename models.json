@@ -10,6 +10,12 @@
       "min_vram_gb": 8,
       "min_ram_gb": 16,
       "quality": "翻译专用，质量最好",
+      "download": {
+        "kind": "modelscope",
+        "repo": "DevQuasar/tencent.Hunyuan-MT-7B-GGUF",
+        "file": "tencent.Hunyuan-MT-7B.Q8_0.gguf",
+        "revision": "master"
+      },
       "notes": "7B 翻译专用模型中质量最高的一档，需要 8GB 以上显存。"
     },
     {
@@ -20,6 +26,12 @@
       "min_vram_gb": 7,
       "min_ram_gb": 14,
       "quality": "翻译专用，质量很好",
+      "download": {
+        "kind": "modelscope",
+        "repo": "DevQuasar/tencent.Hunyuan-MT-7B-GGUF",
+        "file": "tencent.Hunyuan-MT-7B.Q6_K.gguf",
+        "revision": "master"
+      },
       "notes": "质量接近 Q8，显存占用更低。"
     },
     {
@@ -30,6 +42,12 @@
       "min_vram_gb": 6,
       "min_ram_gb": 12,
       "quality": "翻译专用，质量好",
+      "download": {
+        "kind": "modelscope",
+        "repo": "DevQuasar/tencent.Hunyuan-MT-7B-GGUF",
+        "file": "tencent.Hunyuan-MT-7B.Q5_K_M.gguf",
+        "revision": "master"
+      },
       "notes": "当前默认档，6GB 显存可跑，速度和质量的平衡点。",
       "recommended": true
     },
@@ -41,6 +59,12 @@
       "min_vram_gb": 5,
       "min_ram_gb": 10,
       "quality": "翻译专用，质量较好",
+      "download": {
+        "kind": "modelscope",
+        "repo": "DevQuasar/tencent.Hunyuan-MT-7B-GGUF",
+        "file": "tencent.Hunyuan-MT-7B.Q4_K_M.gguf",
+        "revision": "master"
+      },
       "notes": "显存较小时优先选这档。"
     },
     {
@@ -51,6 +75,12 @@
       "min_vram_gb": 4,
       "min_ram_gb": 8,
       "quality": "翻译专用，质量一般",
+      "download": {
+        "kind": "modelscope",
+        "repo": "DevQuasar/tencent.Hunyuan-MT-7B-GGUF",
+        "file": "tencent.Hunyuan-MT-7B.Q3_K_M.gguf",
+        "revision": "master"
+      },
       "notes": "低配机器可用，长句和专有名词更容易出错。"
     },
     {

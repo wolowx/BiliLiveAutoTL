@@ -37,6 +37,7 @@ def _print_stats(done, total, speed, eta) -> None:
 from src.ollama_setup import (  # noqa: E402
     DEFAULT_MODELS_DIR,
     OllamaSetupError,
+    ensure_model,
     find_ollama,
     hardware_info,
     install_ollama,
@@ -114,7 +115,19 @@ def cmd_pull(args) -> int:
         )
     models_dir = Path(args.models_dir) if args.models_dir else DEFAULT_MODELS_DIR
     print(f"下载模型 {args.model} 到 {models_dir} ……")
-    pull_model(exe, args.model, models_dir)
+    catalog = load_model_catalog(ROOT / "models.json")
+    ensure_model(
+        args.model,
+        ollama_exe=exe,
+        models_dir=models_dir,
+        catalog=catalog,
+        progress=lambda done: print(
+            f"\r已下载 {done / (1024 * 1024):.1f} MB",
+            end="",
+            flush=True,
+        ),
+    )
+    print()
     update_config_ollama(
         ROOT / "config.json",
         exe=Path(exe),

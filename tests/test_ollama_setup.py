@@ -8,11 +8,13 @@ import pytest
 
 from src.ollama_setup import (
     OllamaSetupError,
+    ensure_model,
     find_ollama,
     install_ollama,
     installed_models,
     load_model_catalog,
     managed_ollama,
+    model_download_url,
     ollama_running,
     ollama_version,
     parse_vram_gb,
@@ -226,3 +228,102 @@ def test_catalog_json_is_valid():
     data = json.loads((ROOT / "models.json").read_text(encoding="utf-8"))
     assert data["version"] >= 1
     assert isinstance(data["models"], list)
+
+
+def test_model_download_url_encodes_file():
+    entry = {
+        "download": {
+            "kind": "modelscope",
+            "repo": "DevQuasar/tencent.Hunyuan-MT-7B-GGUF",
+            "file": "sub dir/model.gguf",
+            "revision": "master",
+        }
+    }
+    url = model_download_url(entry)
+    assert "DevQuasar/tencent.Hunyuan-MT-7B-GGUF" in url
+    assert "FilePath=sub%20dir/model.gguf" in url
+    assert "Revision=master" in url
+
+
+def test_ensure_model_uses_modelscope_and_ollama_create(tmp_path):
+    calls = []
+    downloads = []
+
+    def runner(cmd, **kwargs):
+        calls.append((list(cmd), kwargs))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    def downloader(url, dest, **kwargs):
+        downloads.append((url, kwargs))
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"gguf")
+        return dest
+
+    catalog = [
+        {
+            "id": "hunyuan-mt-7b:q5_k_m",
+            "download": {
+                "kind": "modelscope",
+                "repo": "DevQuasar/tencent.Hunyuan-MT-7B-GGUF",
+                "file": "tencent.Hunyuan-MT-7B.Q5_K_M.gguf",
+                "revision": "master",
+            },
+        }
+    ]
+    models_dir = tmp_path / "models"
+
+    model = ensure_model(
+        "hunyuan-mt-7b:q5_k_m",
+        ollama_exe="ollama.exe",
+        models_dir=models_dir,
+        catalog=catalog,
+        runner=runner,
+        downloader=downloader,
+    )
+
+    assert model == "hunyuan-mt-7b:q5_k_m"
+    assert "modelscope.cn" in downloads[0][0]
+    assert downloads[0][1]["connections"] == 4
+    assert calls[0][0][:3] == [
+        "ollama.exe",
+        "create",
+        "hunyuan-mt-7b:q5_k_m",
+    ]
+    assert "-f" in calls[0][0]
+    modelfile = Path(calls[0][0][calls[0][0].index("-f") + 1])
+    assert modelfile.read_text(encoding="utf-8").startswith("FROM ")
+    assert calls[0][1]["env"]["OLLAMA_MODELS"] == str(models_dir)
+
+
+def test_ensure_model_falls_back_to_pull_without_download(tmp_path):
+    calls = []
+
+    def runner(cmd, **kwargs):
+        calls.append((list(cmd), kwargs))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    ensure_model(
+        "qwen3:8b",
+        ollama_exe="ollama.exe",
+        models_dir=tmp_path / "models",
+        catalog=[{"id": "qwen3:8b"}],
+        runner=runner,
+    )
+
+    assert calls[0][0] == ["ollama.exe", "pull", "qwen3:8b"]
+    assert calls[0][1]["env"]["OLLAMA_MODELS"] == str(tmp_path / "models")
+
+
+def test_hunyuan_models_have_modelscope_download():
+    data = json.loads((ROOT / "models.json").read_text(encoding="utf-8"))
+    hunyuan = [
+        model
+        for model in data["models"]
+        if str(model.get("id", "")).startswith("hunyuan-mt-7b:")
+    ]
+    assert len(hunyuan) == 5
+    for model in hunyuan:
+        download = model.get("download") or {}
+        assert download.get("kind") == "modelscope"
+        assert download.get("repo") == "DevQuasar/tencent.Hunyuan-MT-7B-GGUF"
+        assert str(download.get("file", "")).endswith(".gguf")
