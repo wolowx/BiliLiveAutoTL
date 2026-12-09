@@ -2,7 +2,7 @@
 
 - 初次日期：2026-10-19
 - 最近更新：2026-12-06（按已实现版本回填；与代码、git 或 README 不一致时以代码和 git 为准）
-- 状态：已实现并运行；Milestone 0 通过；537 项测试通过；本地分支 `milestone0-api-send`
+- 状态：已实现并运行；Milestone 0 通过；552 项测试通过；本地分支 `milestone0-api-send`
 - 项目目录：`E:\BiliLiveAutoTL`
 - 正式直播间：`https://live.bilibili.com/21399689`（room_id = 21399689）
 - 开发/测试直播间：`https://live.bilibili.com/24481463`（room_id = 24481463）
@@ -18,6 +18,7 @@
 - **运行中显示实际值**：机器人启动写 `data/运行中设置.json`（不含 Key）；热更新应用后同步更新。机器人运行时重开设置窗口，重启项显示机器人实际在用的值，文件里的目标值保留到重启；翻译方案/模型/API 与运行不一致时，整块翻译和提示词/术语表按快照显示。
 - **组件化安装**：`install.bat` + 设置窗口“组件”页可安装/更新 ffmpeg、Python 3.12、ASR 运行时（CUDA/CPU）、ASR 模型、Ollama 本体与本地模型；项目内 `data/runtime/` 托管，安装前检查已有环境避免重复下载。
 - **下载提速**：Python 用华为镜像、pip 用清华 index、PyTorch 用南大镜像、ASR 模型用 ModelScope；`download_to_file` 支持镜像回退、4 连接 Range 下载、单流断点续传和速度/ETA；Ollama 模型优先从 ModelScope 下载 GGUF 后 `ollama create`，Ollama 本体仍走 GitHub/gh-proxy。
+- **窗口位置记忆**：GUI 与 CMD 日志窗口分别保存显示器设备名/矩形/工作区和窗口矩形到 `data/窗口位置.json`；显示器断开、分辨率变化或越界时回退主屏并钳制；GUI 与机器人进程各自自动保存，互不覆盖。
 - **VAD 改为自适应优先**：默认自适应底噪（p20 + 灵敏度 dB + 绝对静音门限，带回滞和语音密度检查），保留固定能量阈值模式；音量增益通过 ffmpeg `volume` + `alimiter` 应用。
 - **拉流默认最低清晰度**：开播瞬间只有 qn=10000 时，每 60 秒复查并自动降档，不占音频重连次数；HLS 正常 `rc=0` 退出被正确识别为重新取流而不是崩溃。
 - **防刷屏**：新增重复译文拦截（连续第 3 次起不发、系统通知、清理上下文），发送前去掉首尾引号；ASR 层过滤 `<|zh|>`/`<|yue|>` 中文标签。
@@ -576,6 +577,14 @@ data/
 - 重启机器人后，启动快照按新目标值写入，窗口加载的就是重启后的当前值。
 - 例外：运行中的房间与文件目标房间不同时，窗口显示目标房间的保存值，不套用另一房间的运行值；API Key 不能从快照显示，方案 Key 字段仍显示该方案保存的 Key（掩码）。
 
+### 6.14 窗口位置记忆（2026-12-09 新增）
+
+- `data/窗口位置.json` 保存 `gui` / `console` 两个独立键：显示器设备名、显示器矩形、工作区、主屏标记、窗口 x/y/宽/高。
+- 恢复时要求设备名存在且显示器矩形/工作区一致；否则回退当前主屏，宽高钳制到工作区并居中。
+- GUI：启动读取 `gui` 键；`<Configure>` 正常状态防抖 500ms 保存，`on_close` 立即保存；最大化/最小化不覆盖最后普通矩形。
+- CMD：`DanmakuBot.bat --run` 设置 `DANMAKUBOT_WINDOW=1`；机器人进程 `GetConsoleWindow` 恢复 `console` 键，后台线程每秒轮询保存。
+- 两个进程写同一 JSON，使用 `msvcrt.locking` + `.tmp`/`os.replace` 做读改写。
+
 ---
 
 ## 7. 配置
@@ -879,6 +888,7 @@ E:\BiliLiveAutoTL\
 │  ├─ room_monitor.py           开播轮询/继续等待
 │  ├─ stream_source.py          取流、最低清晰度、自动降档、ffmpeg、增益/限幅
 │  ├─ vad.py                    自适应/固定 VAD、电平统计
+│  ├─ window_placement.py       多显示器枚举、窗口位置恢复/保存/钳制
 │  ├─ asr_client.py / asr_worker.py / asr_setup.py   SenseVoice 子进程与安装
 │  ├─ translator.py             OpenAI 兼容/本地 Ollama、思考/流式/JSON
 │  ├─ danmaku_sender.py         发送队列、去重、重复拦截
@@ -899,13 +909,14 @@ E:\BiliLiveAutoTL\
 │  ├─ python_setup.py           Python 3.12 下载安装
 │  ├─ asr_smoke.py              人工验证 SenseVoice
 │  └─ spike_send_danmaku.py     Milestone 0 发送验证
-├─ tests/                       537 项测试（配置/GUI/热更新/运行快照/ASR/拉流/VAD/翻译/发送等）
+├─ tests/                       552 项测试（配置/GUI/热更新/运行快照/ASR/拉流/VAD/翻译/发送等）
 └─ data/                        运行时生成，gitignore
    ├─ credential.json
    ├─ 翻译方案.json
    ├─ keys/<方案id>.bin
    ├─ 热更新.json
    ├─ 运行中设置.json
+   ├─ 窗口位置.json
    ├─ audio_status.json
    ├─ 音频配置.json
    ├─ 直播间历史.json
@@ -919,7 +930,7 @@ E:\BiliLiveAutoTL\
 
 ### 11.1 单元测试
 
-当前 **537 项**测试通过（`.venv\Scripts\python.exe -m pytest -q`），覆盖：
+当前 **552 项**测试通过（`.venv\Scripts\python.exe -m pytest -q`），覆盖：
 
 - 断句：40 字上限、标点优先、括号、两段/三段、空文本、去首尾引号。
 - 配置：缺 Key、缺房间号、非法 URL、默认值、INI 覆盖、旧键迁移。
@@ -1066,4 +1077,4 @@ E:\BiliLiveAutoTL\
 - 试运行模式零发送。
 - 现有两套程序的文件和运行状态没有被修改；不与现有方案同时运行。
 - 连续运行 2 小时无崩溃、无重复、无明显内存增长。
-- 537 项测试通过；README 能让用户独立启动、重新登录、改设置和排查问题。
+- 552 项测试通过；README 能让用户独立启动、重新登录、改设置和排查问题。
