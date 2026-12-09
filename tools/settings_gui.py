@@ -50,6 +50,14 @@ from src.ollama_setup import (  # noqa: E402
 )
 from src.python_runtime import find_python312, python_status  # noqa: E402
 from src.stream_source import ffmpeg_version, resolve_ffmpeg  # noqa: E402
+from src.window_placement import (  # noqa: E402
+    enumerate_monitors,
+    load_window_rect,
+    parse_tk_geometry,
+    placement_from_rect,
+    placement_path,
+    save_placement,
+)
 from src.dpapi import DpapiError  # noqa: E402
 from src.hot_reload import hot_path, write_hot  # noqa: E402
 from src.model_schemes import (  # noqa: E402
@@ -217,6 +225,12 @@ class SettingsApp(ttk.Frame):
         self.probe_seconds = 0
         self._change_hint_job = None
         self._change_hint_active = False
+        self._placement_path = placement_path(self.base_dir)
+        self._placement_job = None
+        self._last_normal_rect = None
+        self.root.bind(
+            "<Configure>", self._on_window_configure, add="+"
+        )
         # 机器人运行时显示实际生效的值；保存时未改动的字段仍保留文件里的目标值。
         self._running_view = False
         self._applying_running = False
@@ -3816,6 +3830,39 @@ class SettingsApp(ttk.Frame):
             text="机器人已启动（新窗口）。关闭设置窗口不会停止它。"
         )
 
+    def _on_window_configure(self, event) -> None:
+        if event.widget is not self.root or not self.load_ok:
+            return
+        if self.root.state() != "normal":
+            return
+        rect = parse_tk_geometry(self.root.wm_geometry())
+        if rect is None:
+            return
+        self._last_normal_rect = rect
+        if self._placement_job is not None:
+            self.root.after_cancel(self._placement_job)
+        self._placement_job = self.root.after(
+            500, self._save_window_placement
+        )
+
+    def _save_window_placement(self) -> None:
+        self._placement_job = None
+        if self.load_ok and self.root.state() == "normal":
+            rect = parse_tk_geometry(self.root.wm_geometry())
+            if rect is not None:
+                self._last_normal_rect = rect
+        rect = self._last_normal_rect
+        if rect is None:
+            return
+        try:
+            placement = placement_from_rect(rect, enumerate_monitors())
+            if placement is not None:
+                save_placement(
+                    self._placement_path, "gui", placement
+                )
+        except Exception:
+            pass
+
     def on_close(self) -> None:
         if (
             self.login_process is not None
@@ -3833,6 +3880,7 @@ class SettingsApp(ttk.Frame):
                 "未保存", "有未保存的修改，确定关闭吗？", parent=self
             ):
                 return
+        self._save_window_placement()
         self._cancel_room_switch()
         self._stop_probe()
         self.winfo_toplevel().destroy()
@@ -3842,7 +3890,14 @@ def main() -> None:
     _enable_dpi_awareness()
     root = tk.Tk()
     root.title("DanmakuBot 设置")
-    root.geometry("930x930")
+    saved = load_window_rect(
+        placement_path(ROOT), "gui", (930, 930)
+    )
+    if saved is not None:
+        x, y, width, height = saved
+        root.geometry(f"{width}x{height}+{x}+{y}")
+    else:
+        root.geometry("930x930")
     root.minsize(700, 600)
     app = SettingsApp(root, base_dir=ROOT)
     root.protocol("WM_DELETE_WINDOW", app.on_close)
