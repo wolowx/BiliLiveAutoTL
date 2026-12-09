@@ -95,6 +95,21 @@ class Monitor:
     primary: bool
 
 
+_DPI_READY = False
+
+
+def enable_dpi_awareness() -> None:
+    """与设置窗口使用同一套坐标，避免 GUI/CMD 看到不同的显示器矩形。"""
+    global _DPI_READY
+    if _DPI_READY or os.name != "nt":
+        return
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:
+        pass
+    _DPI_READY = True
+
+
 def placement_path(base_dir: Path) -> Path:
     return Path(base_dir) / "data" / PLACEMENT_FILE
 
@@ -365,6 +380,7 @@ def save_placement(path: Path, key: str, placement: dict) -> None:
 
 
 def load_window_rect(path: Path, key: str, default_size):
+    enable_dpi_awareness()
     saved = load_placements(path).get(key)
     if not isinstance(saved, dict):
         return None
@@ -492,6 +508,7 @@ def start_console_tracker(
         enabled = os.environ.get("DANMAKUBOT_WINDOW") == "1"
     if not enabled:
         return None
+    enable_dpi_awareness()
     hwnd = get_console_window()
     if not hwnd:
         return None

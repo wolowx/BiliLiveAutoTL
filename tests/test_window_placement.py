@@ -209,3 +209,18 @@ def test_console_tracker_shows_window(monkeypatch, tmp_path):
 
     assert thread is not None
     assert showed == [(123, True)]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows only")
+def test_console_tracker_enables_dpi_first(monkeypatch, tmp_path):
+    import src.window_placement as module
+
+    calls = []
+    monkeypatch.setattr(
+        module, "enable_dpi_awareness", lambda: calls.append("dpi")
+    )
+    monkeypatch.setattr(
+        module, "get_console_window", lambda: calls.append("hwnd") or 0
+    )
+    assert module.start_console_tracker(tmp_path, enabled=True) is None
+    assert calls == ["dpi", "hwnd"]
