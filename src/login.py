@@ -34,6 +34,16 @@ DATA_DIR = ROOT / "data"
 CRED_PATH = DATA_DIR / "credential.json"
 QR_PNG = DATA_DIR / "login_qr.png"
 
+
+def data_dir_for(base_dir: Path | None = None) -> Path:
+    return DATA_DIR if base_dir is None else Path(base_dir) / "data"
+
+
+def credential_path(base_dir: Path | None = None) -> Path:
+    if base_dir is None:
+        return CRED_PATH
+    return data_dir_for(base_dir) / "credential.json"
+
 log = logging.getLogger("autotl.login")
 
 
@@ -70,16 +80,17 @@ async def _fetch_identity(cred) -> tuple[int, str]:
     return int(info["mid"]), str(info.get("name") or info.get("uname") or "")
 
 
-def _config_path() -> Path:
-    path = ROOT / "config.json"
-    example = ROOT / "config.example.json"
+def _config_path(base_dir: Path | None = None) -> Path:
+    base = ROOT if base_dir is None else Path(base_dir)
+    path = base / "config.json"
+    example = base / "config.example.json"
     if not path.exists() and example.exists():
         shutil.copyfile(example, path)
     return path
 
 
-def _pin_identity(uid: int, uname: str) -> None:
-    path = _config_path()
+def _pin_identity(uid: int, uname: str, base_dir: Path | None = None) -> None:
+    path = _config_path(base_dir)
     data = json.loads(path.read_text(encoding="utf-8-sig"))
     data["expected_uid"] = int(uid)
     data["expected_uname"] = uname
@@ -89,24 +100,27 @@ def _pin_identity(uid: int, uname: str) -> None:
     )
 
 
-def _open_qr(qr) -> None:
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    qr.get_qrcode_picture().to_file(str(QR_PNG))
-    print(f"[login] 二维码已保存：{QR_PNG}", flush=True)
+def _open_qr(qr, base_dir: Path | None = None) -> None:
+    data_dir = data_dir_for(base_dir)
+    qr_png = data_dir / "login_qr.png"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    qr.get_qrcode_picture().to_file(str(qr_png))
+    print(f"[login] 二维码已保存：{qr_png}", flush=True)
     try:
         if hasattr(os, "startfile"):
-            os.startfile(str(QR_PNG))
+            os.startfile(str(qr_png))
     except Exception as exc:
         log.warning("自动打开二维码失败：%s", exc)
 
 
-async def _qr_login(notifier) -> dict:
+async def _qr_login(notifier, base_dir: Path | None = None) -> dict:
     from bilibili_api.login_v2 import QrCodeLogin, QrCodeLoginChannel, QrCodeLoginEvents
 
+    qr_png = data_dir_for(base_dir) / "login_qr.png"
     while True:
         qr = QrCodeLogin(QrCodeLoginChannel.TV)
         await qr.generate_qrcode()
-        _open_qr(qr)
+        _open_qr(qr, base_dir)
         print("[login] 请用小号 B站 App 扫码并确认…", flush=True)
         while True:
             await asyncio.sleep(2)
@@ -119,9 +133,9 @@ async def _qr_login(notifier) -> dict:
                 cred = qr.get_credential()
                 uid, uname = await _fetch_identity(cred)
                 data = _data_from_credential(cred, uid, uname)
-                save_credential_data(CRED_PATH, data)
+                save_credential_data(credential_path(base_dir), data)
                 try:
-                    QR_PNG.unlink(missing_ok=True)
+                    qr_png.unlink(missing_ok=True)
                 except OSError:
                     pass
                 print(f"[login] 登录成功：{uname}（UID {uid}）", flush=True)
@@ -139,6 +153,7 @@ def _confirm_or_check(
     notifier,
     interactive: bool,
     allow_new_identity: bool = False,
+    base_dir: Path | None = None,
 ) -> None:
     expected_uid = int(cfg.get("expected_uid", 0) or 0)
     expected_uname = str(cfg.get("expected_uname", "") or "")
@@ -153,7 +168,7 @@ def _confirm_or_check(
         if notifier:
             notifier.notify("auth_error", "登录取消", "用户没有确认小号身份")
         raise LoginError("用户取消了登录")
-    _pin_identity(uid, uname)
+    _pin_identity(uid, uname, base_dir=base_dir)
     cfg["expected_uid"] = int(uid)
     cfg["expected_uname"] = uname
     check_identity(data, uid, uname)
@@ -165,16 +180,21 @@ async def ensure_login(
     interactive: bool = True,
     force_login: bool = False,
     allow_new_identity: bool = False,
+    base_dir: Path | None = None,
 ):
-    """返回可用的 Credential；失败抛 LoginError。"""
+    """返回可用的 Credential；失败抛 LoginError。
+
+    base_dir 用于隔离试运行实例的凭据，默认沿用模块所在项目目录。
+    """
+    cred_path = credential_path(base_dir)
     if force_login:
         try:
-            CRED_PATH.unlink(missing_ok=True)
+            cred_path.unlink(missing_ok=True)
         except OSError:
             pass
         data = None
     else:
-        data = load_credential_data(CRED_PATH)
+        data = load_credential_data(cred_path)
     if data:
         cred = _make_credential(data)
         try:
@@ -189,7 +209,7 @@ async def ensure_login(
                 log.warning("读取账号身份失败：%s", exc)
             else:
                 data["uid"], data["uname"] = uid, uname
-                save_credential_data(CRED_PATH, data)
+                save_credential_data(cred_path, data)
                 _confirm_or_check(
                     cfg,
                     data,
@@ -198,6 +218,7 @@ async def ensure_login(
                     notifier,
                     interactive,
                     allow_new_identity,
+                    base_dir=base_dir,
                 )
                 return cred
         if notifier:
@@ -207,11 +228,18 @@ async def ensure_login(
     if not interactive:
         raise LoginError("小号登录无效，请先运行 login.bat 扫码")
 
-    data = await _qr_login(notifier)
+    data = await _qr_login(notifier, base_dir=base_dir)
     uid = int(data["uid"])
     uname = str(data["uname"])
     _confirm_or_check(
-        cfg, data, uid, uname, notifier, True, allow_new_identity
+        cfg,
+        data,
+        uid,
+        uname,
+        notifier,
+        True,
+        allow_new_identity,
+        base_dir=base_dir,
     )
     return _make_credential(data)
 

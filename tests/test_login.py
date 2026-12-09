@@ -5,6 +5,13 @@ import src.login as login_mod
 from src.credential_store import LoginError
 
 
+def test_credential_path_uses_isolated_base_dir(tmp_path):
+    assert login_mod.credential_path(tmp_path) == (
+        tmp_path / "data" / "credential.json"
+    )
+    assert login_mod.credential_path() == login_mod.CRED_PATH
+
+
 def test_confirm_or_check_accepts_pinned_identity():
     cfg = {"expected_uid": 1997288766, "expected_uname": "小号"}
     data = {"uid": 1997288766, "uname": "小号"}
@@ -32,7 +39,7 @@ def test_confirm_or_check_allows_new_identity(monkeypatch):
     monkeypatch.setattr(
         login_mod,
         "_pin_identity",
-        lambda uid, uname: pinned.append((uid, uname)),
+        lambda uid, uname, base_dir=None: pinned.append((uid, uname)),
     )
     monkeypatch.setattr("builtins.input", lambda prompt="": "yes")
 
@@ -52,7 +59,7 @@ def test_confirm_or_check_new_identity_can_be_cancelled(monkeypatch):
     monkeypatch.setattr(
         login_mod,
         "_pin_identity",
-        lambda uid, uname: pinned.append((uid, uname)),
+        lambda uid, uname, base_dir=None: pinned.append((uid, uname)),
     )
     monkeypatch.setattr("builtins.input", lambda prompt="": "no")
 
@@ -71,7 +78,7 @@ async def test_force_login_drops_saved_credential(tmp_path, monkeypatch):
 
     qr_calls = []
 
-    async def fake_qr(notifier):
+    async def fake_qr(notifier, base_dir=None):
         qr_calls.append(notifier)
         return {"uid": 7, "uname": "小号", "sessdata": "s"}
 
@@ -88,6 +95,7 @@ async def test_force_login_drops_saved_credential(tmp_path, monkeypatch):
         notifier,
         interactive,
         allow_new_identity=False,
+        base_dir=None,
     ):
         confirm_calls.append((uid, uname, interactive, allow_new_identity))
 

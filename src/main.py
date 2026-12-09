@@ -16,9 +16,24 @@ from datetime import datetime
 from pathlib import Path
 from typing import AsyncIterator, Awaitable, Callable
 
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+CODE_DIR = Path(__file__).resolve().parents[1]
+if str(CODE_DIR) not in sys.path:
+    sys.path.insert(0, str(CODE_DIR))
+
+
+def resolve_base_dir(code_dir: Path, env=None) -> Path:
+    """AUTOTL_BASE_DIR 可指向隔离的配置/数据目录，用于并行试运行。"""
+    source = env if env is not None else os.environ
+    raw = str(source.get("AUTOTL_BASE_DIR") or "").strip()
+    if not raw:
+        return Path(code_dir)
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        path = Path(code_dir) / path
+    return path.resolve()
+
+
+ROOT = resolve_base_dir(CODE_DIR)
 
 # 尽早摆好 CMD 窗口，避免先出现在旧位置再跳过去。
 from src.window_placement import start_console_tracker  # noqa: E402
@@ -1043,7 +1058,9 @@ async def async_main() -> int:
     watchdog_task = None
     sleep_guard = SleepGuard()
     try:
-        cred = await ensure_login(cfg, notifier, interactive=False)
+        cred = await ensure_login(
+            cfg, notifier, interactive=False, base_dir=ROOT
+        )
         from bilibili_api import live
         from bilibili_api.utils.danmaku import Danmaku
 

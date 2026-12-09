@@ -12,6 +12,7 @@ from src.main import (
     Deps,
     Pipeline,
     _ensure_asr_ready,
+    resolve_base_dir,
     run,
     run_forever,
     start_local_model_service,
@@ -992,3 +993,22 @@ async def test_abnormal_translation_resets_repeat_guard_state():
     # 异常后计数重置，第三次 REPEATED 按第一次重新算，不触发整句拦截
     assert deps.sender.enqueued == [REPEATED, REPEATED, REPEATED]
     assert pipeline.context == [("テスト", REPEATED)]
+
+
+def test_resolve_base_dir_defaults_to_code_dir(tmp_path):
+    assert resolve_base_dir(tmp_path, {}) == tmp_path
+
+
+def test_resolve_base_dir_uses_absolute_override(tmp_path):
+    code = tmp_path / "code"
+    base = tmp_path / "preview"
+    assert resolve_base_dir(code, {"AUTOTL_BASE_DIR": str(base)}) == (
+        base.resolve()
+    )
+
+
+def test_resolve_base_dir_resolves_relative_override(tmp_path):
+    code = tmp_path / "code"
+    assert resolve_base_dir(
+        code, {"AUTOTL_BASE_DIR": "preview"}
+    ) == (code / "preview").resolve()
