@@ -480,7 +480,7 @@ def start_console_tracker(
             if set_window_rect(hwnd, rect):
                 current = rect
                 _save_window(path, "console", rect, monitors)
-    if current is not None:
+    if current is not None and not is_window_minimized(hwnd):
         _save_window(path, "console", current, monitors)
 
     def track() -> None:
