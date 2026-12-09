@@ -1764,3 +1764,28 @@ def test_switching_scheme_leaves_running_view(monkeypatch, tmp_path):
         assert deepseek["model"] == "deepseek-flash"
     finally:
         root.destroy()
+
+
+def test_gui_window_placement_saves(tmp_path):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app.load_ok = True
+        app._last_normal_rect = (123, 234, 800, 700)
+        app._save_window_placement()
+        data = json.loads(
+            (tmp_path / "data" / "窗口位置.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        gui = data["gui"]
+        assert (gui["x"], gui["y"]) == (123, 234)
+        assert (gui["width"], gui["height"]) == (800, 700)
+        assert gui["monitor_device"]
+    finally:
+        root.destroy()
