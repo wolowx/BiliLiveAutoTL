@@ -145,3 +145,16 @@ def test_load_window_rect_returns_none_without_saved(tmp_path):
     from src.window_placement import load_window_rect
 
     assert load_window_rect(tmp_path / "窗口位置.json", "gui", (930, 930)) is None
+
+
+def test_console_tracker_disabled_by_default(monkeypatch, tmp_path):
+    monkeypatch.delenv("DANMAKUBOT_WINDOW", raising=False)
+    assert start_console_tracker(tmp_path) is None
+
+
+def test_console_tracker_returns_none_without_console(monkeypatch, tmp_path):
+    import src.window_placement as module
+
+    monkeypatch.setenv("DANMAKUBOT_WINDOW", "1")
+    monkeypatch.setattr(module, "get_console_window", lambda: 0)
+    assert module.start_console_tracker(tmp_path) is None

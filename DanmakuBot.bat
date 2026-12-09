@@ -17,6 +17,7 @@ if not exist ".venv\Scripts\python.exe" (
     pause
     exit /b 1
 )
+set DANMAKUBOT_WINDOW=1
 title DanmakuBot
 "%~dp0.venv\Scripts\python.exe" "%~dp0src\main.py"
 if errorlevel 1 pause

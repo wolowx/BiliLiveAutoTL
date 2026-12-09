@@ -64,6 +64,7 @@ from src.translator import (  # noqa: E402
 )
 from src.vad import EnergyVad  # noqa: E402
 from src.watchdog import Watchdog  # noqa: E402
+from src.window_placement import start_console_tracker  # noqa: E402
 
 log = logging.getLogger("autotl.main")
 
@@ -1288,6 +1289,7 @@ async def async_main() -> int:
 
 
 def main() -> int:
+    start_console_tracker(ROOT)
     try:
         return asyncio.run(async_main())
     except KeyboardInterrupt:
