@@ -3900,6 +3900,9 @@ def main() -> None:
         root.geometry("930x930")
     root.minsize(700, 600)
     app = SettingsApp(root, base_dir=ROOT)
+    rect = parse_tk_geometry(root.wm_geometry())
+    if rect is not None:
+        app._last_normal_rect = rect
     root.protocol("WM_DELETE_WINDOW", app.on_close)
     root.mainloop()
 
