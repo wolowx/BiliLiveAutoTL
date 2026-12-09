@@ -14,7 +14,7 @@
 
 ## 非目标
 
-- 不记住最大化/最小化状态（只记普通窗口矩形）。
+- GUI 不记住最大化/最小化状态（只记普通窗口矩形）；CMD 窗口额外记录是否最大化。
 - 不改变日志内容、发送逻辑、设置窗口布局。
 - 不处理 Linux/macOS 的多显示器差异。
 
@@ -46,9 +46,14 @@
     "primary": false,
     "x": 2000, "y": 100, "width": 930, "height": 930
   },
-  "console": { "...": "同上" }
+  "console": {
+    "...": "同上",
+    "maximized": false
+  }
 }
 ```
+
+`maximized` 只由 CMD 窗口写入；为 `true` 时 `x/y/width/height` 保存的是还原后的普通矩形，而不是最大化时带不可见边框的 `GetWindowRect`。
 
 显示器身份用 `szDevice`（如 `\\.\DISPLAY2`）+ 完整矩形 + 工作区 + 主屏标记。恢复时必须设备存在且矩形/工作区一致；否则回退主屏。
 
@@ -57,9 +62,9 @@
 1. 读对应键；没有或损坏 → 保持默认（首次启动），随后开始记录。
 2. 按 `monitor_device` 找显示器；找不到 → 主屏。
 3. 找到但 `monitor_rect`/`monitor_work` 与保存时不同 → 主屏。
-4. 窗口矩形未完整落在该显示器工作区内 → 主屏。
+4. 窗口矩形未完整落在该显示器工作区内时：若仍有 ≥75% 面积与该工作区重叠（最大化窗口的不可见边框），钳制到工作区并保留原显示器；重叠不足 → 主屏。
 5. 回退主屏时：宽高钳制到工作区（保留最小尺寸），居中放置，确保完整可见。
-6. 正常恢复：使用保存的绝对矩形。
+6. 正常恢复：使用保存的绝对矩形；`maximized` 为 `true` 时先摆放普通矩形，再 `ShowWindow(SW_MAXIMIZE)`。
 
 ### GUI
 
@@ -70,9 +75,10 @@
 ### CMD 窗口
 
 - `DanmakuBot.bat` 的 `:run_bot` 设置 `DANMAKUBOT_WINDOW=1`，避免手动 `python src/main.py` 时误移终端。
-- `src/main.py main()` 调用 `start_console_tracker(ROOT)`：
-  - `GetConsoleWindow()` 取 HWND，读取 `console` 键并 `MoveWindow` 恢复。
-  - 后台线程每秒 `GetWindowRect`，矩形变化即保存；最小化时跳过。
+- `src/main.py` 在 `sys.path` 就绪后、导入重模块之前调用 `start_console_tracker(ROOT)`：
+  - `GetConsoleWindow()` 取 HWND，读取 `console` 键并 `MoveWindow` 恢复；保存过最大化时再 `SW_MAXIMIZE`。
+  - 最大化时用 `GetWindowPlacement().rcNormalPosition` 作为保存矩形，避免把不可见边框当成窗口越界。
+  - 后台线程每秒检查矩形与最大化状态，变化即保存；最小化时跳过。
   - `atexit` 再保存一次。
 - 不使用窗口标题查找，避免多实例/标题变化。
 

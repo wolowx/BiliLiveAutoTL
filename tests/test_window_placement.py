@@ -224,3 +224,102 @@ def test_console_tracker_enables_dpi_first(monkeypatch, tmp_path):
     )
     assert module.start_console_tracker(tmp_path, enabled=True) is None
     assert calls == ["dpi", "hwnd"]
+
+
+def test_resolve_keeps_maximized_window_on_its_monitor():
+    """最大化窗口的 GetWindowRect 会比工作区大一圈，不能因此回退主屏。"""
+    data = saved(rect=(1910, -10, 1940, 1060))
+    data["maximized"] = True
+    monitor, rect = resolve_placement(data, [PRIMARY, SECOND], (900, 600))
+    assert monitor is SECOND
+    assert rect == (1920, 0, 1920, 1040)
+
+
+def test_placement_from_rect_records_maximized_flag():
+    data = placement_from_rect(
+        (1920, 0, 1920, 1040), [PRIMARY, SECOND], maximized=True
+    )
+    assert data["maximized"] is True
+    normal = placement_from_rect((1920, 0, 1920, 1040), [PRIMARY, SECOND])
+    assert normal["maximized"] is False
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows only")
+def test_console_tracker_maximizes_after_restore(monkeypatch, tmp_path):
+    import src.window_placement as module
+    from src.window_placement import placement_path
+
+    data = saved(monitor=PRIMARY, rect=(100, 100, 800, 600))
+    data["maximized"] = True
+    save_placement(placement_path(tmp_path), "console", data)
+
+    monkeypatch.setenv("DANMAKUBOT_WINDOW", "1")
+    monkeypatch.setattr(module, "get_console_window", lambda: 123)
+    monkeypatch.setattr(
+        module, "get_window_rect", lambda _hwnd: (100, 100, 800, 600)
+    )
+    monkeypatch.setattr(module, "is_window_minimized", lambda _hwnd: False)
+    monkeypatch.setattr(module, "is_window_maximized", lambda _hwnd: True)
+    monkeypatch.setattr(
+        module, "get_window_normal_rect", lambda _hwnd: (100, 100, 800, 600)
+    )
+    monkeypatch.setattr(module, "enumerate_monitors", lambda: [PRIMARY])
+    monkeypatch.setattr(module, "_save_window", lambda *args, **kwargs: None)
+
+    calls = []
+    monkeypatch.setattr(
+        module,
+        "set_window_rect",
+        lambda hwnd, rect: calls.append(("move", hwnd, rect)) or True,
+    )
+    monkeypatch.setattr(
+        module,
+        "maximize_window",
+        lambda hwnd: calls.append(("maximize", hwnd)) or True,
+    )
+    monkeypatch.setattr(
+        module,
+        "show_window",
+        lambda hwnd, show=True: calls.append(("show", hwnd, show)) or True,
+    )
+
+    module.start_console_tracker(tmp_path, enabled=True)
+
+    assert calls[:2] == [
+        ("move", 123, (100, 100, 800, 600)),
+        ("maximize", 123),
+    ]
+    assert calls[-1] == ("show", 123, True)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows only")
+def test_console_tracker_saves_normal_rect_when_maximized(monkeypatch, tmp_path):
+    import src.window_placement as module
+
+    monkeypatch.setenv("DANMAKUBOT_WINDOW", "1")
+    monkeypatch.setattr(module, "get_console_window", lambda: 123)
+    monkeypatch.setattr(
+        module, "get_window_rect", lambda _hwnd: (2550, -14, 1940, 1040)
+    )
+    monkeypatch.setattr(module, "is_window_minimized", lambda _hwnd: False)
+    monkeypatch.setattr(module, "is_window_maximized", lambda _hwnd: True)
+    monkeypatch.setattr(
+        module, "get_window_normal_rect", lambda _hwnd: (2544, 56, 1940, 1040)
+    )
+    monkeypatch.setattr(module, "enumerate_monitors", lambda: [PRIMARY])
+    monkeypatch.setattr(module, "show_window", lambda *a, **k: True)
+
+    saved_calls = []
+    monkeypatch.setattr(
+        module,
+        "_save_window",
+        lambda path, key, rect, monitors=None, **kwargs: saved_calls.append(
+            (rect, kwargs)
+        ),
+    )
+
+    module.start_console_tracker(tmp_path, enabled=True)
+
+    assert saved_calls
+    assert saved_calls[0][0] == (2544, 56, 1940, 1040)
+    assert saved_calls[0][1].get("maximized") is True

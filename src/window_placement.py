@@ -47,6 +47,19 @@ if os.name == "nt":
             ("szDevice", wintypes.WCHAR * 32),
         ]
 
+    class POINT(ctypes.Structure):
+        _fields_ = [("x", wintypes.LONG), ("y", wintypes.LONG)]
+
+    class WINDOWPLACEMENT(ctypes.Structure):
+        _fields_ = [
+            ("length", wintypes.UINT),
+            ("flags", wintypes.UINT),
+            ("showCmd", wintypes.UINT),
+            ("ptMinPosition", POINT),
+            ("ptMaxPosition", POINT),
+            ("rcNormalPosition", RECT),
+        ]
+
     _MONITORENUMPROC = ctypes.WINFUNCTYPE(
         wintypes.BOOL,
         wintypes.HMONITOR,
@@ -84,6 +97,7 @@ if os.name == "nt":
 else:  # pragma: no cover - 本项目只运行 Windows
     RECT = None
     MONITORINFOEXW = None
+    WINDOWPLACEMENT = None
     _MONITORENUMPROC = None
 
 
@@ -146,6 +160,19 @@ def _contains(outer: tuple[int, int, int, int], inner) -> bool:
         and x + width <= outer[2]
         and y + height <= outer[3]
     )
+
+
+def _overlap_ratio(
+    work: tuple[int, int, int, int], window
+) -> float:
+    """窗口面积中落在工作区内的比例。最大化窗口会略微超出工作区。"""
+    x, y, width, height = window
+    overlap_width = max(0, min(x + width, work[2]) - max(x, work[0]))
+    overlap_height = max(0, min(y + height, work[3]) - max(y, work[1]))
+    area = width * height
+    if area <= 0:
+        return 0.0
+    return (overlap_width * overlap_height) / area
 
 
 def _clamp_to_work(
@@ -243,7 +270,9 @@ def monitor_from_rect(rect, monitors: list[Monitor]) -> Monitor | None:
     return next((m for m in monitors if m.primary), monitors[0])
 
 
-def placement_from_rect(rect, monitors: list[Monitor]) -> dict | None:
+def placement_from_rect(
+    rect, monitors: list[Monitor], *, maximized: bool = False
+) -> dict | None:
     window = _window_tuple(rect)
     if window is None:
         return None
@@ -256,6 +285,7 @@ def placement_from_rect(rect, monitors: list[Monitor]) -> dict | None:
         "monitor_rect": list(monitor.rect),
         "monitor_work": list(monitor.work),
         "primary": monitor.primary,
+        "maximized": bool(maximized),
         "x": x,
         "y": y,
         "width": width,
@@ -304,12 +334,19 @@ def resolve_placement(
         or monitor.rect != saved_rect
         or monitor.work != saved_work
         or window is None
-        or not _contains(monitor.work, window)
     ):
         return primary, _center_in_work(
             _clamp_size(size, primary.work, min_size), primary.work
         )
-    return monitor, window
+    if _contains(monitor.work, window):
+        return monitor, window
+    # 最大化窗口的 GetWindowRect 会比工作区大出不可见的缩放边框，
+    # 只要绝大部分仍在原显示器内，就夹回工作区而不是判定为换了显示器。
+    if _overlap_ratio(monitor.work, window) >= 0.75:
+        return monitor, _clamp_to_work(window, monitor.work, min_size)
+    return primary, _center_in_work(
+        _clamp_size(size, primary.work, min_size), primary.work
+    )
 
 
 def _clamp_size(size, work, min_size):
@@ -486,16 +523,80 @@ def is_window_minimized(hwnd: int) -> bool:
         return False
 
 
+def is_window_maximized(hwnd: int) -> bool:
+    if os.name != "nt" or not hwnd:
+        return False
+    try:
+        return bool(
+            ctypes.windll.user32.IsZoomed(ctypes.c_void_p(hwnd))
+        )
+    except Exception:
+        return False
+
+
+def get_window_normal_rect(hwnd: int):
+    """返回窗口还原后的矩形；最大化时 GetWindowRect 会带不可见边框。"""
+    if os.name != "nt" or not hwnd:
+        return None
+    try:
+        placement = WINDOWPLACEMENT()
+        placement.length = ctypes.sizeof(placement)
+        if not ctypes.windll.user32.GetWindowPlacement(
+            ctypes.c_void_p(hwnd), ctypes.byref(placement)
+        ):
+            return None
+        rect = placement.rcNormalPosition
+        return (
+            rect.left,
+            rect.top,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+        )
+    except Exception:
+        return None
+
+
+def maximize_window(hwnd: int) -> bool:
+    if os.name != "nt" or not hwnd:
+        return False
+    try:
+        return bool(
+            ctypes.windll.user32.ShowWindow(ctypes.c_void_p(hwnd), 3)
+        )
+    except Exception:
+        return False
+
+
 def _save_window(
-    path: Path, key: str, rect, monitors: list[Monitor] | None = None
+    path: Path,
+    key: str,
+    rect,
+    monitors: list[Monitor] | None = None,
+    *,
+    maximized: bool = False,
 ) -> None:
-    placement = placement_from_rect(rect, monitors or enumerate_monitors())
+    placement = placement_from_rect(
+        rect, monitors or enumerate_monitors(), maximized=maximized
+    )
     if placement is None:
         return
     try:
         save_placement(path, key, placement)
     except Exception as exc:
         log.warning("保存窗口位置失败: %s", exc)
+
+
+def _console_save_state(hwnd: int):
+    """返回 (要保存的矩形, 是否最大化)；最大化时用还原矩形。"""
+    rect = get_window_rect(hwnd)
+    if rect is None:
+        return None, False
+    maximized = is_window_maximized(hwnd)
+    if maximized:
+        normal = get_window_normal_rect(hwnd)
+        if normal is not None:
+            rect = normal
+    return rect, maximized
 
 
 def start_console_tracker(
@@ -523,24 +624,46 @@ def start_console_tracker(
         if resolved is not None:
             _monitor, rect = resolved
             if set_window_rect(hwnd, rect):
-                current = rect
-                _save_window(path, "console", rect, monitors)
+                was_maximized = bool(saved.get("maximized"))
+                if was_maximized:
+                    maximize_window(hwnd)
+                current = get_window_rect(hwnd)
+                _save_window(
+                    path,
+                    "console",
+                    rect,
+                    monitors,
+                    maximized=was_maximized,
+                )
     if current is not None and not is_window_minimized(hwnd):
-        _save_window(path, "console", current, monitors)
+        save_rect, maximized = _console_save_state(hwnd)
+        if save_rect is not None:
+            _save_window(
+                path,
+                "console",
+                save_rect,
+                monitors,
+                maximized=maximized,
+            )
     show_window(hwnd, True)
 
     def track() -> None:
-        last = current
+        last = _console_save_state(hwnd)
         while True:
             time.sleep(1.0)
             if is_window_minimized(hwnd):
                 continue
-            rect = get_window_rect(hwnd)
-            if rect is None:
+            state = _console_save_state(hwnd)
+            if state[0] is None:
                 return
-            if rect != last:
-                _save_window(path, "console", rect)
-                last = rect
+            if state != last:
+                _save_window(
+                    path,
+                    "console",
+                    state[0],
+                    maximized=state[1],
+                )
+                last = state
 
     thread = threading.Thread(
         target=track, name="console-window-tracker", daemon=True
@@ -548,9 +671,11 @@ def start_console_tracker(
     thread.start()
 
     def save_final() -> None:
-        rect = get_window_rect(hwnd)
+        rect, maximized = _console_save_state(hwnd)
         if rect is not None:
-            _save_window(path, "console", rect)
+            _save_window(
+                path, "console", rect, maximized=maximized
+            )
 
     atexit.register(save_final)
     return thread
