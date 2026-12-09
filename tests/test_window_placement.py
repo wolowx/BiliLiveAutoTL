@@ -158,3 +158,8 @@ def test_console_tracker_returns_none_without_console(monkeypatch, tmp_path):
     monkeypatch.setenv("DANMAKUBOT_WINDOW", "1")
     monkeypatch.setattr(module, "get_console_window", lambda: 0)
     assert module.start_console_tracker(tmp_path) is None
+
+
+def test_resolve_without_saved_keeps_default():
+    assert resolve_placement(None, [PRIMARY], (930, 930)) is None
+    assert resolve_placement({}, [], (930, 930)) is None
