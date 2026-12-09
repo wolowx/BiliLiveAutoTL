@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
 import json
+import os
+
+import pytest
 
 from src.window_placement import (
     Monitor,
@@ -163,3 +166,46 @@ def test_console_tracker_returns_none_without_console(monkeypatch, tmp_path):
 def test_resolve_without_saved_keeps_default():
     assert resolve_placement(None, [PRIMARY], (930, 930)) is None
     assert resolve_placement({}, [], (930, 930)) is None
+
+
+def test_hidden_console_startup_info_requires_saved(tmp_path):
+    from src.window_placement import hidden_console_startup_info, placement_path
+
+    assert hidden_console_startup_info(tmp_path) is None
+    save_placement(
+        placement_path(tmp_path),
+        "console",
+        saved(monitor=PRIMARY, rect=(100, 100, 800, 600)),
+    )
+    info = hidden_console_startup_info(tmp_path)
+    if os.name != "nt":
+        assert info is None
+    else:
+        assert info is not None
+        assert info.dwFlags & 0x00000001
+        assert info.wShowWindow == 0
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows only")
+def test_console_tracker_shows_window(monkeypatch, tmp_path):
+    import src.window_placement as module
+
+    monkeypatch.setenv("DANMAKUBOT_WINDOW", "1")
+    monkeypatch.setattr(module, "get_console_window", lambda: 123)
+    monkeypatch.setattr(
+        module, "get_window_rect", lambda _hwnd: (100, 100, 800, 600)
+    )
+    monkeypatch.setattr(module, "is_window_minimized", lambda _hwnd: False)
+    monkeypatch.setattr(module, "enumerate_monitors", lambda: [PRIMARY])
+    monkeypatch.setattr(module, "_save_window", lambda *args, **kwargs: None)
+    showed = []
+    monkeypatch.setattr(
+        module,
+        "show_window",
+        lambda hwnd, show=True: showed.append((hwnd, show)) or True,
+    )
+
+    thread = module.start_console_tracker(tmp_path, enabled=True)
+
+    assert thread is not None
+    assert showed == [(123, True)]

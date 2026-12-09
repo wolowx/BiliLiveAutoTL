@@ -2,7 +2,7 @@
 
 - 初次日期：2026-10-19
 - 最近更新：2026-12-06（按已实现版本回填；与代码、git 或 README 不一致时以代码和 git 为准）
-- 状态：已实现并运行；Milestone 0 通过；554 项测试通过；本地分支 `milestone0-api-send`
+- 状态：已实现并运行；Milestone 0 通过；556 项测试通过；本地分支 `milestone0-api-send`
 - 项目目录：`E:\BiliLiveAutoTL`
 - 正式直播间：`https://live.bilibili.com/21399689`（room_id = 21399689）
 - 开发/测试直播间：`https://live.bilibili.com/24481463`（room_id = 24481463）
@@ -583,6 +583,7 @@ data/
 - 恢复时要求设备名存在且显示器矩形/工作区一致；否则回退当前主屏，宽高钳制到工作区并居中。
 - GUI：启动读取 `gui` 键；`<Configure>` 正常状态防抖 500ms 保存，`on_close` 立即保存；最大化/最小化不覆盖最后普通矩形。
 - CMD：`DanmakuBot.bat --run` 设置 `DANMAKUBOT_WINDOW=1`；机器人进程 `GetConsoleWindow` 恢复 `console` 键，后台线程每秒轮询保存。
+- 从设置窗口启动 CMD 时，如果有已保存的 `console` 位置，Popen 使用 `STARTUPINFO` + `SW_HIDE` 先把控制台隐藏；`src/main.py` 在导入重模块之前调用 `start_console_tracker`，恢复并 `ShowWindow` 后再继续启动，避免控制台先出现在旧位置再跳过去。
 - 两个进程写同一 JSON，使用 `msvcrt.locking` + `.tmp`/`os.replace` 做读改写。
 
 ---
@@ -909,7 +910,7 @@ E:\BiliLiveAutoTL\
 │  ├─ python_setup.py           Python 3.12 下载安装
 │  ├─ asr_smoke.py              人工验证 SenseVoice
 │  └─ spike_send_danmaku.py     Milestone 0 发送验证
-├─ tests/                       554 项测试（配置/GUI/热更新/运行快照/ASR/拉流/VAD/翻译/发送等）
+├─ tests/                       556 项测试（配置/GUI/热更新/运行快照/ASR/拉流/VAD/翻译/发送等）
 └─ data/                        运行时生成，gitignore
    ├─ credential.json
    ├─ 翻译方案.json
@@ -930,7 +931,7 @@ E:\BiliLiveAutoTL\
 
 ### 11.1 单元测试
 
-当前 **554 项**测试通过（`.venv\Scripts\python.exe -m pytest -q`），覆盖：
+当前 **556 项**测试通过（`.venv\Scripts\python.exe -m pytest -q`），覆盖：
 
 - 断句：40 字上限、标点优先、括号、两段/三段、空文本、去首尾引号。
 - 配置：缺 Key、缺房间号、非法 URL、默认值、INI 覆盖、旧键迁移。
@@ -1077,4 +1078,4 @@ E:\BiliLiveAutoTL\
 - 试运行模式零发送。
 - 现有两套程序的文件和运行状态没有被修改；不与现有方案同时运行。
 - 连续运行 2 小时无崩溃、无重复、无明显内存增长。
-- 554 项测试通过；README 能让用户独立启动、重新登录、改设置和排查问题。
+- 556 项测试通过；README 能让用户独立启动、重新登录、改设置和排查问题。

@@ -52,6 +52,7 @@ from src.python_runtime import find_python312, python_status  # noqa: E402
 from src.stream_source import ffmpeg_version, resolve_ffmpeg  # noqa: E402
 from src.window_placement import (  # noqa: E402
     enumerate_monitors,
+    hidden_console_startup_info,
     load_window_rect,
     parse_tk_geometry,
     placement_from_rect,
@@ -3816,12 +3817,18 @@ class SettingsApp(ttk.Frame):
             ):
                 return
         try:
-            self.bot_process = subprocess.Popen(
-                ["cmd.exe", "/c", "DanmakuBot.bat", "--run"],
-                cwd=str(self.base_dir),
-                creationflags=getattr(
+            kwargs = {
+                "cwd": str(self.base_dir),
+                "creationflags": getattr(
                     subprocess, "CREATE_NEW_CONSOLE", 0
                 ),
+            }
+            startup = hidden_console_startup_info(self.base_dir)
+            if startup is not None:
+                kwargs["startupinfo"] = startup
+            self.bot_process = subprocess.Popen(
+                ["cmd.exe", "/c", "DanmakuBot.bat", "--run"],
+                **kwargs,
             )
         except OSError as exc:
             messagebox.showerror("启动失败", str(exc), parent=self)

@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import re
+import subprocess
 import threading
 import time
 from contextlib import contextmanager
@@ -431,6 +432,33 @@ def set_window_rect(hwnd: int, rect) -> bool:
         return False
 
 
+def show_window(hwnd: int, show: bool = True) -> bool:
+    if os.name != "nt" or not hwnd:
+        return False
+    try:
+        return bool(
+            ctypes.windll.user32.ShowWindow(
+                ctypes.c_void_p(hwnd), 5 if show else 0
+            )
+        )
+    except Exception:
+        return False
+
+
+def hidden_console_startup_info(base_dir: Path):
+    """有已保存的 CMD 位置时，让新控制台先隐藏，等机器人摆好再显示。"""
+    if os.name != "nt":
+        return None
+    if base_dir is not None:
+        saved = load_placements(placement_path(base_dir)).get("console")
+        if not isinstance(saved, dict):
+            return None
+    info = subprocess.STARTUPINFO()
+    info.dwFlags |= 0x00000001  # STARTF_USESHOWWINDOW
+    info.wShowWindow = 0  # SW_HIDE
+    return info
+
+
 def is_window_minimized(hwnd: int) -> bool:
     if os.name != "nt" or not hwnd:
         return False
@@ -482,6 +510,7 @@ def start_console_tracker(
                 _save_window(path, "console", rect, monitors)
     if current is not None and not is_window_minimized(hwnd):
         _save_window(path, "console", current, monitors)
+    show_window(hwnd, True)
 
     def track() -> None:
         last = current

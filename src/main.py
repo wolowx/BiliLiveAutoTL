@@ -20,6 +20,11 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+# 尽早摆好 CMD 窗口，避免先出现在旧位置再跳过去。
+from src.window_placement import start_console_tracker  # noqa: E402
+
+start_console_tracker(ROOT)
+
 from src.asr_client import AsrClient, AsrError, start_asr_worker  # noqa: E402
 from src.audio_stats import recommend_from_levels  # noqa: E402
 from src.config import ConfigError, load_config  # noqa: E402
@@ -64,7 +69,6 @@ from src.translator import (  # noqa: E402
 )
 from src.vad import EnergyVad  # noqa: E402
 from src.watchdog import Watchdog  # noqa: E402
-from src.window_placement import start_console_tracker  # noqa: E402
 
 log = logging.getLogger("autotl.main")
 
@@ -1289,7 +1293,6 @@ async def async_main() -> int:
 
 
 def main() -> int:
-    start_console_tracker(ROOT)
     try:
         return asyncio.run(async_main())
     except KeyboardInterrupt:
