@@ -8,3 +8,6 @@ __pycache__/
 .pytest_cache/
 *.pyc
 .superpowers/
+build/
+dist/
+wheelhouse/
