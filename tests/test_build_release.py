@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 from pathlib import Path
 
+import pytest
+
 from packaging.build_release import collect_code, copy_python_runtime
 
 
@@ -52,3 +54,18 @@ def test_collect_code_excludes_user_data(tmp_path):
     assert (dest / "21399689术语表.txt").read_text() == "glossary"
     assert not (dest / "data").exists()
     assert not (dest / "config.json").exists()
+
+
+def test_copy_python_runtime_requires_python_exe(tmp_path):
+    src = tmp_path / "python"
+    src.mkdir()
+    with pytest.raises(SystemExit):
+        copy_python_runtime(src, tmp_path / "dest")
+
+
+def test_sha256_file(tmp_path):
+    from packaging.build_release import sha256_file
+
+    path = tmp_path / "x.bin"
+    path.write_bytes(b"hello")
+    assert sha256_file(path).startswith("2cf24dba")

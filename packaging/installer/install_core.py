@@ -216,6 +216,35 @@ def _expand(root: Path, entries) -> list[Path]:
     return found
 
 
+def _remove_path(path: Path) -> None:
+    if path.is_dir():
+        shutil.rmtree(path, ignore_errors=True)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def _remove_entries(root: Path, entries) -> None:
+    for source in _expand(root, entries):
+        _remove_path(source)
+
+
+def cleanup_failed_install(target: Path) -> None:
+    """首次安装失败时删掉本次复制的内容，保留 Inno 卸载器和用户数据。"""
+    target = Path(target)
+    _remove_entries(target, (*CODE_ENTRIES, GLOSSARY_GLOB))
+    for dirname in ("python", "wheelhouse", "installer", ".venv"):
+        path = target / dirname
+        if path.exists():
+            _remove_path(path)
+
+
+def _version_file(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8-sig").strip()
+    except OSError:
+        return ""
+
+
 def _copy_tree(source: Path, dest: Path) -> None:
     source = Path(source)
     dest = Path(dest)
@@ -298,6 +327,18 @@ def copy_payload(
     if not code.is_dir():
         raise InstallerError(f"payload 缺少 code 目录：{code}")
     target.mkdir(parents=True, exist_ok=True)
+
+    _remove_entries(target, CODE_ENTRIES)
+    for dirname in ("wheelhouse", "installer"):
+        path = target / dirname
+        if path.exists():
+            _remove_path(path)
+    src_python_version = _version_file(payload / "python" / "VERSION")
+    dst_python_version = _version_file(target / "python" / "VERSION")
+    if src_python_version and src_python_version != dst_python_version:
+        path = target / "python"
+        if path.exists():
+            _remove_path(path)
 
     for entry in (*CODE_ENTRIES, GLOSSARY_GLOB):
         matches = _expand(code, (entry,))

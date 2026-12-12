@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from packaging.installer.apply import install, recover_interrupted
+from src.lock import SingleInstanceLock
 from packaging.installer.install_core import (
     InstallerError,
     backup_current,
@@ -14,6 +15,7 @@ from packaging.installer.install_core import (
     read_update_marker,
     requirements_hash,
     write_install_marker,
+    validate_target,
     write_update_marker,
 )
 
@@ -102,7 +104,7 @@ def test_install_copies_payload_and_writes_marker(tmp_path):
     )
     assert (target / "install.json").exists()
     assert read_update_marker(target) is None
-    assert any("pip" in " ".join(cmd) for cmd in runner.commands)
+    assert any("--no-index" in cmd for cmd in runner.commands)
 
 
 def test_install_rolls_back_on_dependency_failure(tmp_path):
@@ -178,4 +180,134 @@ def test_install_reinstalls_deps_when_venv_missing(tmp_path):
 
     install(payload, target, runner=runner)
 
-    assert any("pip" in " ".join(cmd) for cmd in runner.commands)
+    assert any("--no-index" in cmd for cmd in runner.commands)
+
+
+def test_install_aborts_before_touching_files_when_locked(tmp_path):
+    payload = make_payload(tmp_path)
+    target = make_installed_target(tmp_path)
+    holder = SingleInstanceLock(target / "data" / "bot.lock")
+    assert holder.acquire() is True
+    try:
+        with pytest.raises(InstallerError, match="正在运行"):
+            install(
+                payload,
+                target,
+                runner=FakeRunner(
+                    target / ".venv" / "Scripts" / "python.exe"
+                ),
+            )
+        assert (target / "src" / "main.py").read_text(
+            encoding="utf-8"
+        ) == "old code"
+    finally:
+        holder.release()
+
+
+def test_first_install_failure_cleans_up_and_allows_retry(tmp_path):
+    payload = make_payload(tmp_path)
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / "unins000.exe").write_bytes(b"u")
+    (target / "_install").mkdir()
+    runner = FakeRunner(
+        target / ".venv" / "Scripts" / "python.exe", fail_on="pip"
+    )
+
+    with pytest.raises(InstallerError):
+        install(payload, target, runner=runner)
+
+    assert not (target / "src").exists()
+    assert not (target / ".venv").exists()
+    assert (target / "unins000.exe").exists()
+    validate_target(target)
+
+
+def test_install_rolls_back_on_smoke_failure(tmp_path):
+    payload = make_payload(tmp_path)
+    target = make_installed_target(tmp_path)
+    runner = FakeRunner(
+        target / ".venv" / "Scripts" / "python.exe",
+        fail_on="bilibili_api",
+    )
+
+    with pytest.raises(InstallerError):
+        install(payload, target, runner=runner)
+
+    assert (target / "src" / "main.py").read_text(
+        encoding="utf-8"
+    ) == "old code"
+    assert (target / "config.json").read_text(encoding="utf-8") == (
+        "old config"
+    )
+    assert read_install_marker(target)["version"] == "1.0.0"
+    assert read_update_marker(target) is None
+
+
+def test_install_skips_pip_when_hash_and_venv_match(tmp_path):
+    payload = make_payload(tmp_path)
+    target = make_installed_target(tmp_path)
+    write_install_marker(
+        target,
+        {
+            "version": "1.0.0",
+            "requirements_hash": requirements_hash(
+                payload / "code" / "requirements.txt"
+            ),
+        },
+    )
+    runner = FakeRunner(target / ".venv" / "Scripts" / "python.exe")
+
+    install(payload, target, runner=runner)
+
+    assert not any("--no-index" in cmd for cmd in runner.commands), runner.commands
+
+
+def test_install_rebuilds_venv_when_python_changes(tmp_path):
+    payload = make_payload(tmp_path)
+    target = make_installed_target(tmp_path)
+    write_install_marker(
+        target,
+        {
+            "version": "1.0.0",
+            "requirements_hash": requirements_hash(
+                payload / "code" / "requirements.txt"
+            ),
+            "python_version": "3.11.0",
+        },
+    )
+    runner = FakeRunner(target / ".venv" / "Scripts" / "python.exe")
+
+    install(payload, target, runner=runner)
+
+    assert any("-m venv" in " ".join(cmd) for cmd in runner.commands)
+    assert any("--no-index" in cmd for cmd in runner.commands)
+
+
+def test_rollback_failure_keeps_update_marker(tmp_path, monkeypatch):
+    import packaging.installer.apply as apply_mod
+
+    payload = make_payload(tmp_path)
+    target = make_installed_target(tmp_path)
+    runner = FakeRunner(
+        target / ".venv" / "Scripts" / "python.exe", fail_on="pip"
+    )
+
+    def fail_restore(*args, **kwargs):
+        raise OSError("locked")
+
+    monkeypatch.setattr(apply_mod.core, "restore_backup", fail_restore)
+    with pytest.raises(InstallerError, match="回滚"):
+        install(payload, target, runner=runner)
+    assert read_update_marker(target) is not None
+
+
+def test_install_supports_chinese_target_path(tmp_path):
+    payload = make_payload(tmp_path)
+    target = tmp_path / "中文 安装目录"
+    runner = FakeRunner(target / ".venv" / "Scripts" / "python.exe")
+
+    marker = install(payload, target, runner=runner)
+
+    assert marker["install_dir"] == str(target)
+    assert (target / "src" / "main.py").exists()

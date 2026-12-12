@@ -401,7 +401,7 @@ class SettingsApp(ttk.Frame):
             bottom, text="检查更新", command=open_release_page
         ).grid(row=0, column=1, padx=(8, 4))
         self.version_label = ttk.Label(
-            bottom, text=version_label(ROOT)
+            bottom, text=version_label(self.base_dir)
         )
         self.version_label.grid(row=0, column=2, padx=(0, 8))
         ttk.Button(

@@ -171,3 +171,55 @@ def test_copy_payload_does_not_overwrite_user_files(tmp_path):
     assert (target / "python" / "python.exe").read_bytes() == b"python"
     assert (target / "wheelhouse" / "x.whl").read_bytes() == b"whl"
     assert (target / "installer" / "installer_gui.py").exists()
+
+
+def test_copy_payload_removes_stale_code_and_wheelhouse(tmp_path):
+    payload = tmp_path / "payload"
+    (payload / "code" / "src").mkdir(parents=True)
+    (payload / "code" / "src" / "new.py").write_text("new", encoding="utf-8")
+    (payload / "wheelhouse").mkdir()
+    (payload / "wheelhouse" / "new.whl").write_bytes(b"new")
+
+    target = tmp_path / "target"
+    (target / "src").mkdir(parents=True)
+    (target / "src" / "old.py").write_text("old", encoding="utf-8")
+    (target / "wheelhouse").mkdir()
+    (target / "wheelhouse" / "old.whl").write_bytes(b"old")
+
+    copy_payload(payload, target)
+
+    assert not (target / "src" / "old.py").exists()
+    assert (target / "src" / "new.py").exists()
+    assert not (target / "wheelhouse" / "old.whl").exists()
+    assert (target / "wheelhouse" / "new.whl").exists()
+
+
+def test_cleanup_failed_install_removes_code_keeps_inno_and_data(tmp_path):
+    from packaging.installer.install_core import cleanup_failed_install
+
+    target = tmp_path / "target"
+    (target / "src").mkdir(parents=True)
+    (target / "src" / "main.py").write_text("x", encoding="utf-8")
+    (target / ".venv" / "Scripts").mkdir(parents=True)
+    (target / ".venv" / "Scripts" / "python.exe").write_bytes(b"v")
+    (target / "python").mkdir()
+    (target / "python" / "python.exe").write_bytes(b"p")
+    (target / "wheelhouse").mkdir()
+    (target / "wheelhouse" / "x.whl").write_bytes(b"w")
+    (target / "installer").mkdir()
+    (target / "installer" / "x.py").write_text("i", encoding="utf-8")
+    (target / "unins000.exe").write_bytes(b"u")
+    (target / "_install").mkdir()
+    (target / "data").mkdir()
+    (target / "data" / "log.txt").write_text("data", encoding="utf-8")
+
+    cleanup_failed_install(target)
+
+    assert not (target / "src").exists()
+    assert not (target / ".venv").exists()
+    assert not (target / "python").exists()
+    assert not (target / "wheelhouse").exists()
+    assert not (target / "installer").exists()
+    assert (target / "unins000.exe").exists()
+    assert (target / "_install").exists()
+    assert (target / "data" / "log.txt").exists()

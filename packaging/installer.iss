@@ -34,7 +34,7 @@ Uninstallable=yes
 Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："; Flags: unchecked
+Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："
 
 [Files]
 Source: "{#PayloadDir}\*"; DestDir: "{app}\_install\{#AppVersion}"; Flags: recursesubdirs createallsubdirs ignoreversion
@@ -42,11 +42,6 @@ Source: "{#PayloadDir}\*"; DestDir: "{app}\_install\{#AppVersion}"; Flags: recur
 [Icons]
 Name: "{userprograms}\BiliLiveAutoTL\BiliLiveAutoTL 设置"; Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: """{app}\tools\settings_gui.py"""; WorkingDir: "{app}"; IconFilename: "{app}\assets\app.ico"
 Name: "{userdesktop}\BiliLiveAutoTL 设置"; Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: """{app}\tools\settings_gui.py"""; WorkingDir: "{app}"; IconFilename: "{app}\assets\app.ico"; Tasks: desktopicon
-
-[Run]
-Filename: "{app}\_install\{#AppVersion}\python\pythonw.exe"; Parameters: """{app}\_install\{#AppVersion}\installer\installer_gui.py"" --payload ""{app}\_install\{#AppVersion}"" --target ""{app}"""; WorkingDir: "{app}"; Flags: waituntilterminated; StatusMsg: "正在安装 BiliLiveAutoTL..."; Check: not WizardSilent
-Filename: "{app}\_install\{#AppVersion}\python\python.exe"; Parameters: """{app}\_install\{#AppVersion}\installer\installer_gui.py"" --payload ""{app}\_install\{#AppVersion}"" --target ""{app}"" --quiet"; WorkingDir: "{app}"; Flags: waituntilterminated runhidden; Check: WizardSilent
-Filename: "{cmd}"; Parameters: "/c rmdir /s /q ""{app}\_install"""; Flags: runhidden waituntilterminated
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\src"
@@ -71,6 +66,14 @@ Type: files; Name: "{app}\components.example.json"
 Type: files; Name: "{app}\update_in_progress.json"
 
 [Code]
+var
+  InstallFailed: Boolean;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := (PageID = wpFinished) and InstallFailed;
+end;
+
 function HasEntries(const Dir: String): Boolean;
 var
   FindRec: TFindRec;
@@ -81,7 +84,9 @@ begin
   if FindFirst(AddBackslash(Dir) + '*', FindRec) then
   try
     repeat
-      if (FindRec.Name <> '.') and (FindRec.Name <> '..') then
+      if (FindRec.Name <> '.') and (FindRec.Name <> '..') and
+         (Pos('unins', Lowercase(FindRec.Name)) <> 1) and
+         (FindRec.Name <> '_install') then
       begin
         Result := True;
         Exit;
@@ -106,6 +111,52 @@ begin
       MsgBox('请选择空目录，或已有的 BiliLiveAutoTL 安装目录。',
              mbError, MB_OK);
       Result := False;
+    end;
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
+  Exe, Params, Marker: String;
+  Content: AnsiString;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    if WizardSilent then
+      Exe := ExpandConstant(
+        '{app}\_install\{#AppVersion}\python\python.exe')
+    else
+      Exe := ExpandConstant(
+        '{app}\_install\{#AppVersion}\python\pythonw.exe');
+    Params :=
+      '"' + ExpandConstant(
+        '{app}\_install\{#AppVersion}\installer\installer_gui.py') +
+      '" --payload "' + ExpandConstant(
+        '{app}\_install\{#AppVersion}') +
+      '" --target "' + ExpandConstant('{app}') + '"';
+    if WizardSilent then
+      Params := Params + ' --quiet';
+    if (not Exec(Exe, Params, ExpandConstant('{app}'),
+                 SW_SHOWNORMAL, ewWaitUntilTerminated, ResultCode)) or
+       (ResultCode <> 0) then
+    begin
+      InstallFailed := True;
+      MsgBox('安装没有完成，请重新运行安装包。', mbError, MB_OK);
+      Abort;
+    end;
+    DelTree(ExpandConstant('{app}\_install'), True, True, True);
+  end;
+  if CurStep = ssDone then
+  begin
+    Marker := ExpandConstant('{app}\install.json');
+    if (not FileExists(Marker)) or
+       (not LoadStringFromFile(Marker, Content)) or
+       (Pos('"version": "{#AppVersion}"', Content) = 0) then
+    begin
+      InstallFailed := True;
+      MsgBox('安装没有完成，请重新运行安装包。', mbError, MB_OK);
+      Abort;
     end;
   end;
 end;

@@ -18,7 +18,10 @@ for _path in (HERE, HERE.parents[1] if len(HERE.parents) > 1 else HERE):
         sys.path.insert(0, str(_path))
 
 from packaging.installer.apply import install  # noqa: E402
-from packaging.installer.asr_step import run_asr  # noqa: E402
+from packaging.installer.asr_step import (  # noqa: E402
+    asr_installed,
+    run_asr,
+)
 
 
 class InstallerApp:
@@ -29,6 +32,9 @@ class InstallerApp:
         self.queue: queue.Queue = queue.Queue()
         self.asr_cancel = threading.Event()
         self.asr_running = False
+        self.installing = True
+        self.exit_code = 0
+        self.close_when_done = False
 
         root.title("BiliLiveAutoTL 安装")
         root.geometry("620x420")
@@ -56,6 +62,7 @@ class InstallerApp:
         )
         self.cancel_button.pack(side="right")
 
+        root.protocol("WM_DELETE_WINDOW", self.on_close)
         root.after(100, self.start_install)
 
     def _append(self, text: str) -> None:
@@ -100,12 +107,21 @@ class InstallerApp:
                     self._on_asr_error(value)
         except queue.Empty:
             pass
-        self.root.after(150, self._poll)
+        try:
+            if self.root.winfo_exists():
+                self.root.after(150, self._poll)
+        except tk.TclError:
+            pass
 
     def _on_install_done(self, marker: dict) -> None:
+        self.installing = False
         self.progress.stop()
         self.status.configure(text=f"安装完成：版本 {marker.get('version')}")
         self._append("机器人文件安装完成。")
+        if asr_installed(self.target):
+            self._append("已保留现有语音识别组件。")
+            self._finish()
+            return
         if messagebox.askyesno(
             "安装语音识别",
             "现在安装语音识别组件吗？\n\n"
@@ -118,6 +134,8 @@ class InstallerApp:
             self._finish()
 
     def _on_install_error(self, exc: Exception) -> None:
+        self.installing = False
+        self.exit_code = 1
         self.progress.stop()
         self.status.configure(text="安装失败")
         messagebox.showerror("安装失败", str(exc), parent=self.root)
@@ -150,6 +168,27 @@ class InstallerApp:
             self.asr_cancel.set()
             self.status.configure(text="正在取消 ASR…")
 
+    def on_close(self) -> None:
+        if self.installing:
+            messagebox.showinfo(
+                "安装进行中",
+                "机器人文件还在安装，请等待完成后再关闭。",
+                parent=self.root,
+            )
+            return
+        if self.asr_running:
+            if not messagebox.askyesno(
+                "取消语音识别",
+                "语音识别仍在安装，取消并关闭窗口吗？",
+                parent=self.root,
+            ):
+                return
+            self.asr_cancel.set()
+            self.close_when_done = True
+            self.status.configure(text="正在取消语音识别…")
+            return
+        self.root.destroy()
+
     def _on_asr_done(self, ok: bool) -> None:
         self.asr_running = False
         self.cancel_button.configure(state="disabled")
@@ -159,12 +198,18 @@ class InstallerApp:
         else:
             self._append("语音识别安装已取消。")
             self.status.configure(text="语音识别未安装")
+        if self.close_when_done:
+            self.root.destroy()
+            return
         self._finish()
 
     def _on_asr_error(self, exc: Exception) -> None:
         self.asr_running = False
         self.cancel_button.configure(state="disabled")
         self._append(f"语音识别安装失败：{exc}")
+        if self.close_when_done:
+            self.root.destroy()
+            return
         messagebox.showwarning(
             "语音识别未完成",
             f"语音识别安装失败：\n{exc}\n\n"
@@ -175,6 +220,9 @@ class InstallerApp:
 
     def _finish(self) -> None:
         self.progress.stop()
+        if self.close_when_done:
+            self.root.destroy()
+            return
         if messagebox.askyesno(
             "安装完成",
             "安装已完成。现在打开设置窗口吗？",
@@ -217,9 +265,9 @@ def main() -> int:
     if args.quiet:
         return run_quiet(Path(args.payload), Path(args.target))
     root = tk.Tk()
-    InstallerApp(root, Path(args.payload), Path(args.target))
+    app = InstallerApp(root, Path(args.payload), Path(args.target))
     root.mainloop()
-    return 0
+    return app.exit_code
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import platform
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -86,7 +87,8 @@ def run_smoke(venv_python: Path, target: Path, runner) -> None:
         [
             str(venv_python),
             "-c",
-            "import bilibili_api, httpx, openai",
+            "import bilibili_api, httpx, openai, src.config; "
+            "import json; json.load(open('config.json', encoding='utf-8'))",
         ],
         runner,
         cwd=target,
@@ -154,6 +156,14 @@ def install(
         core.copy_payload(payload, target, keep_existing=True)
 
         venv_dir = target / ".venv"
+        current_python = platform.python_version()
+        python_changed = (
+            old is not None
+            and str(old.get("python_version") or "")
+            not in ("", current_python)
+        )
+        if python_changed:
+            shutil.rmtree(venv_dir, ignore_errors=True)
         if os.name == "nt":
             venv_python_path = venv_dir / "Scripts" / "python.exe"
         else:
@@ -165,6 +175,7 @@ def install(
             old is None
             or old.get("requirements_hash") != requirement_hash
             or not venv_existed
+            or python_changed
         )
         if needs_deps:
             notify("安装依赖")
@@ -194,12 +205,28 @@ def install(
         core.clear_update_marker(target)
         return marker
     except Exception as exc:
+        restored = False
+        restore_error = None
         if backup is not None:
             try:
                 core.restore_backup(target, backup)
-            except Exception:
-                pass
-        core.clear_update_marker(target)
+                restored = True
+            except Exception as restore_exc:
+                restore_error = restore_exc
+        else:
+            try:
+                core.cleanup_failed_install(target)
+                restored = True
+            except Exception as cleanup_exc:
+                restore_error = cleanup_exc
+        if restored:
+            core.clear_update_marker(target)
+        if restore_error is not None:
+            location = backup if backup is not None else target
+            raise core.InstallerError(
+                f"安装失败，且回滚/清理未完成：{restore_error}\n"
+                f"备份位置：{location}"
+            ) from exc
         if isinstance(exc, core.InstallerError):
             raise
         raise core.InstallerError(f"安装失败：{exc}") from exc

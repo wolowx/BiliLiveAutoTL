@@ -138,6 +138,7 @@ app.ico
   4. 用 `pip download --only-binary --platform win_amd64 --python-version 312` 生成 `wheelhouse`
   5. 调用 Inno Setup 编译 `packaging\installer.iss`
   6. 输出 `dist\BiliLiveAutoTL-Setup-<version>.exe` 和 SHA256
+- 构建前先运行完整测试；wheelhouse 必须由与自带 Python 相同版本的构建解释器生成；输出 Setup.exe 同时写 `.sha256`。
 - 可在 GitHub Actions 的 Windows runner 上执行，也可本地构建后上传 Release。
 - 构建脚本预留 `signtool` 开关；当前没有证书，默认不签名。
 
@@ -194,7 +195,7 @@ app.ico
 ### ASR 取消与跳过
 
 - ASR 安装可跳过；安装器继续完成机器人安装。
-- 取消或失败时终止 ASR 子进程，删除未完成的 `data\asr-venv` 和模型目录，避免组件页误判为已安装。
+- 取消或失败时终止 ASR 子进程；只删除本次新建的 `data\asr-venv`、模型和 `data\runtime\asr.json`。更新前已存在的 ASR 运行时和模型保留，不能因为一次失败或取消破坏现有 ASR。
 - 之后可在设置窗口“组件”页重新安装。
 
 ### 更新提示

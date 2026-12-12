@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import shutil
 import subprocess
@@ -76,21 +77,36 @@ def copy_python_runtime(src: Path, dest: Path) -> None:
         shutil.copytree(
             tcl, dest / "tcl", dirs_exist_ok=True, ignore=_IGNORE
         )
+    if not (dest / "python.exe").is_file():
+        raise SystemExit(f"Python 运行时缺少 python.exe：{src}")
 
 
 def _seed_glossary(root: Path) -> bytes | None:
-    """优先用 git HEAD 的种子，避免把用户未提交的本地术语表打进安装包。"""
+    """git 仓库只用 HEAD 的种子，绝不把用户未提交的本地术语表打进安装包。"""
+    root = Path(root)
     try:
-        result = subprocess.run(
-            ["git", "-C", str(root), "show", f"HEAD:{SEED_GLOSSARY}"],
+        repo = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "--is-inside-work-tree"],
             capture_output=True,
+            text=True,
             check=True,
         )
-        if result.returncode == 0 and result.stdout:
-            return result.stdout
+        is_repo = repo.stdout.strip().lower() == "true"
     except Exception:
-        pass
-    seed = Path(root) / SEED_GLOSSARY
+        is_repo = False
+    if is_repo:
+        try:
+            result = subprocess.run(
+                ["git", "-C", str(root), "show", f"HEAD:{SEED_GLOSSARY}"],
+                capture_output=True,
+                check=True,
+            )
+            if result.returncode == 0 and result.stdout:
+                return result.stdout
+        except Exception:
+            pass
+        return None
+    seed = root / SEED_GLOSSARY
     if seed.is_file():
         return seed.read_bytes()
     return None
@@ -129,6 +145,14 @@ def build_wheelhouse(
     )
 
 
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def find_iscc() -> Path | None:
     env = str(os.environ.get("ISCC") or "").strip()
     if env and Path(env).is_file():
@@ -163,8 +187,37 @@ def build(
         shutil.rmtree(payload)
     payload.mkdir(parents=True)
     collect_code(ROOT, payload / "code")
+    (payload / "code" / "VERSION").write_text(
+        version + "\n", encoding="utf-8"
+    )
     copy_python_runtime(
         python_dir or DEFAULT_PYTHON, payload / "python"
+    )
+    python_exe = payload / "python" / "python.exe"
+    version_result = subprocess.run(
+        [
+            str(python_exe),
+            "-c",
+            "import sys; print("
+            "f'{sys.version_info.major}.{sys.version_info.minor}."
+            "{sys.version_info.micro}')",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    runtime_version = version_result.stdout.strip()
+    build_version = (
+        f"{sys.version_info.major}.{sys.version_info.minor}."
+        f"{sys.version_info.micro}"
+    )
+    if runtime_version != build_version:
+        raise SystemExit(
+            f"构建 Python（{build_version}）与自带 Python"
+            f"（{runtime_version}）版本不一致"
+        )
+    (payload / "python" / "VERSION").write_text(
+        runtime_version + "\n", encoding="utf-8"
     )
     if not skip_wheelhouse:
         build_wheelhouse(
@@ -172,6 +225,8 @@ def build(
             ROOT / "requirements.txt",
             payload / "wheelhouse",
         )
+        if not any((payload / "wheelhouse").iterdir()):
+            raise SystemExit("wheelhouse 为空，无法离线安装依赖")
 
     installer = payload / "installer"
     installer.mkdir(parents=True)
@@ -203,6 +258,12 @@ def build(
             cwd=str(ROOT),
             check=True,
         )
+        setup = DIST / f"BiliLiveAutoTL-Setup-{version}.exe"
+        if setup.is_file():
+            (setup.with_name(setup.name + ".sha256")).write_text(
+                f"{sha256_file(setup)}  {setup.name}\n",
+                encoding="utf-8",
+            )
     return payload
 
 
@@ -212,7 +273,14 @@ def main() -> int:
     parser.add_argument("--python-dir")
     parser.add_argument("--no-wheelhouse", action="store_true")
     parser.add_argument("--no-inno", action="store_true")
+    parser.add_argument("--skip-tests", action="store_true")
     args = parser.parse_args()
+    if not args.skip_tests:
+        subprocess.run(
+            [sys.executable, "-m", "pytest", "-q"],
+            cwd=str(ROOT),
+            check=True,
+        )
     payload = build(
         version=args.version,
         python_dir=Path(args.python_dir) if args.python_dir else None,

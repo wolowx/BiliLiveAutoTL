@@ -3,29 +3,82 @@
 
 from __future__ import annotations
 
+import os
+import queue
 import shutil
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 from packaging.installer.install_core import InstallerError
 
+ASR_VENV = Path("data") / "asr-venv"
 MODEL_RELATIVE = Path("data") / "models" / "iic--SenseVoiceSmall"
+STATE_RELATIVE = Path("data") / "runtime" / "asr.json"
 
 
-def cleanup_partial(target: Path) -> None:
+def _paths(target: Path) -> tuple[Path, ...]:
     target = Path(target)
-    for path in (
-        target / "data" / "asr-venv",
+    return (
+        target / ASR_VENV,
         target / MODEL_RELATIVE,
-        target / "data" / "asr.json",
-    ):
+        target / STATE_RELATIVE,
+    )
+
+
+def asr_installed(target: Path) -> bool:
+    target = Path(target)
+    if os.name == "nt":
+        python = target / ASR_VENV / "Scripts" / "python.exe"
+    else:
+        python = target / ASR_VENV / "bin" / "python"
+    return python.is_file() and (target / MODEL_RELATIVE).is_dir()
+
+
+def _remove(path: Path) -> None:
+    for _ in range(10):
         try:
             if path.is_dir():
                 shutil.rmtree(path)
             else:
                 path.unlink(missing_ok=True)
+            return
         except OSError:
+            time.sleep(0.2)
+
+
+def cleanup_partial(target: Path, preserve=()) -> None:
+    """删除本次新产生的半成品；preserve 里的已有目录保持不动。"""
+    preserved = {Path(item) for item in preserve}
+    for path in _paths(target):
+        if path in preserved:
+            continue
+        _remove(path)
+
+
+def _terminate_tree(proc) -> None:
+    if os.name == "nt":
+        subprocess.run(
+            ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+            capture_output=True,
+            check=False,
+        )
+    else:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+    try:
+        proc.wait(timeout=10)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        try:
+            proc.wait(timeout=5)
+        except Exception:
             pass
 
 
@@ -40,23 +93,27 @@ def _run_stream(cmd, target, on_line, cancel, popen) -> bool:
         errors="replace",
         bufsize=1,
     )
-    try:
-        for line in proc.stdout or []:
-            if cancel.is_set():
-                proc.terminate()
-                try:
-                    proc.wait(timeout=10)
-                except Exception:
-                    proc.kill()
-                    proc.wait()
-                return False
-            on_line(line.rstrip())
-    finally:
-        if proc.stdout is not None:
-            try:
-                proc.stdout.close()
-            except OSError:
-                pass
+    lines: queue.Queue = queue.Queue()
+
+    def reader() -> None:
+        try:
+            for line in proc.stdout or []:
+                lines.put(line)
+        finally:
+            lines.put(None)
+
+    threading.Thread(target=reader, daemon=True).start()
+    while True:
+        if cancel.is_set():
+            _terminate_tree(proc)
+            return False
+        try:
+            line = lines.get(timeout=0.2)
+        except queue.Empty:
+            continue
+        if line is None:
+            break
+        on_line(line.rstrip())
     if proc.wait() != 0:
         raise InstallerError(f"ASR 安装失败（code={proc.returncode}）")
     return True
@@ -73,8 +130,9 @@ def run_asr(
     python = Path(python)
     if cancel is None:
         cancel = threading.Event()
+    preserve = {path for path in _paths(target) if path.exists()}
     if cancel.is_set():
-        cleanup_partial(target)
+        cleanup_partial(target, preserve)
         return False
 
     commands = [
@@ -96,12 +154,12 @@ def run_asr(
     try:
         for cmd in commands:
             if not _run_stream(cmd, target, on_line, cancel, popen):
-                cleanup_partial(target)
+                cleanup_partial(target, preserve)
                 return False
     except InstallerError:
-        cleanup_partial(target)
+        cleanup_partial(target, preserve)
         raise
     except Exception as exc:
-        cleanup_partial(target)
+        cleanup_partial(target, preserve)
         raise InstallerError(f"ASR 安装失败：{exc}") from exc
     return True
