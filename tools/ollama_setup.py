@@ -121,11 +121,7 @@ def cmd_pull(args) -> int:
         ollama_exe=exe,
         models_dir=models_dir,
         catalog=catalog,
-        progress=lambda done: print(
-            f"\r已下载 {done / (1024 * 1024):.1f} MB",
-            end="",
-            flush=True,
-        ),
+        on_stats=_print_stats,
     )
     print()
     update_config_ollama(

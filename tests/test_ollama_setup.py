@@ -279,11 +279,13 @@ def test_ensure_model_uses_modelscope_and_ollama_create(tmp_path):
         catalog=catalog,
         runner=runner,
         downloader=downloader,
+        on_stats=lambda done, total, speed, eta: None,
     )
 
     assert model == "hunyuan-mt-7b:q5_k_m"
     assert "modelscope.cn" in downloads[0][0]
     assert downloads[0][1]["connections"] == 4
+    assert callable(downloads[0][1]["on_stats"])
     assert calls[0][0][:3] == [
         "ollama.exe",
         "create",

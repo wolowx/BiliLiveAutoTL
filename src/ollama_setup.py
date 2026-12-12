@@ -341,6 +341,7 @@ def ensure_model(
     runner=subprocess.run,
     downloader=None,
     progress=None,
+    on_stats=None,
 ) -> str:
     """有 ModelScope GGUF 配置时下载并 ollama create，否则回退 ollama pull。"""
     models_dir = Path(models_dir)
@@ -367,6 +368,7 @@ def ensure_model(
         connections=4,
         resume=True,
         progress=progress,
+        on_stats=on_stats,
     )
 
     modelfile = models_dir / "modelfiles" / (
