@@ -33,18 +33,18 @@ def prepare(tmp_path: Path, ini_text: str | None = None) -> Path:
 
 def test_loads_defaults(tmp_path):
     cfg = load_config(prepare(tmp_path))
-    assert cfg["room_id"] == 21399689
-    assert cfg["danmaku"]["send_interval_min_seconds"] == 2.0
-    assert cfg["danmaku"]["send_interval_max_seconds"] == 3.0
-    assert cfg["danmaku"]["prefix"] == "【"
-    assert cfg["danmaku"]["suffix"] == "】"
+    assert cfg["room_id"] == 24481463
+    assert cfg["danmaku"]["send_interval_min_seconds"] == 1.0
+    assert cfg["danmaku"]["send_interval_max_seconds"] == 2.0
+    assert cfg["danmaku"]["prefix"] == "『"
+    assert cfg["danmaku"]["suffix"] == "』"
     assert cfg["danmaku"]["repeat_guard_enabled"] is True
     assert cfg["danmaku"]["repeat_guard_min_length"] == 6
     assert cfg["danmaku"]["repeat_guard_max_consecutive"] == 2
     assert cfg["danmaku"]["repeat_guard_reset_after"] == 3
     assert cfg["dry_run"] is True
     assert cfg["preload_asr"] is False
-    assert cfg["keep_waiting"] is False
+    assert cfg["keep_waiting"] is True
     assert cfg["components"]["check_on_startup"] is True
     assert cfg["components"]["ffmpeg"]["auto_check"] is True
     assert cfg["translation"]["api_key"] == "sk-test"
@@ -103,7 +103,7 @@ def test_unknown_ini_key_is_ignored_with_warning(tmp_path, caplog):
 """
     with caplog.at_level(logging.WARNING):
         cfg = load_config(prepare(tmp_path, ini))
-    assert cfg["danmaku"]["send_interval_min_seconds"] == 2.0
+    assert cfg["danmaku"]["send_interval_min_seconds"] == 1.0
     assert "未知项" in caplog.text
 
 
@@ -239,11 +239,11 @@ def test_room_url_mismatch_warns_and_keeps_room_id(tmp_path, caplog):
 def test_user_ini_override_logs_warning(tmp_path, caplog):
     ini = """
 [运行]
-直播间号 = 24481463
+直播间号 = 12345678
 """
     with caplog.at_level(logging.WARNING):
         cfg = load_config(prepare(tmp_path, ini))
-    assert cfg["room_id"] == 24481463
+    assert cfg["room_id"] == 12345678
     assert "覆盖" in caplog.text
     assert "以后请直接改" not in caplog.text
 
@@ -543,7 +543,7 @@ def test_glossary_is_appended_to_prompt(tmp_path):
 提示词 = 基础提示词
 """
     prepare(tmp_path, ini)
-    (tmp_path / "21399689术语表.txt").write_text(
+    (tmp_path / "24481463术语表.txt").write_text(
         "# 注释\nミラ Milu\nnicemenber 感谢舰长\n"
         "シャドウブリンガー => 暗影之逆焰\n",
         encoding="utf-8",
@@ -564,7 +564,7 @@ def test_legacy_energy_threshold_is_ignored_with_warning(tmp_path, caplog):
 """
     with caplog.at_level(logging.WARNING):
         cfg = load_config(prepare(tmp_path, ini))
-    assert cfg["vad"]["energy_threshold"] == pytest.approx(0.05)
+    assert cfg["vad"]["energy_threshold"] == pytest.approx(0.10)
     assert "已改名" in caplog.text
 
 

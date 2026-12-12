@@ -321,7 +321,7 @@ class SettingsApp(ttk.Frame):
         self.var_gain_db = tk.StringVar(
             value=_fmt_number(DEFAULTS["audio"]["gain_db"])
         )
-        self.var_probe_seconds = tk.StringVar(value="60")
+        self.var_probe_seconds = tk.StringVar(value="300")
         self.var_vad_mode = tk.StringVar(value=_MODE_ADAPTIVE)
         self.var_margin_db = tk.StringVar(
             value=_fmt_number(DEFAULTS["vad"]["noise_margin_db"])
@@ -812,7 +812,7 @@ class SettingsApp(ttk.Frame):
         self.measure_button.pack(side="left", padx=(12, 0))
         _hint_label(
             audio_frame,
-            "机器人未运行时默认录 60 秒，可改 10~300 秒。时间越长越稳。\n"
+            "机器人未运行时默认录 300 秒，可改 10~300 秒。时间越长越稳。\n"
             "机器人正在运行时直接读取最近 60 秒实时统计，立即出结果，"
             "不重新录制，也不会中断翻译。",
         ).grid(row=3, column=0, columnspan=3, sticky="ew", pady=(4, 0))

@@ -47,21 +47,21 @@ def test_settings_app_loads_example_files(tmp_path):
     root.withdraw()
     try:
         app = SettingsApp(root, base_dir=tmp_path)
-        assert app.var_room.get() == "21399689"
+        assert app.var_room.get() == "24481463"
         assert app.var_dry.get() is True
         assert app.var_preload_asr.get() is False
-        assert app.var_stay_after_live.get() is False
-        assert app.var_wait_minutes.get() == "120"
-        assert app.var_poll_seconds.get() == "30"
-        assert app.var_energy.get() == "5"
-        assert app.var_gain_db.get() == "0"
+        assert app.var_stay_after_live.get() is True
+        assert app.var_wait_minutes.get() == "1440"
+        assert app.var_poll_seconds.get() == "20"
+        assert app.var_energy.get() == "10"
+        assert app.var_gain_db.get() == "6"
         assert app.var_vad_mode.get() == gui_mod._MODE_ADAPTIVE
-        assert app.var_margin_db.get() == "5"
+        assert app.var_margin_db.get() == "6"
         assert app.var_floor_dbfs.get() == "-55"
-        assert app.var_max_speech.get() == "9"
+        assert app.var_max_speech.get() == "8"
         assert app.var_silence.get() == "0.8"
-        assert app.var_probe_seconds.get() == "60"
-        assert app.var_context.get() == "3"
+        assert app.var_probe_seconds.get() == "300"
+        assert app.var_context.get() == "10"
         assert app.var_temperature.get() == "0.3"
         assert app.var_api_base.get() == "https://api.deepseek.com"
         assert app.var_scheme.get() == "DeepSeek"
@@ -189,11 +189,11 @@ def test_change_hint_distinguishes_hot_and_restart(
         app._update_change_hint()
         assert "点保存后生效" in app.status.cget("text")
 
-        app.var_room.set("24481463")
+        app.var_room.set("21399689")
         app._update_change_hint()
         assert "需关闭机器人重启生效" in app.status.cget("text")
 
-        app.var_room.set("21399689")
+        app.var_room.set("24481463")
         app._update_change_hint()
         assert "点保存后生效" in app.status.cget("text")
 
@@ -385,7 +385,7 @@ def test_settings_app_switch_scheme_switches_all_fields(tmp_path):
         assert app._scheme_type_value() == "ollama"
         assert app.var_api_base.get() == "http://127.0.0.1:11434/v1"
         assert app.var_model.get() == "hunyuan-mt-7b:q5_k_m"
-        assert app.var_context.get() == "3"
+        assert app.var_context.get() == "13"
         assert "disabled" not in app.temperature_spin.state()
         assert "disabled" in app.show_key_check.state()
         assert "disabled" in app.clear_key_button.state()
@@ -395,7 +395,7 @@ def test_settings_app_switch_scheme_switches_all_fields(tmp_path):
         app.var_temperature.set("0.2")
         app.var_scheme.set("DeepSeek")
         app._on_scheme_selected()
-        assert app.var_context.get() == "3"
+        assert app.var_context.get() == "10"
         assert app.var_temperature.get() == "0.3"
         app.var_scheme.set("本地 Hunyuan")
         app._on_scheme_selected()
@@ -719,7 +719,6 @@ def test_settings_app_room_combo_lists_history_and_glossaries(tmp_path):
     try:
         app = SettingsApp(root, base_dir=tmp_path)
         values = list(app.room_combo.cget("values"))
-        assert "21399689" in values
         assert "24481463" in values
         assert "22748536" in values
     finally:
@@ -728,10 +727,10 @@ def test_settings_app_room_combo_lists_history_and_glossaries(tmp_path):
 
 def test_settings_app_switching_room_auto_loads_glossary(tmp_path):
     prepare(tmp_path)
-    (tmp_path / "21399689术语表.txt").write_text(
+    (tmp_path / "24481463术语表.txt").write_text(
         "旧房间 => 旧", encoding="utf-8"
     )
-    (tmp_path / "24481463术语表.txt").write_text(
+    (tmp_path / "21399689术语表.txt").write_text(
         "新房间 => 新", encoding="utf-8"
     )
     try:
@@ -745,14 +744,14 @@ def test_settings_app_switching_room_auto_loads_glossary(tmp_path):
 
         app.glossary_text.delete("1.0", "end")
         app.glossary_text.insert("1.0", "旧房间 => 改过")
-        app.var_room.set("24481463")
-        app._apply_room_change()
-        assert app.glossary_room_id == 24481463
-        assert app.glossary_text.get("1.0", "end-1c") == "新房间 => 新"
-
         app.var_room.set("21399689")
         app._apply_room_change()
         assert app.glossary_room_id == 21399689
+        assert app.glossary_text.get("1.0", "end-1c") == "新房间 => 新"
+
+        app.var_room.set("24481463")
+        app._apply_room_change()
+        assert app.glossary_room_id == 24481463
         assert app.glossary_text.get("1.0", "end-1c") == "旧房间 => 改过"
     finally:
         root.destroy()
@@ -765,7 +764,7 @@ def test_settings_app_switching_room_loads_audio_profile(tmp_path):
     (data_dir / "音频配置.json").write_text(
         json.dumps(
             {
-                "24481463": {
+                "21399689": {
                     "gain_db": 12,
                     "vad_mode": "fixed",
                     "noise_margin_db": 7,
@@ -783,8 +782,8 @@ def test_settings_app_switching_room_loads_audio_profile(tmp_path):
     root.withdraw()
     try:
         app = SettingsApp(root, base_dir=tmp_path)
-        assert app.var_gain_db.get() == "0"
-        app.var_room.set("24481463")
+        assert app.var_gain_db.get() == "6"
+        app.var_room.set("21399689")
         app._apply_room_change()
         assert app.var_gain_db.get() == "12"
         assert app.var_vad_mode.get() == gui_mod._MODE_FIXED
@@ -792,11 +791,11 @@ def test_settings_app_switching_room_loads_audio_profile(tmp_path):
         assert app.var_floor_dbfs.get() == "-50"
         assert "音频配置" in app.status.cget("text")
 
-        app.var_room.set("21399689")
+        app.var_room.set("24481463")
         app._apply_room_change()
-        assert app.var_gain_db.get() == "0"
+        assert app.var_gain_db.get() == "6"
         assert app.var_vad_mode.get() == gui_mod._MODE_ADAPTIVE
-        assert app.var_margin_db.get() == "5"
+        assert app.var_margin_db.get() == "6"
     finally:
         root.destroy()
 
@@ -1041,11 +1040,11 @@ def test_settings_app_applies_probe_result(tmp_path):
     root.withdraw()
     try:
         app = SettingsApp(root, base_dir=tmp_path)
-        app.var_room.set("21399689")
+        app.var_room.set("24481463")
         app._apply_probe_result(
             {
                 "ok": True,
-                "room_id": 21399689,
+                "room_id": 24481463,
                 "seconds": 60.0,
                 "percentiles_dbfs": {"20": -30, "90": -12},
                 "noise_floor_dbfs": -30,
@@ -1075,7 +1074,7 @@ def test_settings_app_reads_live_audio_status(tmp_path):
         json.dumps(
             {
                 "ok": True,
-                "room_id": 21399689,
+                "room_id": 24481463,
                 "timestamp": time.time(),
                 "seconds": 60.0,
                 "percentiles_dbfs": {"20": -30, "90": -12},
@@ -1152,7 +1151,7 @@ def test_settings_app_live_audio_rejects_other_room(tmp_path, monkeypatch):
         app._measure_live_audio()
         assert calls
         assert "另一个房间" in str(calls[0])
-        assert app.var_gain_db.get() == "0"
+        assert app.var_gain_db.get() == "6"
     finally:
         root.destroy()
 
@@ -1165,7 +1164,7 @@ def test_settings_app_live_audio_label_uses_actual_seconds(tmp_path):
         json.dumps(
             {
                 "ok": True,
-                "room_id": 21399689,
+                "room_id": 24481463,
                 "timestamp": time.time(),
                 "seconds": 30.0,
                 "percentiles_dbfs": {"20": -30, "90": -12},
@@ -1206,7 +1205,7 @@ def test_settings_app_live_audio_requires_enough_samples(
         json.dumps(
             {
                 "ok": True,
-                "room_id": 21399689,
+                "room_id": 24481463,
                 "timestamp": time.time(),
                 "seconds": 1.0,
                 "percentiles_dbfs": {"20": -50, "90": -40},
@@ -1236,7 +1235,7 @@ def test_settings_app_live_audio_requires_enough_samples(
         app = SettingsApp(root, base_dir=tmp_path)
         app._measure_live_audio()
         assert calls
-        assert app.var_gain_db.get() == "0"
+        assert app.var_gain_db.get() == "6"
     finally:
         root.destroy()
 
@@ -1487,7 +1486,7 @@ def test_open_while_bot_running_shows_effective_gain(
         json.dumps(
             {
                 "version": 2,
-                "values": {"room_id": 21399689, "gain_db": 2},
+                "values": {"room_id": 24481463, "gain_db": 2},
             },
             ensure_ascii=False,
         ),
@@ -1514,11 +1513,11 @@ def test_open_while_bot_running_shows_effective_gain(
         app.var_margin_db.set("12")
         app.save(quiet=True)
         ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
-        assert "音量增益 = 0" in ini_text
+        assert "音量增益 = 6" in ini_text
         profiles = json.loads(
             (tmp_path / "data" / "音频配置.json").read_text(encoding="utf-8")
         )
-        assert profiles["21399689"]["gain_db"] == 0
+        assert profiles["24481463"]["gain_db"] == 6
         assert app.var_gain_db.get() == "2"
 
         # 明确改增益时以界面为准。
@@ -1552,7 +1551,7 @@ def test_running_gain_ignored_for_other_room(monkeypatch, tmp_path):
     root.withdraw()
     try:
         app = SettingsApp(root, base_dir=tmp_path)
-        assert app.var_gain_db.get() == "0"
+        assert app.var_gain_db.get() == "6"
     finally:
         root.destroy()
 
@@ -1569,7 +1568,7 @@ def test_running_gain_falls_back_to_live_audio_status(
         json.dumps(
             {
                 "ok": True,
-                "room_id": 21399689,
+                "room_id": 24481463,
                 "timestamp": time.time(),
                 "current": {"gain_db": 2.0},
             },
@@ -1594,7 +1593,7 @@ def test_running_gain_falls_back_to_live_audio_status(
         json.dumps(
             {
                 "ok": True,
-                "room_id": 21399689,
+                "room_id": 24481463,
                 "timestamp": time.time() - 60,
                 "current": {"gain_db": 2.0},
             },
@@ -1609,7 +1608,7 @@ def test_running_gain_falls_back_to_live_audio_status(
     root.withdraw()
     try:
         app = SettingsApp(root, base_dir=tmp_path)
-        assert app.var_gain_db.get() == "0"
+        assert app.var_gain_db.get() == "6"
     finally:
         root.destroy()
 
@@ -1625,7 +1624,7 @@ def test_running_snapshot_shows_effective_values_and_preserves_pending(
             {
                 "version": 2,
                 "values": {
-                    "room_id": 21399689,
+                    "room_id": 24481463,
                     "preload_asr": True,
                     "gain_db": 2,
                     "translation": {
@@ -1676,7 +1675,7 @@ def test_running_snapshot_shows_effective_values_and_preserves_pending(
         # 不改这些字段直接保存：文件里待重启的目标值保持不变。
         app.save(quiet=True)
         ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
-        assert "音量增益 = 0" in ini_text
+        assert "音量增益 = 6" in ini_text
         assert "提前预加载模型 = 否" in ini_text
         assert "翻译方案 = DeepSeek" in ini_text
         prompt_file = tmp_path / "提示词.txt"
@@ -1718,7 +1717,7 @@ def test_switching_scheme_leaves_running_view(monkeypatch, tmp_path):
             {
                 "version": 2,
                 "values": {
-                    "room_id": 21399689,
+                    "room_id": 24481463,
                     "preload_asr": True,
                     "gain_db": 2,
                     "translation": {
@@ -1761,7 +1760,7 @@ def test_switching_scheme_leaves_running_view(monkeypatch, tmp_path):
         app.var_scheme.set("Gemini")
         app._on_scheme_selected()
         # 换方案时回到文件里的目标值，而不是运行值。
-        assert app.var_gain_db.get() == "0"
+        assert app.var_gain_db.get() == "6"
         assert app.var_preload_asr.get() is False
         assert app.var_model.get() == "gemini-3.5-flash"
         app.save(quiet=True)
