@@ -1,0 +1,209 @@
+# -*- coding: utf-8 -*-
+"""安装器助手：复制 payload、创建 venv、可选安装 ASR。"""
+
+from __future__ import annotations
+
+import argparse
+import queue
+import subprocess
+import sys
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import messagebox, ttk
+
+HERE = Path(__file__).resolve().parent
+for _path in (HERE, HERE.parents[1] if len(HERE.parents) > 1 else HERE):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
+
+from packaging.installer.apply import install  # noqa: E402
+from packaging.installer.asr_step import run_asr  # noqa: E402
+
+
+class InstallerApp:
+    def __init__(self, root: tk.Tk, payload: Path, target: Path):
+        self.root = root
+        self.payload = Path(payload)
+        self.target = Path(target)
+        self.queue: queue.Queue = queue.Queue()
+        self.asr_cancel = threading.Event()
+        self.asr_running = False
+
+        root.title("BiliLiveAutoTL 安装")
+        root.geometry("620x420")
+        root.minsize(520, 360)
+
+        frame = ttk.Frame(root, padding=14)
+        frame.pack(fill="both", expand=True)
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(2, weight=1)
+
+        self.status = ttk.Label(frame, text="准备安装…")
+        self.status.grid(row=0, column=0, sticky="w")
+        self.progress = ttk.Progressbar(frame, mode="indeterminate")
+        self.progress.grid(row=1, column=0, sticky="ew", pady=8)
+        self.progress.start(12)
+
+        self.log = tk.Text(frame, height=14, state="disabled", wrap="word")
+        self.log.grid(row=2, column=0, sticky="nsew")
+
+        buttons = ttk.Frame(frame)
+        buttons.grid(row=3, column=0, sticky="e", pady=(10, 0))
+        self.cancel_button = ttk.Button(
+            buttons, text="取消 ASR", command=self.cancel_asr,
+            state="disabled",
+        )
+        self.cancel_button.pack(side="right")
+
+        root.after(100, self.start_install)
+
+    def _append(self, text: str) -> None:
+        self.log.configure(state="normal")
+        self.log.insert("end", text + "\n")
+        self.log.see("end")
+        self.log.configure(state="disabled")
+
+    def _progress(self, message: str) -> None:
+        self.queue.put(("status", message))
+
+    def start_install(self) -> None:
+        self.status.configure(text="正在安装…")
+        threading.Thread(target=self._install_worker, daemon=True).start()
+        self.root.after(100, self._poll)
+
+    def _install_worker(self) -> None:
+        try:
+            marker = install(
+                self.payload, self.target, progress=self._progress
+            )
+            self.queue.put(("install_done", marker))
+        except Exception as exc:  # noqa: BLE001
+            self.queue.put(("install_error", exc))
+
+    def _poll(self) -> None:
+        try:
+            while True:
+                kind, value = self.queue.get_nowait()
+                if kind == "status":
+                    self.status.configure(text=str(value))
+                    self._append(str(value))
+                elif kind == "line":
+                    self._append(str(value))
+                elif kind == "install_done":
+                    self._on_install_done(value)
+                elif kind == "install_error":
+                    self._on_install_error(value)
+                elif kind == "asr_done":
+                    self._on_asr_done(value)
+                elif kind == "asr_error":
+                    self._on_asr_error(value)
+        except queue.Empty:
+            pass
+        self.root.after(150, self._poll)
+
+    def _on_install_done(self, marker: dict) -> None:
+        self.progress.stop()
+        self.status.configure(text=f"安装完成：版本 {marker.get('version')}")
+        self._append("机器人文件安装完成。")
+        if messagebox.askyesno(
+            "安装语音识别",
+            "现在安装语音识别组件吗？\n\n"
+            "约 4~6GB，需要联网，走国内镜像；\n"
+            "可以跳过，之后在设置窗口“组件”页安装。",
+            parent=self.root,
+        ):
+            self._start_asr()
+        else:
+            self._finish()
+
+    def _on_install_error(self, exc: Exception) -> None:
+        self.progress.stop()
+        self.status.configure(text="安装失败")
+        messagebox.showerror("安装失败", str(exc), parent=self.root)
+        self.root.destroy()
+
+    def _start_asr(self) -> None:
+        self.asr_running = True
+        self.asr_cancel.clear()
+        self.cancel_button.configure(state="normal")
+        self.status.configure(text="正在安装语音识别，请稍候…")
+        python = self.target / "python" / "python.exe"
+        threading.Thread(
+            target=self._asr_worker, args=(python,), daemon=True
+        ).start()
+
+    def _asr_worker(self, python: Path) -> None:
+        try:
+            ok = run_asr(
+                self.target,
+                python,
+                on_line=lambda line: self.queue.put(("line", line)),
+                cancel=self.asr_cancel,
+            )
+            self.queue.put(("asr_done", ok))
+        except Exception as exc:  # noqa: BLE001
+            self.queue.put(("asr_error", exc))
+
+    def cancel_asr(self) -> None:
+        if self.asr_running:
+            self.asr_cancel.set()
+            self.status.configure(text="正在取消 ASR…")
+
+    def _on_asr_done(self, ok: bool) -> None:
+        self.asr_running = False
+        self.cancel_button.configure(state="disabled")
+        if ok:
+            self._append("语音识别安装完成。")
+            self.status.configure(text="语音识别安装完成")
+        else:
+            self._append("语音识别安装已取消。")
+            self.status.configure(text="语音识别未安装")
+        self._finish()
+
+    def _on_asr_error(self, exc: Exception) -> None:
+        self.asr_running = False
+        self.cancel_button.configure(state="disabled")
+        self._append(f"语音识别安装失败：{exc}")
+        messagebox.showwarning(
+            "语音识别未完成",
+            f"语音识别安装失败：\n{exc}\n\n"
+            "机器人已安装，可以之后在设置窗口“组件”页重试。",
+            parent=self.root,
+        )
+        self._finish()
+
+    def _finish(self) -> None:
+        self.progress.stop()
+        if messagebox.askyesno(
+            "安装完成",
+            "安装已完成。现在打开设置窗口吗？",
+            parent=self.root,
+        ):
+            pythonw = self.target / ".venv" / "Scripts" / "pythonw.exe"
+            script = self.target / "tools" / "settings_gui.py"
+            try:
+                subprocess.Popen(
+                    [str(pythonw), str(script)],
+                    cwd=str(self.target),
+                )
+            except OSError as exc:
+                messagebox.showerror(
+                    "打开设置失败", str(exc), parent=self.root
+                )
+        self.root.destroy()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--payload", required=True)
+    parser.add_argument("--target", required=True)
+    args = parser.parse_args()
+    root = tk.Tk()
+    InstallerApp(root, Path(args.payload), Path(args.target))
+    root.mainloop()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
