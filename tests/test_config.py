@@ -523,7 +523,8 @@ def test_prompt_placeholders_are_replaced(tmp_path):
 def test_prompt_file_is_auto_created_from_example(tmp_path):
     cfg = load_config(prepare(tmp_path))
     assert (tmp_path / "提示词.txt").exists()
-    assert "日语直播同传翻译" in cfg["translation"]["system_prompt"]
+    example = (tmp_path / "提示词.example.txt").read_text(encoding="utf-8")
+    assert cfg["translation"]["system_prompt"].strip() == example.strip()
 
 
 def test_missing_custom_prompt_file_raises(tmp_path):

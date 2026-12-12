@@ -68,7 +68,12 @@ def test_settings_app_loads_example_files(tmp_path):
         assert app.var_scheme_name.get() == "DeepSeek"
         assert app._scheme_type_value() == "openai"
         assert len(app.schemes) == 4
-        assert "日语直播同传翻译" in app.prompt_text.get("1.0", "end-1c")
+        example = (tmp_path / "提示词.example.txt").read_text(
+            encoding="utf-8"
+        )
+        assert app.prompt_text.get("1.0", "end-1c").strip() == (
+            example.strip()
+        )
         assert app.var_api_key.get() == ""
         assert "未配置" in app.account_text.get()
     finally:
@@ -1675,7 +1680,12 @@ def test_running_snapshot_shows_effective_values_and_preserves_pending(
         assert "提前预加载模型 = 否" in ini_text
         assert "翻译方案 = DeepSeek" in ini_text
         prompt_file = tmp_path / "提示词.txt"
-        assert "日语直播同传翻译" in prompt_file.read_text(encoding="utf-8")
+        example = (tmp_path / "提示词.example.txt").read_text(
+            encoding="utf-8"
+        )
+        assert prompt_file.read_text(encoding="utf-8").strip() == (
+            example.strip()
+        )
         assert not (tmp_path / "21399689术语表.txt").exists()
         store = load_scheme_store(tmp_path)
         deepseek = next(
