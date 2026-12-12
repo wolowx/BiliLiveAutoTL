@@ -44,6 +44,9 @@ def test_collect_code_excludes_user_data(tmp_path):
     (root / "config.json").write_text("user config")
     (root / "21399689术语表.txt").write_text("glossary")
     (root / "README.md").write_text("readme")
+    (root / "manual").mkdir()
+    (root / "manual" / "使用说明.md").write_text("manual")
+    (root / "manual" / "更新日志.md").write_text("changelog")
 
     dest = tmp_path / "code"
     collect_code(root, dest)
@@ -54,6 +57,7 @@ def test_collect_code_excludes_user_data(tmp_path):
     assert (dest / "21399689术语表.txt").read_text() == "glossary"
     assert not (dest / "data").exists()
     assert not (dest / "config.json").exists()
+    assert not (dest / "manual").exists()
 
 
 def test_copy_python_runtime_requires_python_exe(tmp_path):

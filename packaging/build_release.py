@@ -45,6 +45,8 @@ from packaging.installer.install_core import (  # noqa: E402
 )
 
 _IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", ".pytest_cache")
+# manual/ 只放 GitHub，不随安装包分发。
+MANUAL_SKIP = ("manual",)
 
 
 def copy_python_runtime(src: Path, dest: Path) -> None:
@@ -118,6 +120,8 @@ def collect_code(root: Path, dest: Path) -> None:
     dest.mkdir(parents=True, exist_ok=True)
     for entry in CODE_ENTRIES:
         for source in _expand(root, (entry,)):
+            if source.is_dir() and source.name in MANUAL_SKIP:
+                continue
             _copy_tree(source, dest / source.name)
     seed = _seed_glossary(root)
     if seed is not None:
