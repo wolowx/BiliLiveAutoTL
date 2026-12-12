@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 import traceback
+import webbrowser
 from pathlib import Path
 
 import tkinter as tk
@@ -30,6 +31,7 @@ from src.asr_setup import (  # noqa: E402
     detect_nvidia_gpus,
     update_config_asr_paths,
 )
+from src.app_info import RELEASES_URL, version_label  # noqa: E402
 from src.audio_profile import load_profile, save_profile  # noqa: E402
 from src.components import (  # noqa: E402
     check_ffmpeg_update,
@@ -61,6 +63,7 @@ from src.window_placement import (  # noqa: E402
 )
 from src.dpapi import DpapiError  # noqa: E402
 from src.hot_reload import hot_path, write_hot  # noqa: E402
+from src.lock import SingleInstanceLock  # noqa: E402
 from src.model_schemes import (  # noqa: E402
     DEFAULT_LOCAL_MODEL,
     LOCAL_API_BASE,
@@ -194,6 +197,20 @@ def _enable_dpi_awareness() -> None:
 
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
     except Exception:
+        pass
+
+
+def open_release_page() -> None:
+    webbrowser.open(RELEASES_URL)
+
+
+def _set_window_icon(root: tk.Tk, base_dir: Path = ROOT) -> None:
+    icon = Path(base_dir) / "assets" / "app.ico"
+    if not icon.exists():
+        return
+    try:
+        root.iconbitmap(default=str(icon))
+    except tk.TclError:
         pass
 
 
@@ -381,13 +398,20 @@ class SettingsApp(ttk.Frame):
         self.status = ttk.Label(bottom, text="")
         self.status.grid(row=0, column=0, sticky="w")
         ttk.Button(
-            bottom, text="启动机器人", command=self.start_bot
+            bottom, text="检查更新", command=open_release_page
         ).grid(row=0, column=1, padx=(8, 4))
+        self.version_label = ttk.Label(
+            bottom, text=version_label(ROOT)
+        )
+        self.version_label.grid(row=0, column=2, padx=(0, 8))
+        ttk.Button(
+            bottom, text="启动机器人", command=self.start_bot
+        ).grid(row=0, column=3, padx=(8, 4))
         ttk.Button(bottom, text="保存", command=self.save).grid(
-            row=0, column=2, padx=(8, 4)
+            row=0, column=4, padx=(8, 4)
         )
         ttk.Button(bottom, text="取消", command=self.on_close).grid(
-            row=0, column=3
+            row=0, column=5
         )
 
         self.var_dry.trace_add("write", lambda *_: self._update_banner())
@@ -3895,23 +3919,33 @@ class SettingsApp(ttk.Frame):
 
 def main() -> None:
     _enable_dpi_awareness()
-    root = tk.Tk()
-    root.title("DanmakuBot 设置")
-    saved = load_window_rect(
-        placement_path(ROOT), "gui", (930, 930)
-    )
-    if saved is not None:
-        x, y, width, height = saved
-        root.geometry(f"{width}x{height}+{x}+{y}")
-    else:
-        root.geometry("930x930")
-    root.minsize(700, 600)
-    app = SettingsApp(root, base_dir=ROOT)
-    rect = parse_tk_geometry(root.wm_geometry())
-    if rect is not None:
-        app._last_normal_rect = rect
-    root.protocol("WM_DELETE_WINDOW", app.on_close)
-    root.mainloop()
+    lock = SingleInstanceLock(ROOT / "data" / "gui.lock")
+    if not lock.acquire():
+        messagebox.showinfo(
+            "设置窗口已打开", "设置窗口已经在运行。"
+        )
+        return
+    try:
+        root = tk.Tk()
+        _set_window_icon(root)
+        root.title("DanmakuBot 设置")
+        saved = load_window_rect(
+            placement_path(ROOT), "gui", (930, 930)
+        )
+        if saved is not None:
+            x, y, width, height = saved
+            root.geometry(f"{width}x{height}+{x}+{y}")
+        else:
+            root.geometry("930x930")
+        root.minsize(700, 600)
+        app = SettingsApp(root, base_dir=ROOT)
+        rect = parse_tk_geometry(root.wm_geometry())
+        if rect is not None:
+            app._last_normal_rect = rect
+        root.protocol("WM_DELETE_WINDOW", app.on_close)
+        root.mainloop()
+    finally:
+        lock.release()
 
 
 if __name__ == "__main__":

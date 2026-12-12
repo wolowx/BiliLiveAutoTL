@@ -1789,3 +1789,24 @@ def test_gui_window_placement_saves(tmp_path):
         assert gui["monitor_device"]
     finally:
         root.destroy()
+
+
+def test_check_updates_opens_release_page(monkeypatch):
+    import webbrowser
+
+    opened = []
+    monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url))
+    gui_mod.open_release_page()
+    assert opened == [gui_mod.RELEASES_URL]
+
+
+def test_second_gui_lock_is_rejected(tmp_path):
+    from src.lock import SingleInstanceLock
+
+    first = SingleInstanceLock(tmp_path / "data" / "gui.lock")
+    second = SingleInstanceLock(tmp_path / "data" / "gui.lock")
+    assert first.acquire() is True
+    try:
+        assert second.acquire() is False
+    finally:
+        first.release()
