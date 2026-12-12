@@ -14,6 +14,34 @@
 
 开发/测试房间：`24481463`；正式房间：`21399689`。房间号只从配置读取。
 
+## 安装与更新（普通用户）
+
+普通用户不需要安装 Python、git 或依赖，直接从 Releases 下载：
+
+`https://github.com/wolowx/BiliLiveAutoTL/releases`
+
+### 首次安装
+
+1. 用浏览器或代理下载 `BiliLiveAutoTL-Setup-<版本>.exe`。
+2. 双击运行。当前没有代码签名，Windows 可能提示“未知发布者”，点“更多信息 → 仍要运行”。
+3. 选择安装目录。默认 `%LOCALAPPDATA%\BiliLiveAutoTL`，必须是当前用户可写目录；不要选 `Program Files`。
+4. 安装包自带 Python 3.12、机器人依赖和 ffmpeg，这些不需要联网安装。
+5. 语音识别（ASR，约 4~6GB）默认在安装时从国内源下载；可以跳过，之后在设置窗口“组件”页安装。
+6. 安装完成后打开设置窗口：填直播间号、翻译方案/API Key，扫码登录小号，启动机器人。
+
+### 更新
+
+1. 关闭机器人和设置窗口。
+2. 下载新版 Setup.exe，双击运行。
+3. 安装器保留 `data\`、`config.json`、`用户设置.ini`、`提示词.txt`、术语表、`components.json`、ASR 运行时和模型，并备份上一版代码与配置。
+4. 更新失败会自动回滚；卸载后重新安装到同一目录会按更新处理。
+
+安装器本身不访问 GitHub；“检查更新”按钮只用系统浏览器打开 Releases 页面，方便走代理下载。
+
+### 卸载
+
+卸载默认保留用户数据。需要彻底删除时，手动删除安装目录下的 `data\`、`config.json`、`用户设置.ini`、`提示词.txt`、`components.json` 和 `*术语表.txt`。
+
 ---
 
 ## 1. 运行前提
@@ -403,5 +431,6 @@ nicemenber 感谢舰长
 - 2026-12-09 组件下载提速：Python 改华为镜像、pip 改清华 index、PyTorch 改南大镜像；`download_to_file` 支持镜像回退、4 连接 Range 下载、单流断点续传和 MB/s/ETA 显示；Ollama 模型改从 ModelScope 下载 GGUF 后 `ollama create`。实测 Python 0.46→8 MB/s（多连接）、PyPI 0.07→6.4、PyTorch 0.5→1.8、Ollama 模型 0.19→8.3 MB/s；Ollama 本体仍只有 GitHub/gh-proxy 源。测试 537 项通过。
 - 2026-12-09 双显示器窗口位置记忆：GUI 与 CMD 日志窗口分别把显示器设备名、显示器矩形/工作区和窗口矩形保存到 `data/窗口位置.json`；显示器断开、分辨率/工作区变化或窗口越界时回退当前主屏并钳制到完整可见。GUI 用 `<Configure>` 防抖保存，CMD 窗口由机器人进程 `GetConsoleWindow` + 每秒轮询保存；`DANMAKUBOT_WINDOW=1` 仅由 `DanmakuBot.bat --run` 设置，两个窗口互不覆盖。从设置窗口启动时，若已有 CMD 位置，新控制台先用 `STARTUPINFO SW_HIDE` 隐藏，机器人最早期恢复位置后再显示，消除先出现在旧位置再跳动的现象。GUI 与机器人进程统一启用系统 DPI 感知，避免多显示器缩放不同导致坐标不一致、保存位置被判为失效。CMD 窗口最大化时用 `GetWindowPlacement().rcNormalPosition` 保存还原矩形并记录 `maximized`，恢复时先摆放再 `SW_MAXIMIZE`；窗口未完整落在工作区但重叠 ≥75% 时钳制回原显示器，不再误判为换屏。真实双屏实测：隐藏启动的控制台在副屏最大化恢复成功（`rect=(2550,-14,1940,1040)`、`maximized=true`、显示器 `\\.\DISPLAY1`）。测试 561 项通过。
 - 2026-12-09 并行试运行：新增 `AUTOTL_BASE_DIR`，可把配置、数据、凭据、锁、日志和窗口位置指向隔离目录；`ensure_login` 支持 `base_dir`，隔离实例不会读写主实例的凭据。配合 `试运行 = 是` 可同时观察另一套翻译方案而不发弹幕。实测天翼AI（`Xing4.1-Preview`）与主实例 DeepSeek 并行运行，隔离实例只输出 `[dry-run]`。测试 565 项通过。
+- 2026-12-13 Windows 安装器：自包含 `BiliLiveAutoTL-Setup-1.0.0.exe`（Inno Setup + 自带 Python 3.12/wheelhouse），默认 `%LOCALAPPDATA%\BiliLiveAutoTL`，中文向导与卸载器；首次安装可选 ASR（国内源），更新保留 `data/`、配置、术语表、ASR，失败回滚；卸载后重装同一目录按更新处理并补装依赖；安装器不访问 GitHub。真实测试：静默安装、覆盖更新、卸载保留数据、重装恢复依赖均通过。测试 590 项通过。
 - 真实直播的端到端联调仍需要有推流的房间；正式验收清单见
   `docs\superpowers\specs\2026-10-19-acceptance-checklist.md`
