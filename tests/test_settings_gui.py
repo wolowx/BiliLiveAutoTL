@@ -811,10 +811,17 @@ def test_settings_app_update_button_on_top_and_vad_controls_grayed(tmp_path):
         app = SettingsApp(root, base_dir=tmp_path)
         root.update_idletasks()
 
-        assert app.update_button.master is app.topbar
-        assert app.version_label.master is app.topbar
-        assert int(app.topbar.grid_info()["row"]) == 0
+        assert app.update_button.master is app.banner_controls
+        assert app.version_label.master is app.banner_controls
+        assert app.banner_controls.master is app.banner_row
+        assert int(app.banner_row.grid_info()["row"]) == 0
         assert int(app.notebook.grid_info()["row"]) > 0
+        assert str(app.banner_row.cget("bg")) == "#e8f5e9"
+        app.var_dry.set(False)
+        root.update_idletasks()
+        assert str(app.banner_row.cget("bg")) == "#ffebee"
+        assert str(app.banner_controls.cget("bg")) == "#ffebee"
+        assert str(app.version_label.cget("bg")) == "#ffebee"
         assert int(app.mode_frame.grid_info()["row"]) < int(
             app.audio_frame.grid_info()["row"]
         )

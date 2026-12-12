@@ -369,32 +369,40 @@ class SettingsApp(ttk.Frame):
     # ---------------------------------------------------------------- 界面
     def _build_ui(self) -> None:
         self.columnconfigure(0, weight=1)
-        self.rowconfigure(2, weight=1)
+        self.rowconfigure(1, weight=1)
 
-        self.topbar = ttk.Frame(self)
-        self.topbar.grid(row=0, column=0, sticky="ew", pady=(0, 4))
-        self.topbar.columnconfigure(0, weight=1)
-        self.version_label = ttk.Label(
-            self.topbar, text=version_label(self.base_dir)
-        )
-        self.version_label.grid(row=0, column=0, sticky="e", padx=(0, 8))
-        self.update_button = ttk.Button(
-            self.topbar, text="检查更新", command=open_release_page
-        )
-        self.update_button.grid(row=0, column=1, sticky="e")
-
+        self.banner_row = tk.Frame(self)
+        self.banner_row.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        self.banner_row.columnconfigure(0, weight=1)
         self.banner = tk.Label(
-            self,
+            self.banner_row,
             text="",
             anchor="w",
             padx=12,
             pady=8,
             font=("Microsoft YaHei UI", 10, "bold"),
         )
-        self.banner.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        self.banner.grid(row=0, column=0, sticky="ew")
+        self.banner_controls = tk.Frame(self.banner_row)
+        self.banner_controls.grid(
+            row=0, column=1, sticky="e", padx=(0, 10)
+        )
+        self.version_label = tk.Label(
+            self.banner_controls,
+            text=version_label(self.base_dir),
+            fg="#555",
+            font=_HINT_FONT,
+        )
+        self.version_label.pack(side="left", padx=(0, 8))
+        self.update_button = ttk.Button(
+            self.banner_controls,
+            text="检查更新",
+            command=open_release_page,
+        )
+        self.update_button.pack(side="left")
 
         self.notebook = ttk.Notebook(self)
-        self.notebook.grid(row=2, column=0, sticky="nsew")
+        self.notebook.grid(row=1, column=0, sticky="nsew")
 
         self._build_run_tab()
         self._build_danmaku_tab()
@@ -405,7 +413,7 @@ class SettingsApp(ttk.Frame):
         self._bind_scroll_wheels()
 
         bottom = ttk.Frame(self)
-        bottom.grid(row=3, column=0, sticky="ew", pady=(8, 0))
+        bottom.grid(row=2, column=0, sticky="ew", pady=(8, 0))
         bottom.columnconfigure(0, weight=1)
         self.status = ttk.Label(bottom, text="")
         self.status.grid(row=0, column=0, sticky="w")
@@ -2243,17 +2251,15 @@ class SettingsApp(ttk.Frame):
 
     def _update_banner(self) -> None:
         if self.var_dry.get():
-            self.banner.configure(
-                text="试运行：只翻译，不会发弹幕",
-                bg="#e8f5e9",
-                fg="#1b5e20",
-            )
+            text = "试运行：只翻译，不会发弹幕"
+            bg, fg = "#e8f5e9", "#1b5e20"
         else:
-            self.banner.configure(
-                text="真实发送：启动机器人后会发弹幕",
-                bg="#ffebee",
-                fg="#b71c1c",
-            )
+            text = "真实发送：启动机器人后会发弹幕"
+            bg, fg = "#ffebee", "#b71c1c"
+        self.banner_row.configure(bg=bg)
+        self.banner_controls.configure(bg=bg)
+        self.version_label.configure(bg=bg)
+        self.banner.configure(text=text, bg=bg, fg=fg)
 
     def _update_energy_label(self) -> None:
         text = self._energy_text()
