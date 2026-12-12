@@ -1,0 +1,159 @@
+# -*- coding: utf-8 -*-
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from packaging.installer.apply import install, recover_interrupted
+from packaging.installer.install_core import (
+    InstallerError,
+    backup_current,
+    read_install_marker,
+    read_update_marker,
+    write_install_marker,
+    write_update_marker,
+)
+
+
+def make_payload(tmp_path, version="1.1.0"):
+    payload = tmp_path / "payload"
+    code = payload / "code"
+    (code / "src").mkdir(parents=True)
+    (code / "tools").mkdir()
+    (code / "src" / "main.py").write_text("new code", encoding="utf-8")
+    (code / "tools" / "init_config.py").write_text(
+        "# init", encoding="utf-8"
+    )
+    (code / "VERSION").write_text(version + "\n", encoding="utf-8")
+    (code / "requirements.txt").write_text(
+        "bilibili-api-python==17.4.2\n", encoding="utf-8"
+    )
+    for name in (
+        "config.example.json",
+        "用户设置.example.ini",
+        "提示词.example.txt",
+        "components.example.json",
+    ):
+        (code / name).write_text("{}", encoding="utf-8")
+    (payload / "python").mkdir()
+    (payload / "python" / "python.exe").write_bytes(b"py")
+    (payload / "wheelhouse").mkdir()
+    (payload / "wheelhouse" / "x.whl").write_bytes(b"whl")
+    (payload / "installer").mkdir()
+    (payload / "installer" / "installer_gui.py").write_text(
+        "# gui", encoding="utf-8"
+    )
+    return payload
+
+
+def make_installed_target(tmp_path):
+    target = tmp_path / "target"
+    (target / "src").mkdir(parents=True)
+    (target / "src" / "main.py").write_text("old code", encoding="utf-8")
+    (target / "tools").mkdir()
+    (target / "tools" / "init_config.py").write_text(
+        "# old init", encoding="utf-8"
+    )
+    (target / "data").mkdir()
+    (target / "data" / "log.txt").write_text("data", encoding="utf-8")
+    (target / "config.json").write_text("old config", encoding="utf-8")
+    (target / "21399689术语表.txt").write_text(
+        "user glossary", encoding="utf-8"
+    )
+    (target / ".venv" / "Scripts").mkdir(parents=True)
+    (target / ".venv" / "Scripts" / "python.exe").write_bytes(b"venv")
+    (target / "requirements.txt").write_text(
+        "old requirement\n", encoding="utf-8"
+    )
+    write_install_marker(target, {"version": "1.0.0"})
+    return target
+
+
+class FakeRunner:
+    def __init__(self, venv_python: Path, fail_on: str = ""):
+        self.venv_python = venv_python
+        self.fail_on = fail_on
+        self.commands = []
+
+    def __call__(self, cmd, cwd=None):
+        self.commands.append([str(item) for item in cmd])
+        text = " ".join(str(item) for item in cmd)
+        if "-m venv" in text:
+            self.venv_python.parent.mkdir(parents=True, exist_ok=True)
+            self.venv_python.write_bytes(b"new venv")
+        if self.fail_on and self.fail_on in text:
+            return subprocess.CompletedProcess(cmd, 1, "", "boom")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+
+def test_install_copies_payload_and_writes_marker(tmp_path):
+    payload = make_payload(tmp_path)
+    target = tmp_path / "target"
+    runner = FakeRunner(target / ".venv" / "Scripts" / "python.exe")
+
+    marker = install(payload, target, runner=runner)
+
+    assert marker["version"] == "1.1.0"
+    assert (target / "src" / "main.py").read_text(encoding="utf-8") == (
+        "new code"
+    )
+    assert (target / "install.json").exists()
+    assert read_update_marker(target) is None
+    assert any("pip" in " ".join(cmd) for cmd in runner.commands)
+
+
+def test_install_rolls_back_on_dependency_failure(tmp_path):
+    payload = make_payload(tmp_path)
+    target = make_installed_target(tmp_path)
+    runner = FakeRunner(
+        target / ".venv" / "Scripts" / "python.exe", fail_on="pip"
+    )
+
+    with pytest.raises(InstallerError):
+        install(payload, target, runner=runner)
+
+    assert (target / "src" / "main.py").read_text(encoding="utf-8") == (
+        "old code"
+    )
+    assert (target / "config.json").read_text(encoding="utf-8") == (
+        "old config"
+    )
+    assert (target / ".venv" / "Scripts" / "python.exe").read_bytes() == (
+        b"venv"
+    )
+    assert (target / "data" / "log.txt").read_text(encoding="utf-8") == "data"
+    assert read_install_marker(target)["version"] == "1.0.0"
+    assert read_update_marker(target) is None
+
+
+def test_update_preserves_data_and_glossary(tmp_path):
+    payload = make_payload(tmp_path)
+    target = make_installed_target(tmp_path)
+    runner = FakeRunner(target / ".venv" / "Scripts" / "python.exe")
+
+    marker = install(payload, target, runner=runner)
+
+    assert marker["version"] == "1.1.0"
+    assert (target / "src" / "main.py").read_text(encoding="utf-8") == (
+        "new code"
+    )
+    assert (target / "data" / "log.txt").read_text(encoding="utf-8") == "data"
+    assert (target / "21399689术语表.txt").read_text(
+        encoding="utf-8"
+    ) == "user glossary"
+
+
+def test_recover_interrupted_update(tmp_path):
+    target = make_installed_target(tmp_path)
+    backup = backup_current(target, "1.0.0")
+    (target / "src" / "main.py").write_text("broken new", encoding="utf-8")
+    write_update_marker(
+        target, {"backup": str(backup), "to_version": "1.1.0"}
+    )
+
+    assert recover_interrupted(target) is True
+    assert (target / "src" / "main.py").read_text(encoding="utf-8") == (
+        "old code"
+    )
+    assert read_update_marker(target) is None
