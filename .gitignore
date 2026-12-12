@@ -11,3 +11,5 @@ __pycache__/
 build/
 dist/
 wheelhouse/
+*术语表.txt
+!21399689术语表.txt
