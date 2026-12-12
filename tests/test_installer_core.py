@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 import json
 import os
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -41,6 +39,13 @@ def test_validate_target_rejects_nonempty_without_marker(tmp_path):
         validate_target(tmp_path)
 
 
+def test_validate_target_ignores_inno_uninstaller_files(tmp_path):
+    (tmp_path / "unins000.exe").write_bytes(b"")
+    (tmp_path / "unins000.dat").write_bytes(b"")
+    (tmp_path / "_install").mkdir()
+    validate_target(tmp_path)
+
+
 def test_requirements_hash_changes(tmp_path):
     req = tmp_path / "requirements.txt"
     req.write_text("a==1\n", encoding="utf-8")
@@ -52,27 +57,16 @@ def test_requirements_hash_changes(tmp_path):
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows lock only")
 def test_lock_held_for_real_locked_file(tmp_path):
+    from src.lock import SingleInstanceLock
+
     lock = tmp_path / "bot.lock"
     lock.write_bytes(b"\0")
-    code = (
-        "import msvcrt, sys, time\n"
-        "f = open(sys.argv[1], 'a+b')\n"
-        "f.seek(0)\n"
-        "msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)\n"
-        "print('held', flush=True)\n"
-        "time.sleep(15)\n"
-    )
-    holder = subprocess.Popen(
-        [sys.executable, "-c", code, str(lock)],
-        stdout=subprocess.PIPE,
-        text=True,
-    )
+    holder = SingleInstanceLock(lock)
+    assert holder.acquire() is True
     try:
-        assert holder.stdout.readline().strip() == "held"
         assert lock_held(lock) is True
     finally:
-        holder.terminate()
-        holder.wait(timeout=5)
+        holder.release()
     assert lock_held(lock) is False
 
 

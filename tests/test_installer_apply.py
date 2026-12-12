@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import json
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from packaging.installer.install_core import (
     backup_current,
     read_install_marker,
     read_update_marker,
+    requirements_hash,
     write_install_marker,
     write_update_marker,
 )
@@ -157,3 +159,23 @@ def test_recover_interrupted_update(tmp_path):
         "old code"
     )
     assert read_update_marker(target) is None
+
+
+def test_install_reinstalls_deps_when_venv_missing(tmp_path):
+    payload = make_payload(tmp_path)
+    target = make_installed_target(tmp_path)
+    shutil.rmtree(target / ".venv")
+    write_install_marker(
+        target,
+        {
+            "version": "1.0.0",
+            "requirements_hash": requirements_hash(
+                payload / "code" / "requirements.txt"
+            ),
+        },
+    )
+    runner = FakeRunner(target / ".venv" / "Scripts" / "python.exe")
+
+    install(payload, target, runner=runner)
+
+    assert any("pip" in " ".join(cmd) for cmd in runner.commands)

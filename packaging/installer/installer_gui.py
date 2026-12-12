@@ -194,11 +194,28 @@ class InstallerApp:
         self.root.destroy()
 
 
+def run_quiet(payload: Path, target: Path) -> int:
+    try:
+        marker = install(
+            Path(payload),
+            Path(target),
+            progress=lambda message: print(message, flush=True),
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(f"install failed: {exc}", file=sys.stderr, flush=True)
+        return 1
+    print(f"installed {marker.get('version')}", flush=True)
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--payload", required=True)
     parser.add_argument("--target", required=True)
+    parser.add_argument("--quiet", action="store_true")
     args = parser.parse_args()
+    if args.quiet:
+        return run_quiet(Path(args.payload), Path(args.target))
     root = tk.Tk()
     InstallerApp(root, Path(args.payload), Path(args.target))
     root.mainloop()

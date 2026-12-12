@@ -153,12 +153,18 @@ def install(
         notify("复制安装文件")
         core.copy_payload(payload, target, keep_existing=True)
 
+        venv_dir = target / ".venv"
+        if os.name == "nt":
+            venv_python_path = venv_dir / "Scripts" / "python.exe"
+        else:
+            venv_python_path = venv_dir / "bin" / "python"
+        venv_existed = venv_python_path.is_file()
         python = target / "python" / "python.exe"
-        venv_python = ensure_venv(python, target / ".venv", runner)
+        venv_python = ensure_venv(python, venv_dir, runner)
         needs_deps = (
             old is None
             or old.get("requirements_hash") != requirement_hash
-            or not venv_python.is_file()
+            or not venv_existed
         )
         if needs_deps:
             notify("安装依赖")

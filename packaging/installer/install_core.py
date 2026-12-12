@@ -144,13 +144,24 @@ def _check_writable(path: Path) -> None:
         raise InstallerError(f"目录不可写：{path}") from exc
 
 
+def _ignored_target_entry(path: Path) -> bool:
+    name = path.name.lower()
+    if name == "_install":
+        return True
+    return name.startswith("unins") and name.endswith((".exe", ".dat"))
+
+
 def validate_target(target: Path) -> None:
     target = Path(target)
     if target.exists() and not target.is_dir():
         raise InstallerError(f"目标不是目录：{target}")
     if target.exists():
         try:
-            entries = list(target.iterdir())
+            entries = [
+                item
+                for item in target.iterdir()
+                if not _ignored_target_entry(item)
+            ]
         except OSError as exc:
             raise InstallerError(f"无法读取安装目录：{exc}") from exc
         if entries and read_install_marker(target) is None:

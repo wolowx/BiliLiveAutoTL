@@ -22,13 +22,16 @@ UninstallDisplayIcon={app}\assets\app.ico
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-ArchitecturesAllowed=x64
-ArchitecturesInstallIn64BitMode=x64
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 UsePreviousAppDir=yes
 CloseApplications=no
 RestartApplications=no
 Uninstallable=yes
+
+[Languages]
+Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："; Flags: unchecked
@@ -41,7 +44,8 @@ Name: "{userprograms}\BiliLiveAutoTL\BiliLiveAutoTL 设置"; Filename: "{app}\.v
 Name: "{userdesktop}\BiliLiveAutoTL 设置"; Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: """{app}\tools\settings_gui.py"""; WorkingDir: "{app}"; IconFilename: "{app}\assets\app.ico"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\_install\{#AppVersion}\python\pythonw.exe"; Parameters: """{app}\_install\{#AppVersion}\installer\installer_gui.py"" --payload ""{app}\_install\{#AppVersion}"" --target ""{app}"""; WorkingDir: "{app}"; Flags: waituntilterminated; StatusMsg: "正在安装 BiliLiveAutoTL..."
+Filename: "{app}\_install\{#AppVersion}\python\pythonw.exe"; Parameters: """{app}\_install\{#AppVersion}\installer\installer_gui.py"" --payload ""{app}\_install\{#AppVersion}"" --target ""{app}"""; WorkingDir: "{app}"; Flags: waituntilterminated; StatusMsg: "正在安装 BiliLiveAutoTL..."; Check: not WizardSilent
+Filename: "{app}\_install\{#AppVersion}\python\python.exe"; Parameters: """{app}\_install\{#AppVersion}\installer\installer_gui.py"" --payload ""{app}\_install\{#AppVersion}"" --target ""{app}"" --quiet"; WorkingDir: "{app}"; Flags: waituntilterminated runhidden; Check: WizardSilent
 Filename: "{cmd}"; Parameters: "/c rmdir /s /q ""{app}\_install"""; Flags: runhidden waituntilterminated
 
 [UninstallDelete]
@@ -64,7 +68,6 @@ Type: files; Name: "{app}\config.example.json"
 Type: files; Name: "{app}\用户设置.example.ini"
 Type: files; Name: "{app}\提示词.example.txt"
 Type: files; Name: "{app}\components.example.json"
-Type: files; Name: "{app}\install.json"
 Type: files; Name: "{app}\update_in_progress.json"
 
 [Code]
