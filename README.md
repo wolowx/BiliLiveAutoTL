@@ -59,7 +59,7 @@ login.bat
 - `DanmakuBot.bat`：打开设置窗口，里面可以保存并启动机器人
 - `login.bat`：扫码登录小号
 
-完整配置、组件安装、故障排查见 [详细使用说明](docs/使用说明.md)。
+完整配置、组件安装、故障排查见 [详细使用说明](manual/使用说明.md)。
 
 ## 注意
 
@@ -70,7 +70,5 @@ login.bat
 
 ## 文档
 
-- [详细使用说明](docs/使用说明.md)
-- [设计文档](docs/superpowers/specs/2026-10-19-bili-live-auto-translate-design.md)
-- [安装器设计](docs/superpowers/specs/2026-12-12-installer-updater-design.md)
-- [实施计划](docs/superpowers/plans/2026-12-13-installer-updater.md)
+- [详细使用说明](manual/使用说明.md)
+- [更新日志](manual/更新日志.md)

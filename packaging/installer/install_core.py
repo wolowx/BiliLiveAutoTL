@@ -17,7 +17,7 @@ CODE_ENTRIES = (
     "src",
     "tools",
     "assets",
-    "docs",
+    "manual",
     "*.bat",
     "requirements.txt",
     "requirements-asr.txt",
