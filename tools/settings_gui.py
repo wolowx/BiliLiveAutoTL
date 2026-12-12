@@ -369,7 +369,19 @@ class SettingsApp(ttk.Frame):
     # ---------------------------------------------------------------- 界面
     def _build_ui(self) -> None:
         self.columnconfigure(0, weight=1)
-        self.rowconfigure(1, weight=1)
+        self.rowconfigure(2, weight=1)
+
+        self.topbar = ttk.Frame(self)
+        self.topbar.grid(row=0, column=0, sticky="ew", pady=(0, 4))
+        self.topbar.columnconfigure(0, weight=1)
+        self.version_label = ttk.Label(
+            self.topbar, text=version_label(self.base_dir)
+        )
+        self.version_label.grid(row=0, column=0, sticky="e", padx=(0, 8))
+        self.update_button = ttk.Button(
+            self.topbar, text="检查更新", command=open_release_page
+        )
+        self.update_button.grid(row=0, column=1, sticky="e")
 
         self.banner = tk.Label(
             self,
@@ -379,10 +391,10 @@ class SettingsApp(ttk.Frame):
             pady=8,
             font=("Microsoft YaHei UI", 10, "bold"),
         )
-        self.banner.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        self.banner.grid(row=1, column=0, sticky="ew", pady=(0, 8))
 
         self.notebook = ttk.Notebook(self)
-        self.notebook.grid(row=1, column=0, sticky="nsew")
+        self.notebook.grid(row=2, column=0, sticky="nsew")
 
         self._build_run_tab()
         self._build_danmaku_tab()
@@ -393,25 +405,18 @@ class SettingsApp(ttk.Frame):
         self._bind_scroll_wheels()
 
         bottom = ttk.Frame(self)
-        bottom.grid(row=2, column=0, sticky="ew", pady=(8, 0))
+        bottom.grid(row=3, column=0, sticky="ew", pady=(8, 0))
         bottom.columnconfigure(0, weight=1)
         self.status = ttk.Label(bottom, text="")
         self.status.grid(row=0, column=0, sticky="w")
         ttk.Button(
-            bottom, text="检查更新", command=open_release_page
-        ).grid(row=0, column=1, padx=(8, 4))
-        self.version_label = ttk.Label(
-            bottom, text=version_label(self.base_dir)
-        )
-        self.version_label.grid(row=0, column=2, padx=(0, 8))
-        ttk.Button(
             bottom, text="启动机器人", command=self.start_bot
-        ).grid(row=0, column=3, padx=(8, 4))
+        ).grid(row=0, column=1, padx=(8, 4))
         ttk.Button(bottom, text="保存", command=self.save).grid(
-            row=0, column=4, padx=(8, 4)
+            row=0, column=2, padx=(8, 4)
         )
         ttk.Button(bottom, text="取消", command=self.on_close).grid(
-            row=0, column=5
+            row=0, column=3
         )
 
         self.var_dry.trace_add("write", lambda *_: self._update_banner())
@@ -764,14 +769,34 @@ class SettingsApp(ttk.Frame):
         tab = self._new_tab("识别", scrollable=True)
         tab.columnconfigure(0, weight=1)
 
-        ttk.Label(
-            tab,
-            text="检测方式：能量检测（自适应推荐，适合有游戏 BGM 的直播）",
-            font=("Microsoft YaHei UI", 10, "bold"),
-        ).grid(row=0, column=0, sticky="w", pady=(0, 8))
+        self.mode_frame = ttk.LabelFrame(
+            tab, text="检测方式（能量检测）", padding=8
+        )
+        self.mode_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        self.mode_frame.columnconfigure(0, weight=1)
+        mode_row = ttk.Frame(self.mode_frame)
+        mode_row.grid(row=0, column=0, sticky="ew")
+        ttk.Label(mode_row, text="阈值模式").pack(side="left")
+        ttk.Combobox(
+            mode_row,
+            textvariable=self.var_vad_mode,
+            values=[_MODE_ADAPTIVE, _MODE_FIXED],
+            state="readonly",
+            width=18,
+        ).pack(side="left", padx=(8, 0))
+        self.vad_mode_hint = ttk.Label(
+            mode_row, text="", foreground="#666", font=_HINT_FONT
+        )
+        self.vad_mode_hint.pack(side="left", padx=8)
+        _hint_label(
+            self.mode_frame,
+            "自适应推荐，适合有游戏 BGM 的直播。"
+            "固定百分比跨直播间可能需要重新调。",
+        ).grid(row=1, column=0, sticky="ew", pady=(6, 0))
 
-        audio_frame = ttk.LabelFrame(tab, text="音频输入", padding=8)
-        audio_frame.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        self.audio_frame = ttk.LabelFrame(tab, text="音频输入", padding=8)
+        self.audio_frame.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        audio_frame = self.audio_frame
         audio_frame.columnconfigure(2, weight=1)
         ttk.Label(audio_frame, text="音量增益").grid(
             row=0, column=0, sticky="w"
@@ -865,29 +890,15 @@ class SettingsApp(ttk.Frame):
             "点“保存”后生效。"
         )
 
-        mode_frame = ttk.Frame(tab)
-        mode_frame.grid(row=3, column=0, sticky="ew", pady=4)
-        ttk.Label(mode_frame, text="阈值模式").pack(side="left")
-        ttk.Combobox(
-            mode_frame,
-            textvariable=self.var_vad_mode,
-            values=[_MODE_ADAPTIVE, _MODE_FIXED],
-            state="readonly",
-            width=18,
-        ).pack(side="left", padx=(8, 0))
-        self.vad_mode_hint = ttk.Label(
-            mode_frame, text="", foreground="#666", font=_HINT_FONT
-        )
-        self.vad_mode_hint.pack(side="left", padx=8)
-
         self.adaptive_frame = ttk.LabelFrame(
             tab, text="自适应（跟随底噪）", padding=8
         )
-        self.adaptive_frame.grid(row=4, column=0, sticky="ew", pady=4)
+        self.adaptive_frame.grid(row=3, column=0, sticky="ew", pady=4)
         self.adaptive_frame.columnconfigure(2, weight=1)
-        ttk.Label(self.adaptive_frame, text="灵敏度（高于底噪）").grid(
-            row=0, column=0, sticky="w"
+        self.margin_label = ttk.Label(
+            self.adaptive_frame, text="灵敏度（高于底噪）"
         )
+        self.margin_label.grid(row=0, column=0, sticky="w")
         self.margin_spin = ttk.Spinbox(
             self.adaptive_frame,
             from_=0,
@@ -897,12 +908,12 @@ class SettingsApp(ttk.Frame):
             width=8,
         )
         self.margin_spin.grid(row=0, column=1, padx=(8, 4))
-        ttk.Label(self.adaptive_frame, text="dB").grid(
-            row=0, column=2, sticky="w"
+        self.margin_unit = ttk.Label(self.adaptive_frame, text="dB")
+        self.margin_unit.grid(row=0, column=2, sticky="w")
+        self.floor_label = ttk.Label(
+            self.adaptive_frame, text="绝对静音门限"
         )
-        ttk.Label(self.adaptive_frame, text="绝对静音门限").grid(
-            row=1, column=0, sticky="w", pady=(4, 0)
-        )
+        self.floor_label.grid(row=1, column=0, sticky="w", pady=(4, 0))
         self.floor_spin = ttk.Spinbox(
             self.adaptive_frame,
             from_=-90,
@@ -912,19 +923,21 @@ class SettingsApp(ttk.Frame):
             width=8,
         )
         self.floor_spin.grid(row=1, column=1, padx=(8, 4), pady=(4, 0))
-        ttk.Label(self.adaptive_frame, text="dBFS").grid(
-            row=1, column=2, sticky="w", pady=(4, 0)
-        )
-        _hint_label(
+        self.floor_unit = ttk.Label(self.adaptive_frame, text="dBFS")
+        self.floor_unit.grid(row=1, column=2, sticky="w", pady=(4, 0))
+        self.adaptive_hint = _hint_label(
             self.adaptive_frame,
             "5 = 高于底噪 5 dB 触发。越大越不灵敏。"
             "换直播间通常不用重调。BGM 和人声一样响时能量检测无解。",
-        ).grid(row=2, column=0, columnspan=3, sticky="ew", pady=(4, 0))
+        )
+        self.adaptive_hint.grid(
+            row=2, column=0, columnspan=3, sticky="ew", pady=(4, 0)
+        )
 
         self.fixed_frame = ttk.LabelFrame(
             tab, text="固定百分比（旧模式）", padding=8
         )
-        self.fixed_frame.grid(row=5, column=0, sticky="ew", pady=4)
+        self.fixed_frame.grid(row=4, column=0, sticky="ew", pady=4)
         self.fixed_frame.columnconfigure(0, weight=1)
         scale_frame = ttk.Frame(self.fixed_frame)
         scale_frame.grid(row=0, column=0, sticky="ew")
@@ -2205,8 +2218,19 @@ class SettingsApp(ttk.Frame):
         if not hasattr(self, "margin_spin"):
             return
         adaptive = self._vad_mode_value() == "adaptive"
-        self._set_widget_enabled(self.margin_spin, adaptive)
-        self._set_widget_enabled(self.floor_spin, adaptive)
+        for widget in (
+            self.margin_label,
+            self.margin_spin,
+            self.margin_unit,
+            self.floor_label,
+            self.floor_spin,
+            self.floor_unit,
+        ):
+            self._set_widget_enabled(widget, adaptive)
+        self.adaptive_hint.configure(
+            foreground="#666" if adaptive else "#aaa"
+        )
+        self._set_widget_enabled(self.adaptive_frame, adaptive)
         self._set_widget_enabled(self.energy_scale, not adaptive)
         self._set_widget_enabled(self.energy_spin, not adaptive)
         self.vad_mode_hint.configure(

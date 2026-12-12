@@ -800,6 +800,49 @@ def test_settings_app_switching_room_loads_audio_profile(tmp_path):
         root.destroy()
 
 
+def test_settings_app_update_button_on_top_and_vad_controls_grayed(tmp_path):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        root.update_idletasks()
+
+        assert app.update_button.master is app.topbar
+        assert app.version_label.master is app.topbar
+        assert int(app.topbar.grid_info()["row"]) == 0
+        assert int(app.notebook.grid_info()["row"]) > 0
+        assert int(app.mode_frame.grid_info()["row"]) < int(
+            app.audio_frame.grid_info()["row"]
+        )
+
+        app.var_vad_mode.set(gui_mod._MODE_FIXED)
+        root.update_idletasks()
+        for widget in (
+            app.margin_spin,
+            app.margin_label,
+            app.margin_unit,
+            app.floor_spin,
+            app.floor_label,
+            app.floor_unit,
+        ):
+            assert "disabled" in widget.state()
+        assert str(app.adaptive_hint.cget("foreground")) == "#aaa"
+        assert "disabled" not in app.energy_spin.state()
+
+        app.var_vad_mode.set(gui_mod._MODE_ADAPTIVE)
+        root.update_idletasks()
+        assert "disabled" not in app.margin_spin.state()
+        assert "disabled" not in app.floor_spin.state()
+        assert str(app.adaptive_hint.cget("foreground")) == "#666"
+        assert "disabled" in app.energy_spin.state()
+    finally:
+        root.destroy()
+
+
 def test_settings_app_vad_tab_has_scrollbar(tmp_path):
     prepare(tmp_path)
     try:
