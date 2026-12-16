@@ -50,6 +50,7 @@ from src.ollama_setup import (  # noqa: E402
     recommend_models,
     update_config_ollama,
 )
+from src.model_schemes import add_local_scheme  # noqa: E402
 
 
 def _read_config() -> dict:
@@ -129,6 +130,21 @@ def cmd_pull(args) -> int:
         exe=Path(exe),
         models_dir=models_dir,
     )
+    try:
+        scheme, added = add_local_scheme(ROOT, args.model)
+    except Exception as exc:
+        print(f"注意：模型已下载，但自动添加翻译方案失败：{exc}")
+    else:
+        if added:
+            print(
+                f"已自动添加翻译方案：{scheme['name']}"
+                f"（模型 {scheme['model']}）"
+            )
+        else:
+            print(
+                f"翻译方案已存在：{scheme['name']}"
+                f"（模型 {scheme['model']}）"
+            )
     print("完成，已写入 config.json 的 ollama_exe / ollama_models_dir")
     return 0
 

@@ -526,6 +526,95 @@ def ensure_scheme_store(
     return store
 
 
+def _local_model_label(base_dir: Path, model_id: str) -> str:
+    """从 models.json 取模型显示名；找不到就用模型 ID。"""
+    path = Path(base_dir) / "models.json"
+    try:
+        data = _read_json(path)
+    except SchemeError:
+        return model_id
+    models = data.get("models") if isinstance(data, dict) else None
+    if isinstance(models, list):
+        for item in models:
+            if not isinstance(item, dict):
+                continue
+            if _text(item.get("id")) == model_id:
+                name = _text(item.get("name"))
+                if name:
+                    return name
+    return model_id
+
+
+def add_local_scheme(base_dir: Path, model_id: str) -> tuple[dict, bool]:
+    """确保本地 Ollama 模型有一个翻译方案；返回 (方案, 是否新建)。"""
+    base_dir = Path(base_dir)
+    model = _text(model_id)
+    if not model:
+        raise SchemeError("模型名称不能为空")
+    store = load_scheme_store(base_dir)
+    if store is None:
+        store = ensure_scheme_store(base_dir)
+    schemes = [dict(item) for item in store["schemes"]]
+    for item in schemes:
+        if (
+            _text(item.get("type")).lower() == "ollama"
+            and _text(item.get("model")) == model
+        ):
+            return item, False
+    template = next(
+        (
+            item
+            for item in schemes
+            if _text(item.get("type")).lower() == "ollama"
+        ),
+        {},
+    )
+    base_name = f"本地 {_local_model_label(base_dir, model)}"
+    name = base_name[:60]
+    names = {_text(item.get("name")) for item in schemes}
+    if name in names:
+        suffix = 2
+        while True:
+            tail = f" ({suffix})"
+            candidate = base_name[: 60 - len(tail)] + tail
+            if candidate not in names:
+                name = candidate
+                break
+            suffix += 1
+    ids = {_text(item.get("id")) for item in schemes}
+    scheme_id = new_scheme_id()
+    while scheme_id in ids:
+        scheme_id = new_scheme_id()
+    scheme = normalize_scheme(
+        {
+            "id": scheme_id,
+            "name": name,
+            "type": "ollama",
+            "api_base": LOCAL_API_BASE,
+            "model": model,
+            "proxy": "",
+            "temperature": template.get("temperature", 0.3),
+            "context_turns": template.get("context_turns", 3),
+            "thinking_style": "off",
+            "streaming": template.get("streaming", True),
+            "json_response": template.get("json_response", False),
+            "no_system_role": template.get("no_system_role", False),
+            "timeout_seconds": template.get("timeout_seconds", 20.0),
+        }
+    )
+    validate_scheme(scheme, existing=schemes)
+    schemes.append(scheme)
+    save_scheme_store(
+        base_dir,
+        {
+            "version": SCHEME_STORE_VERSION,
+            "active": store.get("active") or scheme_id,
+            "schemes": schemes,
+        },
+    )
+    return scheme, True
+
+
 def scheme_key(base_dir: Path, scheme: dict) -> str:
     if _text(scheme.get("type")).lower() == "ollama":
         return ""

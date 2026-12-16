@@ -68,6 +68,7 @@ from src.model_schemes import (  # noqa: E402
     DEFAULT_LOCAL_MODEL,
     LOCAL_API_BASE,
     SchemeError,
+    add_local_scheme,
     ensure_scheme_store,
     new_scheme_id,
     normalize_scheme,
@@ -1357,7 +1358,8 @@ class SettingsApp(ttk.Frame):
         ).pack(side="left", padx=(8, 0))
         _hint_label(
             ollama_frame,
-            "按本机显存和内存推荐。模型下载到 data/ollama/models。",
+            "按本机显存和内存推荐。模型下载到 data/ollama/models。"
+            "下载完成后会自动在“翻译”页新增对应方案。",
         ).grid(row=5, column=0, sticky="ew", pady=(6, 0))
 
     def _component_cfg(self) -> dict:
@@ -1640,7 +1642,16 @@ class SettingsApp(ttk.Frame):
             default=messagebox.NO,
         ):
             return
-        self._run_component_cli("ollama_setup.py", "pull", "--model", model)
+        self._run_component_cli(
+            "ollama_setup.py",
+            "pull",
+            "--model",
+            model,
+            on_done=lambda code: self._local_model_downloaded(model, code),
+            message=(
+                "已在新窗口开始下载，完成后会自动在“翻译”页新增对应方案。"
+            ),
+        )
 
     def _use_existing_asr(self) -> None:
         path = filedialog.askopenfilename(
@@ -1682,7 +1693,13 @@ class SettingsApp(ttk.Frame):
                 return str(candidate)
         return str(exe)
 
-    def _run_component_cli(self, script: str, *args: str) -> None:
+    def _run_component_cli(
+        self,
+        script: str,
+        *args: str,
+        on_done=None,
+        message: str | None = None,
+    ):
         cmd = [self._console_python(), str(ROOT / "tools" / script), *args]
         kwargs = {}
         if os.name == "nt":
@@ -1690,15 +1707,107 @@ class SettingsApp(ttk.Frame):
                 subprocess, "CREATE_NEW_CONSOLE", 0
             )
         try:
-            subprocess.Popen(cmd, cwd=str(ROOT), **kwargs)
+            proc = subprocess.Popen(cmd, cwd=str(ROOT), **kwargs)
         except Exception as exc:
             messagebox.showerror("启动失败", str(exc), parent=self)
-            return
+            return None
+        if on_done is not None:
+            self._watch_component_proc(proc, on_done)
         messagebox.showinfo(
             "已开始",
-            "已在新窗口开始，完成后回到这里点“刷新状态”。",
+            message or "已在新窗口开始，完成后回到这里点“刷新状态”。",
             parent=self,
         )
+        return proc
+
+    def _watch_component_proc(
+        self, proc, on_done, interval_ms: int = 1000
+    ) -> None:
+        def poll() -> None:
+            try:
+                if not self.winfo_exists():
+                    return
+            except tk.TclError:
+                return
+            code = proc.poll()
+            if code is None:
+                self.after(interval_ms, poll)
+                return
+            on_done(code)
+
+        self.after(interval_ms, poll)
+
+    def _find_local_scheme(self, model: str) -> dict | None:
+        for item in self.schemes:
+            if (
+                str(item.get("type") or "").lower() == "ollama"
+                and str(item.get("model") or "").strip() == model
+            ):
+                return item
+        return None
+
+    @staticmethod
+    def _scheme_for_ui(scheme: dict) -> dict:
+        item = dict(scheme)
+        item["temperature"] = _fmt_number(
+            _safe_float(item.get("temperature"), 0.3)
+        )
+        item["context_turns"] = str(item.get("context_turns", 3))
+        return item
+
+    def _add_pending_scheme(self, scheme: dict) -> None:
+        if self._pending_schemes is None:
+            return
+        scheme_id = str(scheme.get("id") or "")
+        if any(
+            str(item.get("id") or "") == scheme_id
+            for item in self._pending_schemes
+        ):
+            return
+        self._pending_schemes.append(dict(scheme))
+        if self._pending_keys is not None:
+            self._pending_keys[scheme_id] = ""
+
+    def _local_model_downloaded(self, model: str, code: int) -> None:
+        try:
+            self._refresh_components()
+        except Exception:
+            pass
+        if code != 0:
+            self.status.configure(
+                text="本地模型下载失败，请查看下载窗口中的错误信息"
+            )
+            return
+        if not self.load_ok:
+            return
+        self._sync_current_scheme()
+        scheme = self._find_local_scheme(model)
+        added = False
+        if scheme is None:
+            try:
+                disk_scheme, _created = add_local_scheme(
+                    self.base_dir, model
+                )
+            except Exception as exc:
+                self.status.configure(
+                    text=f"本地模型已下载，但自动添加翻译方案失败：{exc}"
+                )
+                return
+            scheme = self._scheme_for_ui(disk_scheme)
+            self.schemes.append(scheme)
+            self.scheme_keys[str(scheme["id"])] = ""
+            self._add_pending_scheme(scheme)
+            self._refresh_scheme_choices()
+            added = True
+        name = str(scheme.get("name") or model)
+        if added:
+            self.status.configure(
+                text=f"已自动添加翻译方案“{name}”，可在“翻译”页选择并保存"
+            )
+        else:
+            self.status.configure(
+                text=f"本地模型已下载，翻译方案“{name}”已存在"
+            )
 
     def _build_glossary_tab(self) -> None:
         tab = self._new_tab("术语表")
@@ -2126,6 +2235,7 @@ class SettingsApp(ttk.Frame):
                 text=(
                     "本地 Ollama：启动机器人时自动启动/停止 Ollama。"
                     "API 地址固定 127.0.0.1:11434，不需要 Key 和代理。"
+                    "下载本地模型后会自动新增方案。"
                 )
             )
         else:

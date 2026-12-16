@@ -366,6 +366,67 @@ def test_download_ollama_model_skips_when_installed(monkeypatch, tmp_path):
         root.destroy()
 
 
+def test_download_ollama_model_registers_local_scheme(monkeypatch, tmp_path):
+    prepare(tmp_path)
+    shutil.copy(ROOT / "models.json", tmp_path / "models.json")
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app.comp_model.set("qwen3:8b")
+        monkeypatch.setattr(
+            gui_mod, "find_ollama", lambda *_args: "ollama.exe"
+        )
+        monkeypatch.setattr(gui_mod, "ollama_running", lambda: False)
+        monkeypatch.setattr(
+            gui_mod.messagebox, "askyesno", lambda *a, **k: True
+        )
+        calls = []
+
+        def fake_cli(script, *args, **kwargs):
+            calls.append((script, args, kwargs))
+            return None
+
+        app._run_component_cli = fake_cli
+        app._download_selected_model()
+
+        assert len(calls) == 1
+        script, args, kwargs = calls[0]
+        assert script == "ollama_setup.py"
+        assert args == ("pull", "--model", "qwen3:8b")
+        assert "自动在“翻译”页新增" in kwargs["message"]
+        kwargs["on_done"](0)
+
+        scheme = next(
+            item for item in app.schemes if item.get("model") == "qwen3:8b"
+        )
+        assert scheme["name"] == "本地 Qwen3 8B"
+        assert scheme["type"] == "ollama"
+        assert "本地 Qwen3 8B" in app.scheme_combo.cget("values")
+        assert "已自动添加翻译方案" in app.status.cget("text")
+
+        app._load_scheme_into_ui(scheme["id"])
+        assert app.var_api_base.get() == gui_mod.LOCAL_API_BASE
+        assert "下载本地模型后会自动新增方案" in app.profile_hint.cget(
+            "text"
+        )
+        assert any(
+            "下载完成后会自动在“翻译”页新增对应方案" in text
+            for text in _widget_texts(app)
+        )
+        from src.model_schemes import load_scheme_store
+
+        disk = load_scheme_store(tmp_path)
+        assert any(
+            item["model"] == "qwen3:8b" for item in disk["schemes"]
+        )
+    finally:
+        root.destroy()
+
+
 def test_settings_app_switch_scheme_switches_all_fields(tmp_path):
     prepare(tmp_path)
     try:

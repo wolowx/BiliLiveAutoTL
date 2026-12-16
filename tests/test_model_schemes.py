@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,7 @@ import pytest
 from src.model_schemes import (
     LOCAL_API_BASE,
     SchemeError,
+    add_local_scheme,
     build_legacy_store,
     ensure_scheme_store,
     load_scheme_store,
@@ -17,6 +19,8 @@ from src.model_schemes import (
     validate_scheme,
 )
 from src.secret_store import read_scheme_key, scheme_key_path, write_scheme_key
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def openai_scheme(**overrides):
@@ -344,3 +348,74 @@ def test_ensure_scheme_store_writes_keys_and_clears_plaintext(tmp_path):
     )
     assert config["translation"]["api_key"] == ""
     assert load_scheme_store(tmp_path) is not None
+
+
+def test_add_local_scheme_creates_once_and_keeps_active(tmp_path):
+    shutil.copy(ROOT / "models.json", tmp_path / "models.json")
+    store = ensure_scheme_store(
+        tmp_path, ini=legacy_ini(), config=legacy_config()
+    )
+    active_before = store["active"]
+
+    scheme, added = add_local_scheme(tmp_path, "qwen3:8b")
+
+    assert added is True
+    assert scheme["name"] == "本地 Qwen3 8B"
+    assert scheme["type"] == "ollama"
+    assert scheme["model"] == "qwen3:8b"
+    assert scheme["api_base"] == LOCAL_API_BASE
+    assert scheme["proxy"] == ""
+    assert scheme["thinking_style"] == "off"
+    loaded = load_scheme_store(tmp_path)
+    assert loaded["active"] == active_before
+    assert {
+        "id": scheme["id"],
+        "name": "本地 Qwen3 8B",
+        "type": "ollama",
+        "model": "qwen3:8b",
+        "api_base": LOCAL_API_BASE,
+    }.items() <= next(
+        item for item in loaded["schemes"] if item["id"] == scheme["id"]
+    ).items()
+
+    again, added_again = add_local_scheme(tmp_path, "qwen3:8b")
+    assert added_again is False
+    assert again["id"] == scheme["id"]
+    assert len(load_scheme_store(tmp_path)["schemes"]) == len(
+        loaded["schemes"]
+    )
+
+
+def test_add_local_scheme_reuses_default_hunyuan(tmp_path):
+    ensure_scheme_store(tmp_path, ini=legacy_ini(), config=legacy_config())
+    before = load_scheme_store(tmp_path)
+
+    scheme, added = add_local_scheme(tmp_path, "hunyuan-mt-7b:q5_k_m")
+
+    assert added is False
+    assert scheme["name"] == "本地 Hunyuan"
+    assert len(load_scheme_store(tmp_path)["schemes"]) == len(
+        before["schemes"]
+    )
+
+
+def test_add_local_scheme_avoids_duplicate_name(tmp_path):
+    shutil.copy(ROOT / "models.json", tmp_path / "models.json")
+    scheme = normalize_scheme(
+        {
+            "id": "existing-local",
+            "name": "本地 Qwen3 8B",
+            "type": "ollama",
+            "model": "some-other-model",
+        }
+    )
+    save_scheme_store(
+        tmp_path,
+        {"version": 2, "active": "existing-local", "schemes": [scheme]},
+    )
+
+    created, added = add_local_scheme(tmp_path, "qwen3:8b")
+
+    assert added is True
+    assert created["name"] == "本地 Qwen3 8B (2)"
+    assert created["model"] == "qwen3:8b"

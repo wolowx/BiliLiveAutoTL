@@ -87,3 +87,47 @@ def test_ffmpeg_cli_passes_mirror_and_parallel(monkeypatch):
     assert kwargs["connections"] == 4
     assert kwargs["resume"] is True
     assert kwargs["mirrors"] == ["https://mirror.example/ffmpeg.zip"]
+
+
+def test_ollama_pull_adds_local_scheme(monkeypatch, tmp_path, capsys):
+    import shutil
+
+    from src.model_schemes import LOCAL_API_BASE, load_scheme_store
+
+    root = Path(__file__).resolve().parents[1]
+    shutil.copy(root / "models.json", tmp_path / "models.json")
+    monkeypatch.setattr(ollama_setup, "ROOT", tmp_path)
+    calls = []
+    monkeypatch.setattr(
+        ollama_setup, "find_ollama", lambda *a, **k: "ollama.exe"
+    )
+    monkeypatch.setattr(
+        ollama_setup, "load_model_catalog", lambda *a, **k: []
+    )
+    monkeypatch.setattr(
+        ollama_setup,
+        "ensure_model",
+        lambda *a, **k: calls.append("pull") or "qwen3:8b",
+    )
+    monkeypatch.setattr(
+        ollama_setup,
+        "update_config_ollama",
+        lambda *a, **k: calls.append("config"),
+    )
+
+    code = ollama_setup.cmd_pull(
+        SimpleNamespace(
+            model="qwen3:8b", exe=None, models_dir=str(tmp_path / "models")
+        )
+    )
+
+    assert code == 0
+    assert calls == ["pull", "config"]
+    store = load_scheme_store(tmp_path)
+    scheme = next(
+        item for item in store["schemes"] if item["model"] == "qwen3:8b"
+    )
+    assert scheme["name"] == "本地 Qwen3 8B"
+    assert scheme["type"] == "ollama"
+    assert scheme["api_base"] == LOCAL_API_BASE
+    assert "已自动添加翻译方案" in capsys.readouterr().out
