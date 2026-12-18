@@ -1144,3 +1144,50 @@ def test_running_state_values_includes_shutdown_after_live():
         {"room_id": 1, "keep_waiting": False, "shutdown_after_live": True}
     )
     assert values["shutdown_after_live"] is True
+
+
+async def test_shutdown_audio_exhaustion_ends_session_cleanly():
+    def broken_audio():
+        async def gen():
+            raise RuntimeError("ffmpeg died")
+            yield b""
+
+        return gen()
+
+    deps = make_deps(
+        audio_factory=broken_audio,
+        room_monitor=FakeRoomMonitor(live=True, refresh_live=True),
+    )
+    cfg = make_cfg()
+    cfg["keep_waiting"] = False
+    cfg["shutdown_after_live"] = True
+    code = await run(cfg, deps)
+    assert code == 0
+    assert deps.audio_session_end is True
+    assert deps.offline_confirmed is True
+
+
+async def test_shutdown_audio_exhaustion_uses_hot_values():
+    def broken_audio():
+        async def gen():
+            raise RuntimeError("ffmpeg died")
+            yield b""
+
+        return gen()
+
+    deps = make_deps(
+        audio_factory=broken_audio,
+        room_monitor=FakeRoomMonitor(live=True, refresh_live=True),
+    )
+    deps.hot = SimpleNamespace(
+        keep_waiting=False,
+        shutdown_after_live=True,
+        max_wait_seconds=120,
+        attach_pipeline=lambda _pipeline: None,
+    )
+    cfg = make_cfg()
+    cfg["keep_waiting"] = False
+    cfg["shutdown_after_live"] = False
+    code = await run(cfg, deps)
+    assert code == 0
+    assert deps.offline_confirmed is True

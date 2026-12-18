@@ -267,37 +267,47 @@ class Pipeline:
                     live = await self._room_live()
                     if live is False:
                         self._stop_confirmed_offline(queue)
-                    elif self.config.get("keep_waiting", False):
-                        log.warning(
-                            "音频连续 %d 次重连失败；按本场结束处理，"
-                            "等待下次开播",
-                            self.max_reconnect_attempts,
-                        )
-                        self.deps.audio_session_end = True
-                        self.deps.notifier.notify(
-                            "live_end",
-                            "本场结束",
-                            "音频重连失败，等待下次开播",
-                        )
-                        self._put_terminal(
-                            queue,
-                            PipelineStopped(
-                                "音频重连失败，按本场结束处理"
-                            ),
-                        )
                     else:
-                        log.warning(
-                            "音频连续 %d 次重连失败，停止机器人",
-                            self.max_reconnect_attempts,
+                        keep_waiting, shutdown_after_live = _end_actions(
+                            self.config, getattr(self.deps, "hot", None)
                         )
-                        self.deps.notifier.notify(
-                            "pipeline_error",
-                            "音频中断",
-                            f"连续 {self.max_reconnect_attempts} 次重连失败，退出",
-                        )
-                        self._put_terminal(
-                            queue, PipelineFatalError(str(exc))
-                        )
+                        if keep_waiting or shutdown_after_live:
+                            action = (
+                                "等待下次开播"
+                                if keep_waiting
+                                else "退出并关机"
+                            )
+                            log.warning(
+                                "音频连续 %d 次重连失败；按本场结束处理，%s",
+                                self.max_reconnect_attempts,
+                                action,
+                            )
+                            self.deps.audio_session_end = True
+                            self.deps.offline_confirmed = True
+                            self.deps.notifier.notify(
+                                "live_end",
+                                "本场结束",
+                                f"音频重连失败，{action}",
+                            )
+                            self._put_terminal(
+                                queue,
+                                PipelineStopped(
+                                    "音频重连失败，按本场结束处理"
+                                ),
+                            )
+                        else:
+                            log.warning(
+                                "音频连续 %d 次重连失败，停止机器人",
+                                self.max_reconnect_attempts,
+                            )
+                            self.deps.notifier.notify(
+                                "pipeline_error",
+                                "音频中断",
+                                f"连续 {self.max_reconnect_attempts} 次重连失败，退出",
+                            )
+                            self._put_terminal(
+                                queue, PipelineFatalError(str(exc))
+                            )
                     return
                 log.warning(
                     "音频中断（%d/%d），重连: %s",
