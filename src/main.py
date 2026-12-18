@@ -134,6 +134,8 @@ class Deps:
     session_live_seen: bool = False
     started_notified: bool = False
     audio_session_end: bool = False
+    offline_confirmed: bool = False
+    shutdown_requested: bool = False
 
 
 # 2026-12-06 全量转录统计：正常译文最多 3 段（36155 条中仅 8 条），
@@ -397,6 +399,7 @@ class Pipeline:
             log.debug("写入音频状态失败: %s", exc)
 
     def _stop_confirmed_offline(self, queue: asyncio.Queue) -> None:
+        self.deps.offline_confirmed = True
         log.info(
             "音频连续 %d 次重连失败，已确认下播，停止翻译",
             self.max_reconnect_attempts,
@@ -577,14 +580,23 @@ class Pipeline:
         return ""
 
 
+def _end_actions(config: dict, hot=None) -> tuple[bool, bool]:
+    """返回 (结束后继续等待, 下播后关机)。"""
+    if hot is not None:
+        keep_waiting = bool(getattr(hot, "keep_waiting", False))
+        shutdown = bool(getattr(hot, "shutdown_after_live", False))
+    else:
+        keep_waiting = bool(config.get("keep_waiting", False))
+        shutdown = bool(config.get("shutdown_after_live", False))
+    return keep_waiting, shutdown
+
+
 def _live_end_message(config: dict, hot=None) -> str:
-    keep_waiting = (
-        bool(hot.keep_waiting)
-        if hot is not None
-        else bool(config.get("keep_waiting", False))
-    )
+    keep_waiting, shutdown = _end_actions(config, hot)
     if keep_waiting:
         return "机器人继续等待下次开播"
+    if shutdown:
+        return "机器人退出并关机"
     return "机器人退出"
 
 
@@ -659,6 +671,7 @@ async def run(config: dict, deps: Deps) -> int:
                 )
                 await _cancel_tasks(pending)
                 return 5
+            deps.offline_confirmed = True
             notifier.notify(
                 "live_end", "主播下播",
                 _live_end_message(config, deps.hot),
@@ -716,6 +729,7 @@ async def run(config: dict, deps: Deps) -> int:
                 f"{type(exc).__name__}: {exc}",
             )
             return 5
+        deps.offline_confirmed = True
         notifier.notify(
             "live_end", "主播下播", _live_end_message(config, deps.hot)
         )
@@ -747,13 +761,20 @@ async def run_forever(config: dict, deps: Deps) -> int:
     while True:
         deps.session_live_seen = False
         deps.audio_session_end = False
+        deps.offline_confirmed = False
         code = await run(config, deps)
         hot = getattr(deps, "hot", None)
-        keep_waiting = (
-            bool(hot.keep_waiting)
-            if hot is not None
-            else bool(config.get("keep_waiting", False))
-        )
+        keep_waiting, shutdown_after_live = _end_actions(config, hot)
+        if (
+            code == 0
+            and deps.session_live_seen
+            and deps.offline_confirmed
+            and shutdown_after_live
+            and not keep_waiting
+        ):
+            deps.shutdown_requested = True
+            log.info("直播已结束，准备关机")
+            return 0
         if code != 0 or not keep_waiting or not deps.session_live_seen:
             return code
         if deps.audio_session_end:
@@ -995,6 +1016,9 @@ def running_state_values(cfg: dict) -> dict:
         "dry_run": bool(cfg.get("dry_run", True)),
         "preload_asr": bool(cfg.get("preload_asr", False)),
         "keep_waiting": bool(cfg.get("keep_waiting", False)),
+        "shutdown_after_live": bool(
+            cfg.get("shutdown_after_live", False)
+        ),
         "poll_interval_seconds": int(cfg.get("poll_interval_seconds", 30)),
         "max_wait_for_live_seconds": int(
             cfg.get("max_wait_for_live_seconds", 7200)
@@ -1015,6 +1039,45 @@ def running_state_values(cfg: dict) -> dict:
         "prompt": str(translation.get("raw_prompt") or ""),
         "glossary": str(translation.get("raw_glossary") or ""),
     }
+
+
+SHUTDOWN_DELAY_SECONDS = 30
+
+
+def request_system_shutdown(
+    delay_seconds: int = SHUTDOWN_DELAY_SECONDS, *, runner=None
+) -> bool:
+    """下播后延迟关机；仅在 Windows 生效，失败只记日志。"""
+    if os.name != "nt":
+        log.warning("当前系统不支持自动关机")
+        return False
+    if runner is None:
+        runner = subprocess.run
+    try:
+        proc = runner(
+            [
+                "shutdown",
+                "/s",
+                "/t",
+                str(int(delay_seconds)),
+                "/c",
+                "BiliLiveAutoTL: 直播已结束，即将关机",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            check=False,
+        )
+    except Exception as exc:
+        log.warning("安排关机失败: %s", exc)
+        return False
+    code = getattr(proc, "returncode", 1)
+    if code != 0:
+        log.warning("安排关机失败: shutdown 返回 %s", code)
+        return False
+    log.info("已安排 %d 秒后关机（可用 shutdown /a 取消）", delay_seconds)
+    return True
 
 
 async def async_main() -> int:
@@ -1057,6 +1120,7 @@ async def async_main() -> int:
     watchdog = None
     watchdog_task = None
     sleep_guard = SleepGuard()
+    shutdown_pending = False
     try:
         cred = await ensure_login(
             cfg, notifier, interactive=False, base_dir=ROOT
@@ -1273,7 +1337,9 @@ async def async_main() -> int:
         hot_reloader.start()
         sleep_guard.start()
 
-        return await run_forever(cfg, deps)
+        result = await run_forever(cfg, deps)
+        shutdown_pending = bool(getattr(deps, "shutdown_requested", False))
+        return result
     except LoginError as exc:
         logger.error("登录失败: %s", exc)
         notifier.notify("auth_error", "登录失败", str(exc))
@@ -1307,6 +1373,16 @@ async def async_main() -> int:
         if transcript is not None:
             transcript.close()
         lock.release()
+        if shutdown_pending:
+            if request_system_shutdown():
+                notifier.notify(
+                    "live_end",
+                    "下播关机",
+                    f"{SHUTDOWN_DELAY_SECONDS} 秒后关机"
+                    "（shutdown /a 可取消）",
+                )
+            else:
+                log.warning("自动关机未生效，机器人已退出")
 
 
 def main() -> int:

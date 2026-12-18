@@ -492,13 +492,21 @@ def parse_settings(raw: dict) -> dict:
         if not value.startswith(("http://", "https://")):
             raise SettingsError(f"{label} 必须以 http:// 或 https:// 开头")
 
+    keep_waiting = _bool_value(raw, "keep_waiting", False)
+    shutdown_after_live = _bool_value(raw, "shutdown_after_live", False)
+    if keep_waiting and shutdown_after_live:
+        raise SettingsError(
+            "“结束后继续等待下次开播”和“下播后关机”只能选一个"
+        )
+
     return {
         "room_id": room_id,
         "wait_minutes": wait_minutes,
         "poll_seconds": poll_seconds,
         "dry_run": _bool_value(raw, "dry_run", True),
         "preload_asr": _bool_value(raw, "preload_asr", False),
-        "keep_waiting": _bool_value(raw, "keep_waiting", False),
+        "keep_waiting": keep_waiting,
+        "shutdown_after_live": shutdown_after_live,
         "interval_min": interval_min,
         "interval_max": interval_max,
         "prefix": _text(raw, "prefix"),

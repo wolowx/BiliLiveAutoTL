@@ -51,6 +51,7 @@ def test_settings_app_loads_example_files(tmp_path):
         assert app.var_dry.get() is True
         assert app.var_preload_asr.get() is False
         assert app.var_stay_after_live.get() is True
+        assert app.var_shutdown_after_live.get() is False
         assert app.var_wait_minutes.get() == "1440"
         assert app.var_poll_seconds.get() == "20"
         assert app.var_energy.get() == "10"
@@ -1930,3 +1931,56 @@ def test_second_gui_lock_is_rejected(tmp_path):
         assert second.acquire() is False
     finally:
         first.release()
+
+
+def test_settings_app_shutdown_after_live_is_exclusive_and_saves(
+    monkeypatch, tmp_path
+):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        assert app.var_shutdown_after_live.get() is False
+        assert app.var_stay_after_live.get() is True
+
+        app.var_shutdown_after_live.set(True)
+        app._on_shutdown_after_live_toggled()
+        assert app.var_stay_after_live.get() is False
+        assert app.var_shutdown_after_live.get() is True
+
+        app.var_stay_after_live.set(True)
+        app._on_stay_after_live_toggled()
+        assert app.var_shutdown_after_live.get() is False
+        assert app.var_stay_after_live.get() is True
+
+        app.var_shutdown_after_live.set(True)
+        app._on_shutdown_after_live_toggled()
+        monkeypatch.setattr(
+            "tools.settings_gui.messagebox.askyesno",
+            lambda *args, **kwargs: True,
+        )
+        monkeypatch.setattr(
+            "tools.settings_gui.messagebox.showinfo",
+            lambda *args, **kwargs: None,
+        )
+        monkeypatch.setattr(
+            "tools.settings_gui.messagebox.showerror",
+            lambda *args, **kwargs: None,
+        )
+        app.var_room.set("24481463")
+        app.save()
+    finally:
+        root.destroy()
+
+    ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
+    assert "下播后关机 = 是" in ini_text
+    assert "结束后继续等待 = 否" in ini_text
+    hot = json.loads(
+        (tmp_path / "data" / "热更新.json").read_text(encoding="utf-8")
+    )
+    assert hot["values"]["shutdown_after_live"] is True
+    assert hot["values"]["keep_waiting"] is False

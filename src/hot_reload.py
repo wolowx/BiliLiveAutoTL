@@ -73,6 +73,7 @@ _MISSING = object()
 _TOP_LABELS = {
     "dry_run": "试运行",
     "keep_waiting": "结束后继续等待",
+    "shutdown_after_live": "下播后关机",
     "poll_interval_seconds": "轮询间隔",
     "max_wait_for_live_seconds": "最长等待",
 }
@@ -140,6 +141,9 @@ class HotReloader:
         self.config = config
         self.room_id = int(config.get("room_id") or 0)
         self.keep_waiting = bool(config.get("keep_waiting", False))
+        self.shutdown_after_live = bool(
+            config.get("shutdown_after_live", False)
+        )
         self.max_wait_seconds = int(
             config.get("max_wait_for_live_seconds", 7200) or 7200
         )
@@ -272,9 +276,26 @@ class HotReloader:
             keep_waiting = values.get("keep_waiting")
             if isinstance(keep_waiting, bool):
                 self.keep_waiting = keep_waiting
+                if keep_waiting:
+                    self.shutdown_after_live = False
+                    state_updates["shutdown_after_live"] = False
                 state_updates["keep_waiting"] = keep_waiting
                 applied += self._diff(
                     None, {"keep_waiting": "结束后继续等待"}, values, old
+                )
+
+            shutdown_after_live = values.get("shutdown_after_live")
+            if isinstance(shutdown_after_live, bool):
+                self.shutdown_after_live = shutdown_after_live
+                if shutdown_after_live:
+                    self.keep_waiting = False
+                    state_updates["keep_waiting"] = False
+                state_updates["shutdown_after_live"] = shutdown_after_live
+                applied += self._diff(
+                    None,
+                    {"shutdown_after_live": "下播后关机"},
+                    values,
+                    old,
                 )
 
             poll = _number(values, "poll_interval_seconds")

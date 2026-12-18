@@ -416,6 +416,26 @@ def test_parse_settings_keep_waiting_defaults_to_false():
     assert parse_settings(raw)["keep_waiting"] is False
 
 
+def test_parse_settings_shutdown_after_live_defaults_to_false():
+    raw = valid_raw()
+    raw.pop("shutdown_after_live", None)
+    assert parse_settings(raw)["shutdown_after_live"] is False
+
+
+def test_parse_settings_accepts_shutdown_after_live_alone():
+    raw = valid_raw(keep_waiting=False, shutdown_after_live=True)
+    parsed = parse_settings(raw)
+    assert parsed["keep_waiting"] is False
+    assert parsed["shutdown_after_live"] is True
+
+
+def test_parse_settings_rejects_waiting_and_shutdown_together():
+    raw = valid_raw(keep_waiting=True, shutdown_after_live=True)
+    with pytest.raises(SettingsError) as exc:
+        parse_settings(raw)
+    assert "只能选一个" in str(exc.value)
+
+
 def test_parse_settings_segmentation_defaults():
     raw = valid_raw()
     raw.pop("max_speech_seconds")

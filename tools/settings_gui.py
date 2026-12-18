@@ -284,6 +284,9 @@ class SettingsApp(ttk.Frame):
         self.var_stay_after_live = tk.BooleanVar(
             value=bool(DEFAULTS["keep_waiting"])
         )
+        self.var_shutdown_after_live = tk.BooleanVar(
+            value=bool(DEFAULTS["shutdown_after_live"])
+        )
         self.var_wait_minutes = tk.StringVar(
             value=str(DEFAULTS["max_wait_for_live_seconds"] // 60)
         )
@@ -581,13 +584,21 @@ class SettingsApp(ttk.Frame):
                 "（ASR 会先结束，最多等上面设置的时长）"
             ),
             variable=self.var_stay_after_live,
+            command=self._on_stay_after_live_toggled,
         ).grid(row=3, column=0, columnspan=4, sticky="w", pady=(6, 0))
+        ttk.Checkbutton(
+            wait_frame,
+            text="直播结束后自动关机（清理完成后 30 秒关机）",
+            variable=self.var_shutdown_after_live,
+            command=self._on_shutdown_after_live_toggled,
+        ).grid(row=4, column=0, columnspan=4, sticky="w", pady=(6, 0))
         _hint_label(
             wait_frame,
             "最长等待从点击“启动机器人”或上一场结束后开始算。"
             "默认 120 分钟。轮询间隔默认 30 秒。"
-            "不勾选预加载时，开播后才加载模型，等待期间更省显存。",
-        ).grid(row=4, column=0, columnspan=4, sticky="ew", pady=(4, 0))
+            "不勾选预加载时，开播后才加载模型，等待期间更省显存。"
+            "“继续等待下次开播”和“下播后自动关机”只能选一个。",
+        ).grid(row=5, column=0, columnspan=4, sticky="ew", pady=(4, 0))
 
         account = ttk.LabelFrame(tab, text="发送账号", padding=8)
         account.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(12, 0))
@@ -1886,11 +1897,16 @@ class SettingsApp(ttk.Frame):
                 run.get("提前预加载模型"), DEFAULTS["preload_asr"]
             )
         )
-        self.var_stay_after_live.set(
-            _parse_bool(
-                run.get("结束后继续等待"), DEFAULTS["keep_waiting"]
-            )
+        keep_waiting = _parse_bool(
+            run.get("结束后继续等待"), DEFAULTS["keep_waiting"]
         )
+        shutdown_after_live = _parse_bool(
+            run.get("下播后关机"), DEFAULTS["shutdown_after_live"]
+        )
+        if keep_waiting and shutdown_after_live:
+            shutdown_after_live = False
+        self.var_stay_after_live.set(keep_waiting)
+        self.var_shutdown_after_live.set(shutdown_after_live)
         self.var_interval_min.set(
             str(
                 danmaku.get(
@@ -2253,6 +2269,9 @@ class SettingsApp(ttk.Frame):
             "dry_run": bool(self.var_dry.get()),
             "preload_asr": bool(self.var_preload_asr.get()),
             "keep_waiting": bool(self.var_stay_after_live.get()),
+            "shutdown_after_live": bool(
+                self.var_shutdown_after_live.get()
+            ),
             "wait_minutes": self.var_wait_minutes.get().strip(),
             "poll_seconds": self.var_poll_seconds.get().strip(),
             "interval_min": self.var_interval_min.get().strip(),
@@ -2358,6 +2377,20 @@ class SettingsApp(ttk.Frame):
                 else "固定百分比，跨直播间可能需要重调"
             )
         )
+
+    def _on_stay_after_live_toggled(self) -> None:
+        if (
+            self.var_stay_after_live.get()
+            and self.var_shutdown_after_live.get()
+        ):
+            self.var_shutdown_after_live.set(False)
+
+    def _on_shutdown_after_live_toggled(self) -> None:
+        if (
+            self.var_shutdown_after_live.get()
+            and self.var_stay_after_live.get()
+        ):
+            self.var_stay_after_live.set(False)
 
     def _update_banner(self) -> None:
         if self.var_dry.get():
@@ -3377,6 +3410,7 @@ class SettingsApp(ttk.Frame):
         return {
             "dry_run": parsed["dry_run"],
             "keep_waiting": parsed["keep_waiting"],
+            "shutdown_after_live": parsed["shutdown_after_live"],
             "poll_interval_seconds": parsed["poll_seconds"],
             "max_wait_for_live_seconds": parsed["wait_minutes"] * 60,
             "danmaku": {
@@ -3426,6 +3460,7 @@ class SettingsApp(ttk.Frame):
     _CHANGE_HOT_KEYS = (
         "dry_run",
         "keep_waiting",
+        "shutdown_after_live",
         "wait_minutes",
         "poll_seconds",
         "interval_min",
@@ -3476,6 +3511,7 @@ class SettingsApp(ttk.Frame):
             self.var_dry,
             self.var_preload_asr,
             self.var_stay_after_live,
+            self.var_shutdown_after_live,
             self.var_wait_minutes,
             self.var_poll_seconds,
             self.var_interval_min,
@@ -3642,6 +3678,7 @@ class SettingsApp(ttk.Frame):
             "dry_run": self.var_dry.get(),
             "preload_asr": self.var_preload_asr.get(),
             "keep_waiting": self.var_stay_after_live.get(),
+            "shutdown_after_live": self.var_shutdown_after_live.get(),
             "wait_minutes": self.var_wait_minutes.get(),
             "poll_seconds": self.var_poll_seconds.get(),
             "interval_min": self.var_interval_min.get(),
@@ -3770,6 +3807,9 @@ class SettingsApp(ttk.Frame):
             ),
             ("运行", "结束后继续等待"): (
                 "是" if parsed["keep_waiting"] else "否"
+            ),
+            ("运行", "下播后关机"): (
+                "是" if parsed["shutdown_after_live"] else "否"
             ),
             ("弹幕", "发送间隔最小"): _fmt_number(parsed["interval_min"]),
             ("弹幕", "发送间隔最大"): _fmt_number(parsed["interval_max"]),

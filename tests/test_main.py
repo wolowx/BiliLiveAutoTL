@@ -11,10 +11,14 @@ from src.main import (
     AsrService,
     Deps,
     Pipeline,
+    PipelineStopped,
     _ensure_asr_ready,
+    _live_end_message,
+    request_system_shutdown,
     resolve_base_dir,
     run,
     run_forever,
+    running_state_values,
     start_local_model_service,
 )
 from src.room_monitor import RoomMonitorError
@@ -1012,3 +1016,131 @@ def test_resolve_base_dir_resolves_relative_override(tmp_path):
     assert resolve_base_dir(
         code, {"AUTOTL_BASE_DIR": "preview"}
     ) == (code / "preview").resolve()
+
+
+def test_live_end_message_mentions_shutdown():
+    assert _live_end_message({"shutdown_after_live": True}) == "机器人退出并关机"
+    assert _live_end_message({"keep_waiting": True}) == "机器人继续等待下次开播"
+    assert (
+        _live_end_message(
+            {"keep_waiting": False},
+            SimpleNamespace(keep_waiting=False, shutdown_after_live=True),
+        )
+        == "机器人退出并关机"
+    )
+
+
+def test_request_system_shutdown_command():
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append((cmd, kwargs))
+        return SimpleNamespace(returncode=0)
+
+    assert request_system_shutdown(30, runner=fake_run) is True
+    cmd, kwargs = calls[0]
+    assert cmd[:4] == ["shutdown", "/s", "/t", "30"]
+    assert kwargs["check"] is False
+    assert kwargs["capture_output"] is True
+
+
+def test_request_system_shutdown_reports_failure():
+    def fake_run(cmd, **kwargs):
+        return SimpleNamespace(returncode=1)
+
+    assert request_system_shutdown(30, runner=fake_run) is False
+
+
+def test_stop_confirmed_offline_marks_flag():
+    deps = make_deps(audio_factory=lambda: None)
+    pipeline = Pipeline(make_cfg(), deps)
+    queue = asyncio.Queue()
+    pipeline._stop_confirmed_offline(queue)
+    assert deps.offline_confirmed is True
+    assert isinstance(queue.get_nowait(), PipelineStopped)
+
+
+async def test_run_marks_offline_confirmed_on_normal_offline():
+    offline = asyncio.Event()
+    deps = make_deps(
+        audio_factory=once_then_wait(b""),
+        room_monitor=FakeRoomMonitor(live=True, offline_event=offline),
+    )
+    task = asyncio.create_task(run(make_cfg(), deps))
+    await asyncio.sleep(0)
+    offline.set()
+    code = await asyncio.wait_for(task, timeout=2)
+    assert code == 0
+    assert deps.offline_confirmed is True
+
+
+async def test_run_forever_requests_shutdown_after_offline(monkeypatch):
+    deps = make_deps(audio_factory=lambda: None)
+
+    async def fake_run(config, deps):
+        deps.session_live_seen = True
+        deps.offline_confirmed = True
+        return 0
+
+    monkeypatch.setattr("src.main.run", fake_run)
+    code = await run_forever(
+        {"keep_waiting": False, "shutdown_after_live": True}, deps
+    )
+    assert code == 0
+    assert deps.shutdown_requested is True
+
+
+async def test_run_forever_uses_hot_shutdown_after_live(monkeypatch):
+    deps = make_deps(audio_factory=lambda: None)
+    deps.hot = SimpleNamespace(
+        keep_waiting=False, shutdown_after_live=True, max_wait_seconds=120
+    )
+
+    async def fake_run(config, deps):
+        deps.session_live_seen = True
+        deps.offline_confirmed = True
+        return 0
+
+    monkeypatch.setattr("src.main.run", fake_run)
+    code = await run_forever(
+        {"keep_waiting": True, "shutdown_after_live": False}, deps
+    )
+    assert code == 0
+    assert deps.shutdown_requested is True
+
+
+async def test_run_forever_does_not_shutdown_without_confirmed_live_end(
+    monkeypatch,
+):
+    deps = make_deps(audio_factory=lambda: None)
+
+    async def fake_run(config, deps):
+        deps.session_live_seen = True
+        deps.offline_confirmed = False
+        return 0
+
+    monkeypatch.setattr("src.main.run", fake_run)
+    code = await run_forever({"shutdown_after_live": True}, deps)
+    assert code == 0
+    assert deps.shutdown_requested is False
+
+
+async def test_run_forever_does_not_shutdown_when_never_live(monkeypatch):
+    deps = make_deps(audio_factory=lambda: None)
+
+    async def fake_run(config, deps):
+        deps.session_live_seen = False
+        deps.offline_confirmed = True
+        return 0
+
+    monkeypatch.setattr("src.main.run", fake_run)
+    code = await run_forever({"shutdown_after_live": True}, deps)
+    assert code == 0
+    assert deps.shutdown_requested is False
+
+
+def test_running_state_values_includes_shutdown_after_live():
+    values = running_state_values(
+        {"room_id": 1, "keep_waiting": False, "shutdown_after_live": True}
+    )
+    assert values["shutdown_after_live"] is True

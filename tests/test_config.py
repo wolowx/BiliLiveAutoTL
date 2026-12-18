@@ -45,6 +45,7 @@ def test_loads_defaults(tmp_path):
     assert cfg["dry_run"] is True
     assert cfg["preload_asr"] is False
     assert cfg["keep_waiting"] is True
+    assert cfg["shutdown_after_live"] is False
     assert cfg["components"]["check_on_startup"] is True
     assert cfg["components"]["ffmpeg"]["auto_check"] is True
     assert cfg["translation"]["api_key"] == "sk-test"
@@ -255,6 +256,28 @@ def test_user_ini_enables_stay_after_live(tmp_path):
 """
     cfg = load_config(prepare(tmp_path, ini))
     assert cfg["keep_waiting"] is True
+
+
+def test_user_ini_enables_shutdown_after_live(tmp_path):
+    ini = """
+[运行]
+结束后继续等待 = 否
+下播后关机 = 是
+"""
+    cfg = load_config(prepare(tmp_path, ini))
+    assert cfg["keep_waiting"] is False
+    assert cfg["shutdown_after_live"] is True
+
+
+def test_user_ini_rejects_waiting_and_shutdown_together(tmp_path):
+    ini = """
+[运行]
+结束后继续等待 = 是
+下播后关机 = 是
+"""
+    with pytest.raises(ConfigError) as exc:
+        load_config(prepare(tmp_path, ini))
+    assert "下播后关机" in str(exc.value)
 
 
 def test_user_ini_enables_asr_preload(tmp_path):

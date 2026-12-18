@@ -40,6 +40,7 @@ DEFAULTS: dict = {
     "max_audio_reconnect_attempts": 8,
     "stream_quality_recheck_seconds": 60,
     "keep_waiting": False,
+    "shutdown_after_live": False,
     "dry_run": True,
     "preload_asr": False,
     "components": {
@@ -183,6 +184,7 @@ USER_SETTING_MAP: dict[str, tuple[str, str, type]] = {
     "试运行": ("", "dry_run", bool),
     "提前预加载模型": ("", "preload_asr", bool),
     "结束后继续等待": ("", "keep_waiting", bool),
+    "下播后关机": ("", "shutdown_after_live", bool),
     "直播间号": ("", "room_id", int),
     "能量阈值百分比": ("vad", "energy_threshold", float),
     "阈值模式": ("vad", "mode", str),
@@ -719,6 +721,16 @@ def validate_config(cfg: dict) -> None:
 
     if not isinstance(cfg.get("keep_waiting", False), bool):
         raise ConfigError("keep_waiting", "必须是布尔值（true/false）")
+
+    shutdown_after_live = cfg.get("shutdown_after_live", False)
+    if not isinstance(shutdown_after_live, bool):
+        raise ConfigError(
+            "shutdown_after_live", "必须是布尔值（true/false）"
+        )
+    if cfg.get("keep_waiting", False) and shutdown_after_live:
+        raise ConfigError(
+            "下播后关机", "不能与“结束后继续等待”同时开启"
+        )
 
     max_reconnects = cfg.get("max_audio_reconnect_attempts", 8)
     if (

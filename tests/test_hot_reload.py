@@ -250,3 +250,27 @@ def test_skipped_translation_is_not_written_to_running_state(tmp_path):
     values = (data or {}).get("values") or {}
     assert "translation" not in values
     assert "prompt" not in values
+
+
+def test_poll_applies_shutdown_after_live_and_clears_waiting(tmp_path):
+    reloader, _, _, _, _ = make_reloader(tmp_path)
+    write_hot(
+        reloader.path,
+        {"keep_waiting": False, "shutdown_after_live": True},
+        scheme_id="scheme-1",
+        room_id=1,
+    )
+    assert reloader.poll() is True
+    assert reloader.shutdown_after_live is True
+    assert reloader.keep_waiting is False
+
+    write_hot(
+        reloader.path,
+        {"keep_waiting": True, "shutdown_after_live": False},
+        scheme_id="scheme-1",
+        room_id=1,
+        seq=999,
+    )
+    assert reloader.poll() is True
+    assert reloader.keep_waiting is True
+    assert reloader.shutdown_after_live is False
