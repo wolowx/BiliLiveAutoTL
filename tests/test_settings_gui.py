@@ -829,8 +829,8 @@ def test_delete_history_room_removes_related_config(
     root.withdraw()
     try:
         app = SettingsApp(root, base_dir=tmp_path)
-        texts = _widget_texts(app)
-        assert "删除历史直播间" in texts
+        assert app.delete_room_button.cget("text") == "删除"
+        assert app.delete_room_button.pack_info()["side"] == "right"
         app.delete_history_room()
         assert any("确定删除历史直播间 24481463" in msg for msg in asked)
         assert "24481463术语表.txt" in asked[0]

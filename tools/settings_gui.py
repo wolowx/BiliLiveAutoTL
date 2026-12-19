@@ -521,7 +521,7 @@ class SettingsApp(ttk.Frame):
             row=0, column=0, sticky="w", pady=6
         )
         room_frame = ttk.Frame(tab)
-        room_frame.grid(row=0, column=1, sticky="w", pady=6)
+        room_frame.grid(row=0, column=1, sticky="ew", pady=6)
         self.room_combo = ttk.Combobox(
             room_frame,
             textvariable=self.var_room,
@@ -532,18 +532,18 @@ class SettingsApp(ttk.Frame):
         self.room_combo.bind(
             "<<ComboboxSelected>>", lambda _event: self._select_room_now()
         )
-        self.delete_room_button = ttk.Button(
-            room_frame,
-            text="删除历史直播间",
-            command=self.delete_history_room,
-        )
-        self.delete_room_button.pack(side="left", padx=(6, 0))
         ttk.Label(
             room_frame,
             text="（可直接输入，或下拉选择用过的直播间）",
             foreground="#666",
             font=_HINT_FONT,
         ).pack(side="left", padx=6)
+        self.delete_room_button = ttk.Button(
+            room_frame,
+            text="删除",
+            command=self.delete_history_room,
+        )
+        self.delete_room_button.pack(side="right")
         ttk.Checkbutton(
             tab,
             text="试运行（只翻译，不发弹幕）",
