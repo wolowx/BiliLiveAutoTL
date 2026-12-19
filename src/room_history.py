@@ -69,6 +69,16 @@ def add_room(path: Path, room_id: int, known=()) -> list[int]:
     return save_history(path, merged)
 
 
+def remove_room(path: Path, room_id: int) -> list[int]:
+    """从历史中删除指定房间；返回删除后实际写入的列表。"""
+    try:
+        target = int(room_id)
+    except (TypeError, ValueError):
+        return save_history(path, load_history(path))
+    rooms = [room for room in load_history(path) if room != target]
+    return save_history(path, rooms)
+
+
 def rooms_from_glossaries(base_dir: Path) -> list[int]:
     """从 {房间号}术语表.txt 推断用过的房间，按房间号从大到小。"""
     rooms: list[int] = []

@@ -7,6 +7,7 @@ from src.room_history import (
     history_path,
     load_history,
     normalize_rooms,
+    remove_room,
     rooms_from_glossaries,
     save_history,
 )
@@ -44,6 +45,19 @@ def test_add_room_caps_history(tmp_path):
     rooms = add_room(path, 999)
     assert len(rooms) == MAX_HISTORY
     assert rooms[0] == 999
+
+
+def test_remove_room_drops_only_target(tmp_path):
+    path = tmp_path / "data" / "直播间历史.json"
+    save_history(path, [1, 2, 3, 2])
+    assert remove_room(path, 2) == [1, 3]
+    assert load_history(path) == [1, 3]
+
+
+def test_remove_room_missing_file_returns_empty(tmp_path):
+    path = tmp_path / "data" / "直播间历史.json"
+    assert remove_room(path, 123) == []
+    assert load_history(path) == []
 
 
 def test_load_history_tolerates_bad_json(tmp_path):

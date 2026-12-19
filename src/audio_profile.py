@@ -39,3 +39,19 @@ def save_profile(base_dir: Path, room_id: int, profile: dict) -> None:
         json.dumps(data, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
+
+
+def delete_profile(base_dir: Path, room_id: int) -> bool:
+    """删除某个直播间的音频配置；返回是否真的删除了条目。"""
+    path = profile_path(base_dir)
+    data = load_all(base_dir)
+    key = str(int(room_id))
+    if key not in data:
+        return False
+    del data[key]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return True

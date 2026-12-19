@@ -32,7 +32,11 @@ from src.asr_setup import (  # noqa: E402
     update_config_asr_paths,
 )
 from src.app_info import RELEASES_URL, version_label  # noqa: E402
-from src.audio_profile import load_profile, save_profile  # noqa: E402
+from src.audio_profile import (  # noqa: E402
+    delete_profile,
+    load_profile,
+    save_profile,
+)
 from src.components import (  # noqa: E402
     check_ffmpeg_update,
     load_manifest,
@@ -82,6 +86,7 @@ from src.room_history import (  # noqa: E402
     history_path,
     load_history,
     normalize_rooms,
+    remove_room,
     rooms_from_glossaries,
 )
 from src.running_state import read_running_state  # noqa: E402
@@ -527,6 +532,12 @@ class SettingsApp(ttk.Frame):
         self.room_combo.bind(
             "<<ComboboxSelected>>", lambda _event: self._select_room_now()
         )
+        self.delete_room_button = ttk.Button(
+            room_frame,
+            text="删除历史直播间",
+            command=self.delete_history_room,
+        )
+        self.delete_room_button.pack(side="left", padx=(6, 0))
         ttk.Label(
             room_frame,
             text="（可直接输入，或下拉选择用过的直播间）",
@@ -2440,6 +2451,82 @@ class SettingsApp(ttk.Frame):
         combo = getattr(self, "room_combo", None)
         if combo is not None:
             combo.configure(values=[str(room) for room in self.room_history])
+
+    def delete_history_room(self) -> None:
+        """删除当前选中的历史直播间及其音频配置、术语表。"""
+        try:
+            room = int(self.var_room.get().strip())
+        except (TypeError, ValueError):
+            room = 0
+        if room <= 0 or room not in self.room_history:
+            messagebox.showinfo(
+                "删除历史直播间",
+                "请先从下拉列表选择要删除的历史直播间。",
+                parent=self,
+            )
+            return
+        glossary_path = self.base_dir / f"{room}术语表.txt"
+        details = ["直播间历史记录", "该房间的音频配置"]
+        if glossary_path.exists():
+            details.insert(1, f"术语表文件 {glossary_path.name}")
+        if not messagebox.askyesno(
+            "删除历史直播间",
+            f"确定删除历史直播间 {room} 吗？\n\n将同时删除：\n- "
+            + "\n- ".join(details)
+            + "\n\n删除后无法恢复。",
+            parent=self,
+        ):
+            return
+        self._cancel_room_switch()
+        errors: list[str] = []
+        try:
+            remove_room(self.history_path, room)
+        except OSError:
+            errors.append("直播间历史")
+        try:
+            delete_profile(self.base_dir, room)
+        except OSError:
+            errors.append("音频配置")
+        try:
+            glossary_path.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            errors.append("术语表")
+
+        # 已删除房间在内存里的草稿也要清掉，避免下次保存把文件写回来。
+        self.glossary_drafts.pop(room, None)
+        if self.glossary_room_id == room:
+            self.glossary_room_id = 0
+            self.glossary_text.delete("1.0", "end")
+        elif self.glossary_room_id > 0:
+            self._stash_glossary()
+        candidates = load_history(self.history_path)
+        candidates.extend(rooms_from_glossaries(self.base_dir))
+        self.room_history = normalize_rooms(candidates)[:MAX_HISTORY]
+        self._update_room_choices()
+        if self.room_history:
+            next_room = self.room_history[0]
+            self.var_room.set(str(next_room))
+            self._load_glossary_room(next_room)
+            self._apply_audio_profile(next_room)
+            self._apply_running_settings(next_room)
+        else:
+            self.var_room.set("")
+            self.glossary_room_id = 0
+            self.glossary_path = self.base_dir / "术语表.txt"
+            self._update_glossary_label()
+        self._update_glossary_hint()
+        if errors:
+            messagebox.showwarning(
+                "部分内容删除失败",
+                f"删除直播间 {room} 时，以下内容未能删除：\n"
+                + "\n".join(errors),
+                parent=self,
+            )
+            self.status.configure(text=f"删除直播间 {room} 时部分失败")
+        else:
+            self.status.configure(text=f"已删除历史直播间 {room}")
 
     def _on_room_changed(self) -> None:
         if self.loading:

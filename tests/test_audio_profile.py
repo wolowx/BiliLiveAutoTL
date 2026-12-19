@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 from src.audio_profile import (
+    delete_profile,
     load_all,
     load_profile,
     profile_path,
@@ -25,6 +26,21 @@ def test_save_profile_keeps_other_rooms(tmp_path):
     save_profile(tmp_path, 1, {"gain_db": 1})
     save_profile(tmp_path, 2, {"gain_db": 2})
     assert load_profile(tmp_path, 1)["gain_db"] == 1
+    assert load_profile(tmp_path, 2)["gain_db"] == 2
+
+
+def test_delete_profile_keeps_other_rooms(tmp_path):
+    save_profile(tmp_path, 1, {"gain_db": 1})
+    save_profile(tmp_path, 2, {"gain_db": 2})
+    assert delete_profile(tmp_path, 1) is True
+    assert load_profile(tmp_path, 1) == {}
+    assert load_profile(tmp_path, 2)["gain_db"] == 2
+
+
+def test_delete_profile_missing_returns_false(tmp_path):
+    assert delete_profile(tmp_path, 1) is False
+    save_profile(tmp_path, 2, {"gain_db": 2})
+    assert delete_profile(tmp_path, 1) is False
     assert load_profile(tmp_path, 2)["gain_db"] == 2
 
 

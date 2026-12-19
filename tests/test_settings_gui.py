@@ -787,6 +787,159 @@ def test_settings_app_room_combo_lists_history_and_glossaries(tmp_path):
         root.destroy()
 
 
+def _prepare_delete_room_case(tmp_path):
+    prepare(tmp_path)
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "直播间历史.json").write_text(
+        "[24481463, 22748536]", encoding="utf-8"
+    )
+    (data_dir / "音频配置.json").write_text(
+        json.dumps(
+            {
+                "24481463": {"gain_db": 6},
+                "22748536": {"gain_db": 11},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "24481463术语表.txt").write_text(
+        "A => 甲", encoding="utf-8"
+    )
+    (tmp_path / "22748536术语表.txt").write_text(
+        "B => 乙", encoding="utf-8"
+    )
+    return data_dir
+
+
+def test_delete_history_room_removes_related_config(
+    tmp_path, monkeypatch
+):
+    data_dir = _prepare_delete_room_case(tmp_path)
+    asked = []
+    monkeypatch.setattr(
+        gui_mod.messagebox,
+        "askyesno",
+        lambda title, msg, **kwargs: asked.append(msg) or True,
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        texts = _widget_texts(app)
+        assert "删除历史直播间" in texts
+        app.delete_history_room()
+        assert any("确定删除历史直播间 24481463" in msg for msg in asked)
+        assert "24481463术语表.txt" in asked[0]
+        assert app.var_room.get() == "22748536"
+        assert app.glossary_room_id == 22748536
+        assert app.glossary_text.get("1.0", "end-1c") == "B => 乙"
+        assert "24481463" not in list(app.room_combo.cget("values"))
+        assert app.room_history == [22748536]
+    finally:
+        root.destroy()
+
+    history = json.loads(
+        (data_dir / "直播间历史.json").read_text(encoding="utf-8")
+    )
+    assert history == [22748536]
+    profiles = json.loads(
+        (data_dir / "音频配置.json").read_text(encoding="utf-8")
+    )
+    assert set(profiles) == {"22748536"}
+    assert not (tmp_path / "24481463术语表.txt").exists()
+    assert (tmp_path / "22748536术语表.txt").exists()
+
+
+def test_delete_history_room_cancel_keeps_everything(tmp_path, monkeypatch):
+    data_dir = _prepare_delete_room_case(tmp_path)
+    monkeypatch.setattr(
+        gui_mod.messagebox, "askyesno", lambda *a, **k: False
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app.delete_history_room()
+        assert app.var_room.get() == "24481463"
+    finally:
+        root.destroy()
+    assert json.loads(
+        (data_dir / "直播间历史.json").read_text(encoding="utf-8")
+    ) == [24481463, 22748536]
+    assert (tmp_path / "24481463术语表.txt").exists()
+    profiles = json.loads(
+        (data_dir / "音频配置.json").read_text(encoding="utf-8")
+    )
+    assert set(profiles) == {"24481463", "22748536"}
+
+
+def test_delete_history_room_requires_history_selection(
+    tmp_path, monkeypatch
+):
+    _prepare_delete_room_case(tmp_path)
+    infos = []
+    monkeypatch.setattr(
+        gui_mod.messagebox,
+        "showinfo",
+        lambda title, msg, **kwargs: infos.append(msg),
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app.var_room.set("99999999")
+        app.delete_history_room()
+        assert infos and "请先从下拉列表选择" in infos[0]
+    finally:
+        root.destroy()
+
+
+def test_delete_last_history_room_clears_room_input(
+    tmp_path, monkeypatch
+):
+    prepare(tmp_path)
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "直播间历史.json").write_text(
+        "[24481463]", encoding="utf-8"
+    )
+    (tmp_path / "24481463术语表.txt").write_text(
+        "A => 甲", encoding="utf-8"
+    )
+    monkeypatch.setattr(
+        gui_mod.messagebox, "askyesno", lambda *a, **k: True
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app.delete_history_room()
+        assert app.var_room.get() == ""
+        assert app.glossary_room_id == 0
+        assert app.glossary_text.get("1.0", "end-1c") == ""
+        assert app.room_history == []
+        assert list(app.room_combo.cget("values")) == []
+    finally:
+        root.destroy()
+    assert json.loads(
+        (data_dir / "直播间历史.json").read_text(encoding="utf-8")
+    ) == []
+    assert not (tmp_path / "24481463术语表.txt").exists()
+
+
 def test_settings_app_switching_room_auto_loads_glossary(tmp_path):
     prepare(tmp_path)
     (tmp_path / "24481463术语表.txt").write_text(
