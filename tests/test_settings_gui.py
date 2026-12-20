@@ -13,6 +13,7 @@ from src.model_schemes import load_scheme_store
 from src.secret_store import read_scheme_key
 from tools import settings_gui as gui_mod
 from tools.settings_gui import SettingsApp
+from src import ui_theme
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -1201,14 +1202,14 @@ def test_settings_app_update_button_on_top_and_vad_controls_grayed(tmp_path):
             app.floor_unit,
         ):
             assert "disabled" in widget.state()
-        assert str(app.adaptive_hint.cget("foreground")) == "#aaa"
+        assert str(app.adaptive_hint.cget("foreground")) == ui_theme.MUTED
         assert "disabled" not in app.energy_spin.state()
 
         app.var_vad_mode.set(gui_mod._MODE_ADAPTIVE)
         root.update_idletasks()
         assert "disabled" not in app.margin_spin.state()
         assert "disabled" not in app.floor_spin.state()
-        assert str(app.adaptive_hint.cget("foreground")) == "#666"
+        assert str(app.adaptive_hint.cget("foreground")) == ui_theme.INFO_TEXT
         assert "disabled" in app.energy_spin.state()
     finally:
         root.destroy()
@@ -2221,6 +2222,193 @@ def test_check_updates_opens_release_page(monkeypatch):
     monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url))
     gui_mod.open_release_page()
     assert opened == [gui_mod.RELEASES_URL]
+
+
+def test_settings_app_applies_clam_theme_without_overriding_banner(tmp_path):
+    from tkinter import ttk
+
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        root.update_idletasks()
+        assert ttk.Style(root).theme_use() == "clam"
+        assert str(app.cget("style")) == "App.TFrame"
+        assert str(app.banner_row.cget("bg")) == "#e8f5e9"
+        app.var_dry.set(False)
+        root.update_idletasks()
+        assert str(app.banner_row.cget("bg")) == "#ffebee"
+        assert str(app.banner.cget("fg")) == "#b71c1c"
+        assert isinstance(app.adaptive_hint, ui_theme.HintBox)
+    finally:
+        root.destroy()
+
+
+def test_update_check_result_offers_download_and_opens_release_page(
+    monkeypatch, tmp_path
+):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        opened = []
+        confirms = []
+        monkeypatch.setattr(
+            gui_mod, "open_release_page", lambda: opened.append(True)
+        )
+        monkeypatch.setattr(
+            app,
+            "_confirm_update_download",
+            lambda current, latest: confirms.append((current, latest)) or True,
+        )
+        app._finish_update_check(
+            (
+                "ok",
+                {
+                    "current": "1.0.4",
+                    "latest": "1.0.5",
+                    "update_available": True,
+                    "url": gui_mod.RELEASES_URL,
+                },
+            )
+        )
+        assert confirms == [("1.0.4", "1.0.5")]
+        assert opened == [True]
+    finally:
+        root.destroy()
+
+
+def test_update_check_cancel_does_not_open_release_page(monkeypatch, tmp_path):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        opened = []
+        monkeypatch.setattr(
+            gui_mod, "open_release_page", lambda: opened.append(True)
+        )
+        monkeypatch.setattr(
+            app, "_confirm_update_download", lambda current, latest: False
+        )
+        app._finish_update_check(
+            (
+                "ok",
+                {
+                    "current": "1.0.4",
+                    "latest": "1.0.5",
+                    "update_available": True,
+                    "url": gui_mod.RELEASES_URL,
+                },
+            )
+        )
+        assert opened == []
+    finally:
+        root.destroy()
+
+
+def test_update_check_up_to_date_shows_info(monkeypatch, tmp_path):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        infos = []
+        monkeypatch.setattr(
+            gui_mod.messagebox,
+            "showinfo",
+            lambda title, message, **kwargs: infos.append((title, message)),
+        )
+        app._finish_update_check(
+            (
+                "ok",
+                {
+                    "current": "1.0.4",
+                    "latest": "1.0.4",
+                    "update_available": False,
+                    "url": gui_mod.RELEASES_URL,
+                },
+            )
+        )
+        assert infos
+        assert "1.0.4" in infos[0][1]
+    finally:
+        root.destroy()
+
+
+def test_update_check_error_offers_manual_release_page(
+    monkeypatch, tmp_path
+):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        opened = []
+        monkeypatch.setattr(
+            gui_mod, "open_release_page", lambda: opened.append(True)
+        )
+        monkeypatch.setattr(
+            gui_mod.messagebox,
+            "askyesno",
+            lambda *args, **kwargs: True,
+        )
+        app._finish_update_check(("error", "网络不可用"))
+        assert opened == [True]
+    finally:
+        root.destroy()
+
+
+def test_run_update_check_reports_result_and_error(monkeypatch, tmp_path):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        result = {
+            "current": "1.0.4",
+            "latest": "1.0.5",
+            "update_available": True,
+            "url": gui_mod.RELEASES_URL,
+        }
+        monkeypatch.setattr(
+            gui_mod, "check_for_update", lambda current: result
+        )
+        finished = []
+        monkeypatch.setattr(
+            app, "_finish_update_check", lambda outcome: finished.append(outcome)
+        )
+        app._run_update_check()
+        assert finished == [("ok", result)]
+
+        def fail(current):
+            raise gui_mod.UpdateCheckError("连不上")
+
+        monkeypatch.setattr(gui_mod, "check_for_update", fail)
+        app._run_update_check()
+        assert finished[-1] == ("error", "连不上")
+    finally:
+        root.destroy()
 
 
 def test_second_gui_lock_is_rejected(tmp_path):

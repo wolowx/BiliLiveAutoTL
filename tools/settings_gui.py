@@ -10,8 +10,10 @@ import copy
 import json
 import math
 import os
+import queue
 import subprocess
 import sys
+import threading
 import time
 import traceback
 import webbrowser
@@ -31,7 +33,14 @@ from src.asr_setup import (  # noqa: E402
     detect_nvidia_gpus,
     update_config_asr_paths,
 )
-from src.app_info import RELEASES_URL, version_label  # noqa: E402
+from src import ui_theme  # noqa: E402
+from src.app_info import (  # noqa: E402
+    RELEASES_URL,
+    UpdateCheckError,
+    check_for_update,
+    read_version,
+    version_label,
+)
 from src.audio_profile import (  # noqa: E402
     delete_profile,
     load_profile,
@@ -143,27 +152,18 @@ def _hint_label(
     parent: tk.Misc,
     text: str = "",
     *,
-    color: str = "#666",
+    color: str | None = None,
     pad: int = 26,
     **kwargs,
-) -> ttk.Label:
-    """统一说明文字：灰色 9pt，宽度跟随父容器，够宽不换行。"""
-    label = ttk.Label(
+) -> ui_theme.HintBox:
+    """统一说明文字：浅蓝直角信息框，宽度跟随父容器自动换行。"""
+    return ui_theme.HintBox(
         parent,
         text=text,
-        foreground=color,
-        font=_HINT_FONT,
-        justify="left",
-        anchor="w",
-        wraplength=4000,
+        color=ui_theme.INFO_TEXT if color is None else color,
+        pad=pad,
         **kwargs,
     )
-
-    def on_configure(event, lbl=label) -> None:
-        lbl.configure(wraplength=max(240, int(event.width) - pad))
-
-    parent.bind("<Configure>", on_configure, add="+")
-    return label
 
 
 def _parse_bool(value, default: bool = True) -> bool:
@@ -225,6 +225,8 @@ class SettingsApp(ttk.Frame):
     def __init__(self, master, base_dir: Path = ROOT):
         super().__init__(master, padding=12)
         self.root = master
+        ui_theme.apply_theme(self.root)
+        self.configure(style="App.TFrame")
         self.base_dir = Path(base_dir)
         self.ini_path = self.base_dir / "用户设置.ini"
         self.config_path = self.base_dir / "config.json"
@@ -269,6 +271,7 @@ class SettingsApp(ttk.Frame):
         self._pending_schemes: list | None = None
         self._pending_keys: dict | None = None
         self._pending_active = ""
+        self._update_check_running = False
 
         try:
             self.option_add("*Font", _FONT)
@@ -429,7 +432,7 @@ class SettingsApp(ttk.Frame):
         self.update_button = ttk.Button(
             self.banner_controls,
             text="检查更新",
-            command=open_release_page,
+            command=self.check_updates,
         )
         self.update_button.pack(side="left")
 
@@ -445,13 +448,16 @@ class SettingsApp(ttk.Frame):
         self._build_skip_tab()
         self._bind_scroll_wheels()
 
-        bottom = ttk.Frame(self)
+        bottom = ttk.Frame(self, style="App.TFrame")
         bottom.grid(row=2, column=0, sticky="ew", pady=(8, 0))
         bottom.columnconfigure(0, weight=1)
-        self.status = ttk.Label(bottom, text="")
+        self.status = ttk.Label(bottom, text="", style="App.TLabel")
         self.status.grid(row=0, column=0, sticky="w")
         ttk.Button(
-            bottom, text="启动机器人", command=self.start_bot
+            bottom,
+            text="启动机器人",
+            command=self.start_bot,
+            style="Primary.TButton",
         ).grid(row=0, column=1, padx=(8, 4))
         ttk.Button(bottom, text="保存", command=self.save).grid(
             row=0, column=2, padx=(8, 4)
@@ -559,7 +565,7 @@ class SettingsApp(ttk.Frame):
         ttk.Label(
             room_frame,
             text="（可直接输入，或下拉选择用过的直播间）",
-            foreground="#666",
+            foreground=ui_theme.MUTED,
             font=_HINT_FONT,
         ).pack(side="left", padx=6)
         self.delete_room_button = ttk.Button(
@@ -681,7 +687,7 @@ class SettingsApp(ttk.Frame):
         ttk.Entry(interval, textvariable=self.var_interval_max, width=8).pack(
             side="left"
         )
-        ttk.Label(interval, text="（随机）", foreground="#666", font=_HINT_FONT).pack(
+        ttk.Label(interval, text="（随机）", foreground=ui_theme.MUTED, font=_HINT_FONT).pack(
             side="left", padx=6
         )
         _hint_label(
@@ -746,7 +752,7 @@ class SettingsApp(ttk.Frame):
         ttk.Entry(symbols, textvariable=self.var_suffix, width=6).pack(
             side="left"
         )
-        ttk.Label(symbols, text="（留空 = 不加）", foreground="#666", font=_HINT_FONT).pack(
+        ttk.Label(symbols, text="（留空 = 不加）", foreground=ui_theme.MUTED, font=_HINT_FONT).pack(
             side="left", padx=6
         )
 
@@ -764,7 +770,7 @@ class SettingsApp(ttk.Frame):
             lengths, from_=1, to=40, textvariable=self.var_max_len, width=5
         ).pack(side="left", padx=4)
         ttk.Label(
-            lengths, text="（B站上限 40，含前后缀）", foreground="#666", font=_HINT_FONT
+            lengths, text="（B站上限 40，含前后缀）", foreground=ui_theme.MUTED, font=_HINT_FONT
         ).pack(side="left", padx=6)
 
         ttk.Checkbutton(
@@ -840,7 +846,7 @@ class SettingsApp(ttk.Frame):
             width=18,
         ).pack(side="left", padx=(8, 0))
         self.vad_mode_hint = ttk.Label(
-            mode_row, text="", foreground="#666", font=_HINT_FONT
+            mode_row, text="", foreground=ui_theme.MUTED, font=_HINT_FONT
         )
         self.vad_mode_hint.pack(side="left", padx=8)
         _hint_label(
@@ -915,7 +921,7 @@ class SettingsApp(ttk.Frame):
         )
         self.probe_cancel.grid(row=0, column=1, padx=(8, 0))
         self.probe_status = ttk.Label(
-            result_frame, text="尚未测量", foreground="#666", font=_HINT_FONT
+            result_frame, text="尚未测量", foreground=ui_theme.MUTED, font=_HINT_FONT
         )
         self.probe_status.grid(row=1, column=0, sticky="w", pady=(4, 0))
         probe_text_frame = ttk.Frame(result_frame)
@@ -1111,7 +1117,7 @@ class SettingsApp(ttk.Frame):
         ttk.Label(
             proxy_frame,
             text="留空 = 直连，填了才走代理",
-            foreground="#666",
+            foreground=ui_theme.MUTED,
             font=_HINT_FONT,
         ).grid(row=0, column=1, padx=(6, 0))
 
@@ -1125,7 +1131,7 @@ class SettingsApp(ttk.Frame):
         )
         self.context_spin.pack(side="left")
         ttk.Label(
-            context, text="（0 = 不带上下文）", foreground="#666", font=_HINT_FONT
+            context, text="（0 = 不带上下文）", foreground=ui_theme.MUTED, font=_HINT_FONT
         ).pack(side="left", padx=6)
 
         ttk.Label(tab, text="温度").grid(
@@ -1145,7 +1151,7 @@ class SettingsApp(ttk.Frame):
         ttk.Label(
             temp_frame,
             text="（0~2，所有方案都可调，越低越稳定）",
-            foreground="#666",
+            foreground=ui_theme.MUTED,
             font=_HINT_FONT,
         ).pack(side="left", padx=6)
 
@@ -1166,7 +1172,7 @@ class SettingsApp(ttk.Frame):
         ttk.Label(
             thinking_frame,
             text="选错可能被 API 忽略，自动按地址/模型识别",
-            foreground="#666",
+            foreground=ui_theme.MUTED,
             font=_HINT_FONT,
         ).grid(row=0, column=1, padx=(6, 0), sticky="w")
 
@@ -1534,6 +1540,144 @@ class SettingsApp(ttk.Frame):
         else:
             message = f"当前已是最新：{result['latest']}"
         messagebox.showinfo("ffmpeg 更新", message, parent=self)
+
+    # ---------------------------------------------------------------- 检查更新
+    def check_updates(self) -> None:
+        if self._update_check_running:
+            return
+        self._update_check_running = True
+        try:
+            self.update_button.state(["disabled"])
+        except tk.TclError:
+            pass
+        current = read_version(self.base_dir)
+        outcomes: queue.Queue = queue.Queue()
+
+        def worker() -> None:
+            outcomes.put(self._compute_update_check(current))
+
+        threading.Thread(
+            target=worker, daemon=True, name="update-check"
+        ).start()
+        self._poll_update_check(outcomes)
+
+    def _compute_update_check(self, current: str) -> tuple[str, object]:
+        try:
+            result = check_for_update(current)
+        except Exception as exc:
+            return ("error", str(exc))
+        return ("ok", result)
+
+    def _poll_update_check(self, outcomes: queue.Queue) -> None:
+        try:
+            outcome = outcomes.get_nowait()
+        except queue.Empty:
+            try:
+                self.after(100, lambda: self._poll_update_check(outcomes))
+            except tk.TclError:
+                pass
+            return
+        self._finish_update_check(outcome)
+
+    def _run_update_check(self) -> None:
+        current = read_version(self.base_dir)
+        self._finish_update_check(self._compute_update_check(current))
+
+    def _finish_update_check(self, outcome: tuple[str, object]) -> None:
+        self._update_check_running = False
+        try:
+            self.update_button.state(["!disabled"])
+        except tk.TclError:
+            pass
+        kind, payload = outcome
+        if kind == "error":
+            if messagebox.askyesno(
+                "检查更新失败",
+                f"无法检查更新：{payload}\n\n"
+                "是否打开项目发布页手动查看？",
+                parent=self,
+            ):
+                open_release_page()
+            return
+        result = payload if isinstance(payload, dict) else {}
+        current = str(result.get("current") or "")
+        latest = str(result.get("latest") or "")
+        if result.get("update_available"):
+            if self._confirm_update_download(current, latest):
+                open_release_page()
+            return
+        messagebox.showinfo(
+            "检查更新",
+            f"当前已是最新版本：{current}",
+            parent=self,
+        )
+
+    def _confirm_update_download(self, current: str, latest: str) -> bool:
+        dialog = tk.Toplevel(self)
+        dialog.title("发现新版本")
+        dialog.transient(self.winfo_toplevel())
+        dialog.resizable(False, False)
+        dialog.configure(bg=ui_theme.CONTENT_BG)
+        dialog.withdraw()
+        result = {"download": False}
+
+        body = tk.Frame(dialog, bg=ui_theme.CONTENT_BG, padx=20, pady=16)
+        body.pack(fill="both", expand=True)
+        tk.Label(
+            body,
+            text="发现新版本",
+            font=(ui_theme.FONT_FAMILY, 11, "bold"),
+            bg=ui_theme.CONTENT_BG,
+            fg=ui_theme.TEXT,
+        ).pack(anchor="w")
+        tk.Label(
+            body,
+            text=(
+                f"当前版本：{current}\n"
+                f"最新版本：{latest}\n\n"
+                "是否前往项目发布页下载新版本？"
+            ),
+            font=_FONT,
+            bg=ui_theme.CONTENT_BG,
+            fg=ui_theme.TEXT,
+            justify="left",
+        ).pack(anchor="w", pady=(8, 14))
+        buttons = tk.Frame(body, bg=ui_theme.CONTENT_BG)
+        buttons.pack(anchor="e")
+
+        def choose(value: bool) -> None:
+            result["download"] = value
+            dialog.destroy()
+
+        ttk.Button(
+            buttons, text="取消", command=lambda: choose(False)
+        ).pack(side="right")
+        ttk.Button(
+            buttons,
+            text="去下载",
+            style="Primary.TButton",
+            command=lambda: choose(True),
+        ).pack(side="right", padx=(0, 8))
+
+        dialog.protocol("WM_DELETE_WINDOW", lambda: choose(False))
+        dialog.bind("<Escape>", lambda _event: choose(False))
+        dialog.bind("<Return>", lambda _event: choose(True))
+        dialog.update_idletasks()
+        try:
+            parent = self.winfo_toplevel()
+            x = parent.winfo_rootx() + max(
+                0, (parent.winfo_width() - dialog.winfo_reqwidth()) // 2
+            )
+            y = parent.winfo_rooty() + max(
+                0, (parent.winfo_height() - dialog.winfo_reqheight()) // 2
+            )
+            dialog.geometry(f"+{x}+{y}")
+        except tk.TclError:
+            pass
+        dialog.deiconify()
+        dialog.grab_set()
+        self.wait_window(dialog)
+        return result["download"]
 
     def _install_asr(self, flavor: str) -> None:
         cfg = self._component_cfg()
@@ -1923,7 +2067,7 @@ class SettingsApp(ttk.Frame):
         ttk.Label(
             threshold_row,
             text="（同一句第 N 次起跳过，首次仍翻译，默认 3）",
-            foreground="#666",
+            foreground=ui_theme.MUTED,
             font=_HINT_FONT,
         ).pack(side="left", padx=6)
 
@@ -1943,7 +2087,7 @@ class SettingsApp(ttk.Frame):
         ttk.Label(
             min_row,
             text="（自动跳过只处理不少于此长度的文本，0 = 不限制，默认 6）",
-            foreground="#666",
+            foreground=ui_theme.MUTED,
             font=_HINT_FONT,
         ).pack(side="left", padx=6)
 
@@ -1963,7 +2107,7 @@ class SettingsApp(ttk.Frame):
         ttk.Label(
             sim_row,
             text="（0~1，越大越严格，0 = 只认完全一致，默认 0.90）",
-            foreground="#666",
+            foreground=ui_theme.MUTED,
             font=_HINT_FONT,
         ).pack(side="left", padx=6)
 
@@ -2578,7 +2722,7 @@ class SettingsApp(ttk.Frame):
         ):
             self._set_widget_enabled(widget, adaptive)
         self.adaptive_hint.configure(
-            foreground="#666" if adaptive else "#aaa"
+            foreground=ui_theme.INFO_TEXT if adaptive else ui_theme.MUTED
         )
         self._set_widget_enabled(self.adaptive_frame, adaptive)
         self._set_widget_enabled(self.energy_scale, not adaptive)
@@ -2904,6 +3048,7 @@ class SettingsApp(ttk.Frame):
         self._pending_schemes = None
         self._pending_keys = None
         self._pending_active = ""
+        self._update_check_running = False
 
     def _running_values(self, room: int) -> dict | None:
         """优先读启动快照；旧版本机器人没有快照时读实时音频状态。"""
@@ -3424,7 +3569,7 @@ class SettingsApp(ttk.Frame):
                     f"正在测量：{min(int(elapsed), self.probe_seconds)}"
                     f"/{self.probe_seconds} 秒"
                 ),
-                foreground="#666",
+                foreground=ui_theme.MUTED,
                 font=_HINT_FONT,
             )
             self.probe_job = self.after(250, self._poll_probe)
@@ -3610,7 +3755,7 @@ class SettingsApp(ttk.Frame):
         self.probe_progress.configure(value=0)
         self.probe_status.configure(
             text=f"正在测量直播间 {room}：0/{seconds} 秒",
-            foreground="#666",
+            foreground=ui_theme.MUTED,
             font=_HINT_FONT,
         )
         self._set_probe_result("测量中…\n结果会自动填入下方设置。")
