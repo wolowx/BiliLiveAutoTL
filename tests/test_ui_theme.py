@@ -56,21 +56,17 @@ def test_hint_box_renders_and_updates_dynamically():
         assert box.cget("background") == ui_theme.INFO_BG
         assert box.cget("text") == "说明文字"
         assert box.cget("foreground") == ui_theme.INFO_TEXT
-        assert box.label.cget("background") == ui_theme.INFO_BG
-        assert box.label.cget("foreground") == ui_theme.INFO_TEXT
-        assert box.icon.winfo_exists()
-        assert box.label.grid_info() != {}
+        assert str(box.cget("image"))
+        assert int(box.cget("highlightthickness")) == 1
 
         box.configure(foreground="#b26a00")
         assert box.cget("foreground") == "#b26a00"
-        assert box.label.cget("foreground") == "#b26a00"
 
         box.configure(text="")
-        assert box.label.grid_info() == {}
+        assert box.cget("text") == ""
         assert int(box.cget("highlightthickness")) == 0
 
         box.configure(text="恢复显示")
-        assert box.label.grid_info() != {}
         assert int(box.cget("highlightthickness")) == 1
         assert box.cget("text") == "恢复显示"
     finally:

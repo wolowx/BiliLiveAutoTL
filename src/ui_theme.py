@@ -54,6 +54,51 @@ def _dpi_scale(master: tk.Misc) -> float:
     return max(1.0, pixels / 96.0)
 
 
+def _hex_rgb(color: str) -> tuple[int, int, int]:
+    text = color.lstrip("#")
+    if len(text) == 3:
+        text = "".join(ch * 2 for ch in text)
+    return (int(text[0:2], 16), int(text[2:4], 16), int(text[4:6], 16))
+
+
+def _blend_hex(
+    base: tuple[int, int, int],
+    overlay: tuple[int, int, int],
+    coverage: float,
+) -> str:
+    red = base[0] * (1.0 - coverage) + overlay[0] * coverage
+    green = base[1] * (1.0 - coverage) + overlay[1] * coverage
+    blue = base[2] * (1.0 - coverage) + overlay[2] * coverage
+    return "#%02x%02x%02x" % (
+        int(round(red)),
+        int(round(green)),
+        int(round(blue)),
+    )
+
+
+def _segment_distance(
+    px: float,
+    py: float,
+    ax: float,
+    ay: float,
+    bx: float,
+    by: float,
+) -> float:
+    dx = bx - ax
+    dy = by - ay
+    length_sq = dx * dx + dy * dy
+    if length_sq == 0:
+        return ((px - ax) ** 2 + (py - ay) ** 2) ** 0.5
+    t = ((px - ax) * dx + (py - ay) * dy) / length_sq
+    if t < 0.0:
+        t = 0.0
+    elif t > 1.0:
+        t = 1.0
+    cx = ax + t * dx
+    cy = ay + t * dy
+    return ((px - cx) ** 2 + (py - cy) ** 2) ** 0.5
+
+
 def _make_check_indicator(
     master: tk.Misc,
     scale: float,
@@ -61,41 +106,70 @@ def _make_check_indicator(
     border: str,
     mark: str = "",
 ) -> tk.PhotoImage:
-    """按 DPI 绘制清晰的直角复选框指示器，右侧带间距留白。"""
+    """按 DPI 绘制清晰的直角复选框指示器，对钩用超采样抗锯齿。"""
     box = max(15, int(round(15 * scale)))
     gap = max(4, int(round(4 * scale)))
     width, height = box + gap, box
     border_width = max(1, int(round(scale * 1.2)))
-    image = tk.PhotoImage(master=master, width=width, height=height)
-    image.put(CONTENT_BG, to=(0, 0, width, height))
-    image.put(border, to=(0, 0, box, box))
-    image.put(
-        fill,
-        to=(border_width, border_width, box - border_width, box - border_width),
-    )
+    bg = _hex_rgb(CONTENT_BG)
+    fill_rgb = _hex_rgb(fill)
+    border_rgb = _hex_rgb(border)
+    rows = []
+    for y in range(height):
+        row = []
+        for x in range(width):
+            if x >= box:
+                rgb = bg
+            elif (
+                x < border_width
+                or y < border_width
+                or x >= box - border_width
+                or y >= box - border_width
+            ):
+                rgb = border_rgb
+            else:
+                rgb = fill_rgb
+            row.append(rgb)
+        rows.append(row)
     if mark:
-        thickness = max(2, int(round(2 * scale)))
-
-        def stamp_line(x0: float, y0: float, x1: float, y1: float) -> None:
-            steps = max(abs(x1 - x0), abs(y1 - y0), 1)
-            for index in range(int(round(steps)) + 1):
-                ratio = index / steps
-                x = x0 + (x1 - x0) * ratio
-                y = y0 + (y1 - y0) * ratio
-                xa = int(round(x - thickness / 2.0))
-                ya = int(round(y - thickness / 2.0))
-                xa = max(border_width, xa)
-                ya = max(border_width, ya)
-                xb = min(box - border_width, xa + thickness)
-                yb = min(box - border_width, ya + thickness)
-                if xb > xa and yb > ya:
-                    image.put(mark, to=(xa, ya, xb, yb))
-
-        p1 = (box * 0.22, box * 0.54)
-        p2 = (box * 0.42, box * 0.75)
-        p3 = (box * 0.80, box * 0.27)
-        stamp_line(p1[0], p1[1], p2[0], p2[1])
-        stamp_line(p2[0], p2[1], p3[0], p3[1])
+        mark_rgb = _hex_rgb(mark)
+        thickness = max(2.0, box * 0.15)
+        p1 = (box * 0.20, box * 0.52)
+        p2 = (box * 0.42, box * 0.74)
+        p3 = (box * 0.82, box * 0.26)
+        radius = thickness / 2.0
+        supersample = 4
+        total = supersample * supersample
+        min_x = max(0, int(p1[0] - radius) - 1)
+        max_x = min(box, int(p3[0] + radius) + 2)
+        min_y = max(0, int(p3[1] - radius) - 1)
+        max_y = min(box, int(p2[1] + radius) + 2)
+        for y in range(min_y, max_y):
+            row = rows[y]
+            for x in range(min_x, max_x):
+                hits = 0
+                for sy in range(supersample):
+                    py = y + (sy + 0.5) / supersample
+                    for sx in range(supersample):
+                        px = x + (sx + 0.5) / supersample
+                        if (
+                            _segment_distance(px, py, p1[0], p1[1], p2[0], p2[1])
+                            <= radius
+                            or _segment_distance(px, py, p2[0], p2[1], p3[0], p3[1])
+                            <= radius
+                        ):
+                            hits += 1
+                if hits:
+                    row[x] = _blend_hex(row[x], mark_rgb, hits / total)
+    hex_rows = [
+        [
+            "#%02x%02x%02x" % rgb if isinstance(rgb, tuple) else rgb
+            for rgb in row
+        ]
+        for row in rows
+    ]
+    image = tk.PhotoImage(master=master, width=width, height=height)
+    image.put(hex_rows)
     return image
 
 
@@ -421,7 +495,7 @@ def _configure_ttk(style: ttk.Style, scale: float = 1.0) -> None:
     style.configure(
         "TLabelframe.Label",
         background=CONTENT_BG,
-        foreground=TAB_SELECTED_FG,
+        foreground=TEXT,
         font=(FONT_FAMILY, 10, "bold"),
     )
 
@@ -576,7 +650,66 @@ def apply_theme(master: tk.Misc) -> ttk.Style:
     return style
 
 
-class HintBox(tk.Frame):
+def _hint_icon_image(master: tk.Misc) -> tk.PhotoImage:
+    try:
+        root = master.winfo_toplevel()
+    except Exception:
+        root = master
+    cached = getattr(root, "_ui_theme_hint_icon", None)
+    if cached is not None:
+        return cached
+    size = 16
+    gap = 6
+    width = size + gap
+    supersample = 3
+    total = supersample * supersample
+    bg = _hex_rgb(INFO_BG)
+    blue = _hex_rgb(ACCENT)
+    white = (255, 255, 255)
+    rows = []
+    for y in range(size):
+        row = []
+        for x in range(width):
+            if x >= size:
+                row.append(INFO_BG)
+                continue
+            r = g = b = 0
+            for sy in range(supersample):
+                py = y + (sy + 0.5) / supersample
+                for sx in range(supersample):
+                    px = x + (sx + 0.5) / supersample
+                    dist = ((px - 8.0) ** 2 + (py - 8.0) ** 2) ** 0.5
+                    if dist <= 7.1:
+                        color = blue
+                        if (
+                            (7.1 <= px <= 8.9 and 4.0 <= py <= 9.4)
+                            or ((px - 8.0) ** 2 + (py - 11.3) ** 2) ** 0.5 <= 1.05
+                        ):
+                            color = white
+                    else:
+                        color = bg
+                    r += color[0]
+                    g += color[1]
+                    b += color[2]
+            row.append(
+                "#%02x%02x%02x"
+                % (
+                    int(round(r / total)),
+                    int(round(g / total)),
+                    int(round(b / total)),
+                )
+            )
+        rows.append(row)
+    image = tk.PhotoImage(master=master, width=width, height=size)
+    image.put(rows)
+    try:
+        setattr(root, "_ui_theme_hint_icon", image)
+    except Exception:
+        pass
+    return image
+
+
+class HintBox(tk.Label):
     """浅蓝色直角说明信息框：左侧蓝色感叹号，右侧自动换行文字。"""
 
     def __init__(
@@ -588,37 +721,13 @@ class HintBox(tk.Frame):
         pad: int = 26,
         **kwargs,
     ) -> None:
+        self._pad = pad
+        self._icon_image = _hint_icon_image(parent)
         super().__init__(
             parent,
-            bg=INFO_BG,
-            bd=0,
-            highlightthickness=1,
-            highlightbackground=INFO_BORDER,
-            highlightcolor=INFO_BORDER,
-            **kwargs,
-        )
-        self._pad = pad
-        self._has_text = False
-        self.icon = tk.Canvas(
-            self,
-            width=16,
-            height=16,
-            bg=INFO_BG,
-            bd=0,
-            highlightthickness=0,
-            takefocus=False,
-        )
-        self.icon.create_oval(1, 1, 15, 15, fill=ACCENT, outline=ACCENT)
-        self.icon.create_text(
-            8,
-            8,
-            text="!",
-            fill="#FFFFFF",
-            font=(FONT_FAMILY, 8, "bold"),
-        )
-        self.label = tk.Label(
-            self,
             text=text,
+            image=self._icon_image,
+            compound="left",
             bg=INFO_BG,
             fg=color,
             font=HINT_FONT,
@@ -626,36 +735,38 @@ class HintBox(tk.Frame):
             anchor="w",
             wraplength=4000,
             bd=0,
-            padx=0,
-            pady=0,
+            padx=10,
+            pady=4,
+            highlightthickness=1,
+            highlightbackground=INFO_BORDER,
+            highlightcolor=INFO_BORDER,
+            **kwargs,
         )
-        self.icon.grid(row=0, column=0, padx=(8, 0), pady=4)
-        self.label.grid(row=0, column=1, sticky="w", padx=(6, 10), pady=4)
-        self.columnconfigure(1, weight=1)
         self.bind("<Configure>", self._on_configure)
         self._set_text(text)
 
     def _on_configure(self, event) -> None:
         wrap = max(240, int(event.width) - max(44, self._pad + 16))
-        self.label.configure(wraplength=wrap)
+        self.configure(wraplength=wrap)
 
     def _set_text(self, text) -> None:
         value = "" if text is None else str(text)
-        has_text = bool(value)
-        if has_text:
-            self.label.configure(text=value)
-            if not self._has_text:
-                self.icon.grid()
-                self.label.grid()
-                super().configure(highlightthickness=1)
-            self._has_text = True
-            return
-        self.label.configure(text="")
-        if self._has_text or self.icon.winfo_manager() or self.label.winfo_manager():
-            self.icon.grid_remove()
-            self.label.grid_remove()
-            super().configure(highlightthickness=0)
-        self._has_text = False
+        if value:
+            super().configure(
+                text=value,
+                image=self._icon_image,
+                padx=10,
+                pady=4,
+                highlightthickness=1,
+            )
+        else:
+            super().configure(
+                text="",
+                image="",
+                padx=0,
+                pady=0,
+                highlightthickness=0,
+            )
 
     def configure(self, cnf=None, **kw):
         if cnf is not None and not isinstance(cnf, dict):
@@ -664,26 +775,8 @@ class HintBox(tk.Frame):
         options.update(kw)
         if "text" in options:
             self._set_text(options.pop("text"))
-        color_keys = [
-            key for key in ("foreground", "fg", "color") if key in options
-        ]
-        if color_keys:
-            color = options[color_keys[-1]]
-            for key in color_keys:
-                options.pop(key, None)
-            self.label.configure(fg=color)
         if options:
             return super().configure(**options)
         return None
 
     config = configure
-
-    def cget(self, key):
-        if key == "text":
-            return self.label.cget("text")
-        if key in ("foreground", "fg"):
-            return self.label.cget("fg")
-        return super().cget(key)
-
-    def __getitem__(self, key):
-        return self.cget(key)

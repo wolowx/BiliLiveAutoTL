@@ -166,6 +166,17 @@ def _hint_label(
     )
 
 
+def _inline_hint(parent: tk.Misc, text: str, **kwargs) -> ttk.Label:
+    """跟在控件右侧的小号灰色说明文字（不带括号、不加框）。"""
+    return ttk.Label(
+        parent,
+        text=text,
+        foreground=ui_theme.MUTED,
+        font=_HINT_FONT,
+        **kwargs,
+    )
+
+
 def _parse_bool(value, default: bool = True) -> bool:
     if isinstance(value, bool):
         return value
@@ -564,7 +575,7 @@ class SettingsApp(ttk.Frame):
         )
         ttk.Label(
             room_frame,
-            text="（可直接输入，或下拉选择用过的直播间）",
+            text="可直接输入，或下拉选择用过的直播间",
             foreground=ui_theme.MUTED,
             font=_HINT_FONT,
         ).pack(side="left", padx=6)
@@ -574,11 +585,14 @@ class SettingsApp(ttk.Frame):
             command=self.delete_history_room,
         )
         self.delete_room_button.pack(side="right")
+        dry_row = ttk.Frame(tab)
+        dry_row.grid(row=1, column=0, columnspan=2, sticky="w", pady=6)
         ttk.Checkbutton(
-            tab,
-            text="试运行（只翻译，不发弹幕）",
+            dry_row,
+            text="试运行",
             variable=self.var_dry,
-        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=6)
+        ).pack(side="left")
+        _inline_hint(dry_row, "只翻译，不发弹幕").pack(side="left", padx=(8, 0))
 
         wait_frame = ttk.LabelFrame(tab, text="等待开播", padding=8)
         wait_frame.grid(
@@ -613,26 +627,42 @@ class SettingsApp(ttk.Frame):
         ttk.Label(wait_frame, text="秒").grid(
             row=1, column=2, sticky="w", pady=(4, 0)
         )
+        preload_row = ttk.Frame(wait_frame)
+        preload_row.grid(
+            row=2, column=0, columnspan=4, sticky="w", pady=(6, 0)
+        )
         ttk.Checkbutton(
-            wait_frame,
-            text="提前预加载 ASR 模型（等待开播时占显存，开播即可翻译）",
+            preload_row,
+            text="提前预加载 ASR 模型",
             variable=self.var_preload_asr,
-        ).grid(row=2, column=0, columnspan=4, sticky="w", pady=(6, 0))
+        ).pack(side="left")
+        _inline_hint(
+            preload_row, "等待开播时占显存，开播即可翻译"
+        ).pack(side="left", padx=(8, 0))
+        stay_row = ttk.Frame(wait_frame)
+        stay_row.grid(row=3, column=0, columnspan=4, sticky="w", pady=(6, 0))
         ttk.Checkbutton(
-            wait_frame,
-            text=(
-                "直播结束后继续等待下次开播"
-                "（ASR 会先结束，最多等上面设置的时长）"
-            ),
+            stay_row,
+            text="直播结束后继续等待下次开播",
             variable=self.var_stay_after_live,
             command=self._on_stay_after_live_toggled,
-        ).grid(row=3, column=0, columnspan=4, sticky="w", pady=(6, 0))
+        ).pack(side="left")
+        _inline_hint(
+            stay_row, "ASR 会先结束，最多等上面设置的时长"
+        ).pack(side="left", padx=(8, 0))
+        shutdown_row = ttk.Frame(wait_frame)
+        shutdown_row.grid(
+            row=4, column=0, columnspan=4, sticky="w", pady=(6, 0)
+        )
         ttk.Checkbutton(
-            wait_frame,
-            text="直播结束后自动关机（清理完成后 30 秒关机）",
+            shutdown_row,
+            text="直播结束后自动关机",
             variable=self.var_shutdown_after_live,
             command=self._on_shutdown_after_live_toggled,
-        ).grid(row=4, column=0, columnspan=4, sticky="w", pady=(6, 0))
+        ).pack(side="left")
+        _inline_hint(
+            shutdown_row, "清理完成后 30 秒关机"
+        ).pack(side="left", padx=(8, 0))
         _hint_label(
             wait_frame,
             "最长等待从点击“启动机器人”或上一场结束后开始算。"
@@ -687,7 +717,7 @@ class SettingsApp(ttk.Frame):
         ttk.Entry(interval, textvariable=self.var_interval_max, width=8).pack(
             side="left"
         )
-        ttk.Label(interval, text="（随机）", foreground=ui_theme.MUTED, font=_HINT_FONT).pack(
+        ttk.Label(interval, text="随机", foreground=ui_theme.MUTED, font=_HINT_FONT).pack(
             side="left", padx=6
         )
         _hint_label(
@@ -752,7 +782,7 @@ class SettingsApp(ttk.Frame):
         ttk.Entry(symbols, textvariable=self.var_suffix, width=6).pack(
             side="left"
         )
-        ttk.Label(symbols, text="（留空 = 不加）", foreground=ui_theme.MUTED, font=_HINT_FONT).pack(
+        ttk.Label(symbols, text="留空 = 不加", foreground=ui_theme.MUTED, font=_HINT_FONT).pack(
             side="left", padx=6
         )
 
@@ -770,7 +800,7 @@ class SettingsApp(ttk.Frame):
             lengths, from_=1, to=40, textvariable=self.var_max_len, width=5
         ).pack(side="left", padx=4)
         ttk.Label(
-            lengths, text="（B站上限 40，含前后缀）", foreground=ui_theme.MUTED, font=_HINT_FONT
+            lengths, text="B站上限 40，含前后缀", foreground=ui_theme.MUTED, font=_HINT_FONT
         ).pack(side="left", padx=6)
 
         ttk.Checkbutton(
@@ -1131,7 +1161,7 @@ class SettingsApp(ttk.Frame):
         )
         self.context_spin.pack(side="left")
         ttk.Label(
-            context, text="（0 = 不带上下文）", foreground=ui_theme.MUTED, font=_HINT_FONT
+            context, text="0 = 不带上下文", foreground=ui_theme.MUTED, font=_HINT_FONT
         ).pack(side="left", padx=6)
 
         ttk.Label(tab, text="温度").grid(
@@ -1150,7 +1180,7 @@ class SettingsApp(ttk.Frame):
         self.temperature_spin.pack(side="left")
         ttk.Label(
             temp_frame,
-            text="（0~2，所有方案都可调，越低越稳定）",
+            text="0~2，所有方案都可调，越低越稳定",
             foreground=ui_theme.MUTED,
             font=_HINT_FONT,
         ).pack(side="left", padx=6)
@@ -2040,16 +2070,28 @@ class SettingsApp(ttk.Frame):
         )
         option_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         option_frame.columnconfigure(1, weight=1)
+        skip_enabled_row = ttk.Frame(option_frame)
+        skip_enabled_row.grid(row=0, column=0, columnspan=2, sticky="w")
         ttk.Checkbutton(
-            option_frame,
-            text="启用台词过滤（命中后不调用翻译 API）",
+            skip_enabled_row,
+            text="启用台词过滤",
             variable=self.var_skip_enabled,
-        ).grid(row=0, column=0, columnspan=2, sticky="w")
+        ).pack(side="left")
+        _inline_hint(
+            skip_enabled_row, "命中后不调用翻译 API"
+        ).pack(side="left", padx=(8, 0))
+        skip_auto_row = ttk.Frame(option_frame)
+        skip_auto_row.grid(
+            row=1, column=0, columnspan=2, sticky="w", pady=(4, 0)
+        )
         ttk.Checkbutton(
-            option_frame,
-            text="自动跳过重复台词（只在本次运行、当前房间内计数）",
+            skip_auto_row,
+            text="自动跳过重复台词",
             variable=self.var_skip_auto,
-        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        ).pack(side="left")
+        _inline_hint(
+            skip_auto_row, "只在本次运行、当前房间内计数"
+        ).pack(side="left", padx=(8, 0))
 
         ttk.Label(option_frame, text="重复台词阈值").grid(
             row=2, column=0, sticky="w", pady=(8, 0)
@@ -2066,7 +2108,7 @@ class SettingsApp(ttk.Frame):
         ).pack(side="left")
         ttk.Label(
             threshold_row,
-            text="（同一句第 N 次起跳过，首次仍翻译，默认 3）",
+            text="同一句第 N 次起跳过，首次仍翻译，默认 3",
             foreground=ui_theme.MUTED,
             font=_HINT_FONT,
         ).pack(side="left", padx=6)
@@ -2086,7 +2128,7 @@ class SettingsApp(ttk.Frame):
         ).pack(side="left")
         ttk.Label(
             min_row,
-            text="（自动跳过只处理不少于此长度的文本，0 = 不限制，默认 6）",
+            text="自动跳过只处理不少于此长度的文本，0 = 不限制，默认 6",
             foreground=ui_theme.MUTED,
             font=_HINT_FONT,
         ).pack(side="left", padx=6)
@@ -2106,16 +2148,23 @@ class SettingsApp(ttk.Frame):
         ).pack(side="left")
         ttk.Label(
             sim_row,
-            text="（0~1，越大越严格，0 = 只认完全一致，默认 0.90）",
+            text="0~1，越大越严格，0 = 只认完全一致，默认 0.90",
             foreground=ui_theme.MUTED,
             font=_HINT_FONT,
         ).pack(side="left", padx=6)
 
+        skip_log_row = ttk.Frame(option_frame)
+        skip_log_row.grid(
+            row=5, column=0, columnspan=2, sticky="w", pady=(8, 0)
+        )
         ttk.Checkbutton(
-            option_frame,
-            text="记录跳过日志（在日志里显示原文和译文）",
+            skip_log_row,
+            text="记录跳过日志",
             variable=self.var_skip_log,
-        ).grid(row=5, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        ).pack(side="left")
+        _inline_hint(
+            skip_log_row, "在日志里显示原文和译文"
+        ).pack(side="left", padx=(8, 0))
         _hint_label(
             option_frame,
             "过滤在识别完成后、翻译请求前执行：命中后不扣翻译 token，"
