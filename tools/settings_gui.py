@@ -1989,8 +1989,11 @@ class SettingsApp(ttk.Frame):
         self.skip_label.grid(row=0, column=0, sticky="w")
         _hint_label(
             manual_frame,
-            "每行一条：# 注释，普通行整句跳过（支持相似度匹配），"
-            "含:关键词 表示包含即跳过，! 开头为白名单，永不跳过。"
+            "每行一条，格式如下：\n"
+            "普通行：整句跳过（支持相似度匹配）\n"
+            "含:关键词：包含该关键词即跳过\n"
+            "!关键词：白名单，永不跳过\n"
+            "# 注释\n"
             "手动清单不受最短字数限制，切换直播间自动切换对应文件。",
         ).grid(row=1, column=0, sticky="ew", pady=(4, 6))
         skip_text_frame = ttk.Frame(manual_frame)
