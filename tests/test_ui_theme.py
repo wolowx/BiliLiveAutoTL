@@ -35,7 +35,7 @@ def test_apply_theme_uses_clam_and_palette():
         assert style.lookup("Primary.TButton", "background") == ui_theme.ACCENT
         assert style.lookup("TEntry", "fieldbackground") == ui_theme.CONTENT_BG
         assert style.lookup("TLabelframe", "bordercolor") == ui_theme.BORDER
-        assert style.lookup("TNotebook.Tab", "foreground", ("selected",)) == ui_theme.ACCENT
+        assert style.lookup("TNotebook.Tab", "foreground", ("selected",)) == ui_theme.TAB_SELECTED_FG
         assert style.lookup("Vertical.TScrollbar", "troughcolor") == ui_theme.CONTENT_BG
         assert root.cget("background") == ui_theme.MAIN_BG
     finally:

@@ -23,6 +23,10 @@ HOVER_BG = "#EDF3FF"
 INFO_BG = "#EDF5FF"
 INFO_BORDER = "#C9DFFF"
 INFO_TEXT = "#526B89"
+CONTROL_BORDER = "#C2CBD9"
+CHECK_BORDER = "#8F9AAC"
+TAB_FG = "#465060"
+TAB_SELECTED_FG = "#1F5FD6"
 
 DISABLED_BG = "#F2F4F8"
 READONLY_BG = "#F7F8FA"
@@ -35,56 +39,81 @@ SCROLLBAR_BG = "#D5DAE3"
 SCROLLBAR_ACTIVE = "#C7CED9"
 SCROLLBAR_PRESSED = "#B8C1CF"
 SCROLLBAR_DISABLED = "#E8EBF1"
-TAB_BG = "#EEF1F6"
+TAB_BG = "#E8EDF4"
 
 
 
-def _make_check_indicator(master: tk.Misc, fill: str, border: str, mark: str = "") -> tk.PhotoImage:
-    """绘制直角复选框指示器图片（18x14，左侧 14x14 为方框，右侧留白）。"""
-    width, height = 18, 14
+def _dpi_scale(master: tk.Misc) -> float:
+    try:
+        pixels = float(master.winfo_fpixels("1i"))
+    except Exception:
+        return 1.0
+    return max(1.0, pixels / 96.0)
+
+
+def _make_check_indicator(
+    master: tk.Misc,
+    scale: float,
+    fill: str,
+    border: str,
+    mark: str = "",
+) -> tk.PhotoImage:
+    """按 DPI 绘制清晰的直角复选框指示器，右侧带间距留白。"""
+    box = max(15, int(round(15 * scale)))
+    gap = max(4, int(round(4 * scale)))
+    width, height = box + gap, box
+    border_width = max(1, int(round(scale * 1.2)))
     image = tk.PhotoImage(master=master, width=width, height=height)
     image.put(CONTENT_BG, to=(0, 0, width, height))
-    image.put(border, to=(0, 0, 14, 14))
-    image.put(fill, to=(1, 1, 13, 13))
+    image.put(border, to=(0, 0, box, box))
+    image.put(
+        fill,
+        to=(border_width, border_width, box - border_width, box - border_width),
+    )
     if mark:
-        pixels = [
-            (3, 7), (3, 8),
-            (4, 8), (4, 9),
-            (5, 9), (5, 10),
-            (6, 10), (6, 11),
-            (7, 9), (7, 10),
-            (8, 8), (8, 9),
-            (9, 7), (9, 8),
-            (10, 6), (10, 7),
-            (11, 5), (11, 6),
-            (12, 4), (12, 5),
-        ]
-        for x, y in pixels:
-            if 1 <= x < 13 and 1 <= y < 13:
-                image.put(mark, to=(x, y, x + 1, y + 1))
+        thickness = max(2, int(round(2 * scale)))
+
+        def stamp_line(x0: float, y0: float, x1: float, y1: float) -> None:
+            steps = max(abs(x1 - x0), abs(y1 - y0), 1)
+            for index in range(int(round(steps)) + 1):
+                ratio = index / steps
+                x = x0 + (x1 - x0) * ratio
+                y = y0 + (y1 - y0) * ratio
+                xa = int(round(x - thickness / 2.0))
+                ya = int(round(y - thickness / 2.0))
+                xa = max(border_width, xa)
+                ya = max(border_width, ya)
+                xb = min(box - border_width, xa + thickness)
+                yb = min(box - border_width, ya + thickness)
+                if xb > xa and yb > ya:
+                    image.put(mark, to=(xa, ya, xb, yb))
+
+        p1 = (box * 0.22, box * 0.54)
+        p2 = (box * 0.42, box * 0.75)
+        p3 = (box * 0.80, box * 0.27)
+        stamp_line(p1[0], p1[1], p2[0], p2[1])
+        stamp_line(p2[0], p2[1], p3[0], p3[1])
     return image
 
 
-def _configure_checkbutton_indicator(style: ttk.Style) -> None:
+def _configure_checkbutton_indicator(style: ttk.Style, scale: float) -> None:
     name = "Theme.Checkbutton.indicator"
     if name not in style.element_names():
         master = style.master
+
+        def make(fill: str, border: str, mark: str = "") -> tk.PhotoImage:
+            return _make_check_indicator(master, scale, fill, border, mark)
+
         images = {
-            "unchecked": _make_check_indicator(master, CONTENT_BG, BORDER),
-            "unchecked_active": _make_check_indicator(
-                master, HOVER_BG, ACCENT
+            "unchecked": make(CONTENT_BG, CHECK_BORDER),
+            "unchecked_active": make(HOVER_BG, ACCENT),
+            "unchecked_disabled": make(DISABLED_BG, CONTROL_BORDER),
+            "checked": make(ACCENT, ACCENT, "#FFFFFF"),
+            "checked_active": make(
+                ACCENT_ACTIVE, ACCENT_ACTIVE, "#FFFFFF"
             ),
-            "unchecked_disabled": _make_check_indicator(
-                master, DISABLED_BG, BORDER
-            ),
-            "checked": _make_check_indicator(
-                master, ACCENT, ACCENT, "#FFFFFF"
-            ),
-            "checked_active": _make_check_indicator(
-                master, ACCENT_ACTIVE, ACCENT_ACTIVE, "#FFFFFF"
-            ),
-            "checked_disabled": _make_check_indicator(
-                master, ACCENT_DISABLED, ACCENT_DISABLED, "#FFFFFF"
+            "checked_disabled": make(
+                ACCENT_DISABLED, ACCENT_DISABLED, "#FFFFFF"
             ),
         }
         # 图片需要保持引用，避免被垃圾回收后 Tcl 找不到 image。
@@ -131,7 +160,9 @@ def _configure_checkbutton_indicator(style: ttk.Style) -> None:
 
 _CHECK_IMAGES: list[dict] = []
 
-def _configure_ttk(style: ttk.Style) -> None:
+
+def _configure_ttk(style: ttk.Style, scale: float = 1.0) -> None:
+    arrow = max(13, int(round(11 * scale)))
     style.configure(
         ".",
         background=CONTENT_BG,
@@ -165,12 +196,12 @@ def _configure_ttk(style: ttk.Style) -> None:
         "TButton",
         background=CONTENT_BG,
         foreground=TEXT,
-        bordercolor=BORDER,
-        lightcolor=CONTENT_BG,
-        darkcolor=CONTENT_BG,
+        bordercolor=CONTROL_BORDER,
+        lightcolor=CONTROL_BORDER,
+        darkcolor=CONTROL_BORDER,
         focuscolor=ACCENT,
         focusthickness=1,
-        relief="flat",
+        relief="solid",
         borderwidth=1,
         padding=(12, 4),
         width=0,
@@ -187,30 +218,33 @@ def _configure_ttk(style: ttk.Style) -> None:
         foreground=[("disabled", MUTED)],
         bordercolor=[
             ("disabled", BORDER),
+            ("pressed", ACCENT_PRESSED),
             ("focus", ACCENT),
-            ("active", "#B9D2FF"),
+            ("active", "#7FA8F7"),
         ],
         lightcolor=[
-            ("disabled", DISABLED_BG),
-            ("pressed", PRESSED_BG),
-            ("active", HOVER_BG),
+            ("disabled", BORDER),
+            ("pressed", ACCENT_PRESSED),
+            ("focus", ACCENT),
+            ("active", "#7FA8F7"),
         ],
         darkcolor=[
-            ("disabled", DISABLED_BG),
-            ("pressed", PRESSED_BG),
-            ("active", HOVER_BG),
+            ("disabled", BORDER),
+            ("pressed", ACCENT_PRESSED),
+            ("focus", ACCENT),
+            ("active", "#7FA8F7"),
         ],
     )
     style.configure(
         "Primary.TButton",
         background=ACCENT,
         foreground="#FFFFFF",
-        bordercolor=ACCENT,
-        lightcolor=ACCENT,
-        darkcolor=ACCENT,
+        bordercolor=ACCENT_PRESSED,
+        lightcolor=ACCENT_PRESSED,
+        darkcolor=ACCENT_PRESSED,
         focuscolor="#FFFFFF",
         focusthickness=1,
-        relief="flat",
+        relief="solid",
         borderwidth=1,
         padding=(12, 4),
         width=0,
@@ -227,17 +261,20 @@ def _configure_ttk(style: ttk.Style) -> None:
         foreground=[("disabled", "#FFFFFF")],
         bordercolor=[
             ("disabled", ACCENT_DISABLED),
+            ("pressed", ACCENT_PRESSED),
             ("focus", "#1F56C4"),
             ("active", ACCENT_ACTIVE),
         ],
         lightcolor=[
             ("disabled", ACCENT_DISABLED),
             ("pressed", ACCENT_PRESSED),
+            ("focus", "#1F56C4"),
             ("active", ACCENT_ACTIVE),
         ],
         darkcolor=[
             ("disabled", ACCENT_DISABLED),
             ("pressed", ACCENT_PRESSED),
+            ("focus", "#1F56C4"),
             ("active", ACCENT_ACTIVE),
         ],
     )
@@ -246,9 +283,9 @@ def _configure_ttk(style: ttk.Style) -> None:
         "TEntry",
         fieldbackground=CONTENT_BG,
         foreground=TEXT,
-        bordercolor=BORDER,
-        lightcolor=BORDER,
-        darkcolor=BORDER,
+        bordercolor=CONTROL_BORDER,
+        lightcolor=CONTROL_BORDER,
+        darkcolor=CONTROL_BORDER,
         insertcolor=ACCENT,
         padding=(6, 3),
     )
@@ -259,8 +296,8 @@ def _configure_ttk(style: ttk.Style) -> None:
             ("readonly", READONLY_BG),
         ],
         foreground=[("disabled", MUTED)],
-        bordercolor=[("focus", ACCENT)],
-        lightcolor=[("focus", ACCENT)],
+        bordercolor=[("disabled", BORDER), ("focus", ACCENT)],
+        lightcolor=[("disabled", BORDER), ("focus", ACCENT)],
     )
 
     style.configure(
@@ -268,11 +305,11 @@ def _configure_ttk(style: ttk.Style) -> None:
         fieldbackground=CONTENT_BG,
         background=CONTENT_BG,
         foreground=TEXT,
-        bordercolor=BORDER,
-        lightcolor=BORDER,
-        darkcolor=BORDER,
+        bordercolor=CONTROL_BORDER,
+        lightcolor=CONTROL_BORDER,
+        darkcolor=CONTROL_BORDER,
         arrowcolor=TEXT,
-        arrowsize=12,
+        arrowsize=arrow,
         insertcolor=ACCENT,
         padding=(6, 3),
     )
@@ -294,8 +331,8 @@ def _configure_ttk(style: ttk.Style) -> None:
             ("pressed", HOVER_BG),
             ("active", HOVER_BG),
         ],
-        bordercolor=[("focus", ACCENT)],
-        lightcolor=[("focus", ACCENT)],
+        bordercolor=[("disabled", BORDER), ("focus", ACCENT)],
+        lightcolor=[("disabled", BORDER), ("focus", ACCENT)],
         arrowcolor=[("disabled", MUTED), ("active", ACCENT)],
     )
 
@@ -304,13 +341,13 @@ def _configure_ttk(style: ttk.Style) -> None:
         fieldbackground=CONTENT_BG,
         background=CONTENT_BG,
         foreground=TEXT,
-        bordercolor=BORDER,
-        lightcolor=BORDER,
-        darkcolor=BORDER,
+        bordercolor=CONTROL_BORDER,
+        lightcolor=CONTROL_BORDER,
+        darkcolor=CONTROL_BORDER,
         arrowcolor=TEXT,
-        arrowsize=10,
+        arrowsize=arrow,
         insertcolor=ACCENT,
-        padding=(6, 3, 18, 3),
+        padding=(6, 3, arrow + 7, 3),
     )
     style.map(
         "TSpinbox",
@@ -324,8 +361,8 @@ def _configure_ttk(style: ttk.Style) -> None:
             ("pressed", HOVER_BG),
             ("active", HOVER_BG),
         ],
-        bordercolor=[("focus", ACCENT)],
-        lightcolor=[("focus", ACCENT)],
+        bordercolor=[("disabled", BORDER), ("focus", ACCENT)],
+        lightcolor=[("disabled", BORDER), ("focus", ACCENT)],
         arrowcolor=[("disabled", MUTED), ("active", ACCENT)],
     )
 
@@ -341,7 +378,7 @@ def _configure_ttk(style: ttk.Style) -> None:
         background=[("active", CONTENT_BG)],
         foreground=[("disabled", MUTED)],
     )
-    _configure_checkbutton_indicator(style)
+    _configure_checkbutton_indicator(style, scale)
 
     style.configure(
         "TNotebook",
@@ -352,18 +389,18 @@ def _configure_ttk(style: ttk.Style) -> None:
     style.configure(
         "TNotebook.Tab",
         background=TAB_BG,
-        foreground=MUTED,
+        foreground=TAB_FG,
         padding=(14, 6),
         borderwidth=0,
-        bordercolor=BORDER,
+        bordercolor=CONTROL_BORDER,
         lightcolor=TAB_BG,
-        darkcolor=BORDER,
+        darkcolor=CONTROL_BORDER,
         font=FONT,
     )
     style.map(
         "TNotebook.Tab",
         background=[("selected", CONTENT_BG), ("active", HOVER_BG)],
-        foreground=[("selected", ACCENT), ("active", TEXT)],
+        foreground=[("selected", TAB_SELECTED_FG), ("active", TEXT)],
         lightcolor=[("selected", CONTENT_BG), ("active", HOVER_BG)],
         padding=[("selected", (14, 6))],
     )
@@ -501,7 +538,7 @@ def _configure_classic(root: tk.Misc) -> None:
     root.option_add("*Text.selectBackground", SELECT_BG)
     root.option_add("*Text.selectForeground", TEXT)
     root.option_add("*Text.highlightThickness", 1)
-    root.option_add("*Text.highlightBackground", BORDER)
+    root.option_add("*Text.highlightBackground", CONTROL_BORDER)
     root.option_add("*Text.highlightColor", ACCENT)
     root.option_add("*Text.borderWidth", 0)
     root.option_add("*Text.relief", "flat")
@@ -517,7 +554,7 @@ def apply_theme(master: tk.Misc) -> ttk.Style:
     """在创建控件前调用：切换 clam 主题并写入统一配色。"""
     style = ttk.Style(master)
     style.theme_use("clam")
-    _configure_ttk(style)
+    _configure_ttk(style, _dpi_scale(master))
     _configure_classic(master)
     try:
         root = master.winfo_toplevel()
