@@ -172,6 +172,7 @@ def make_deps(
     sleeps=None,
     audio_status_path=None,
     start_services=None,
+    base_dir=None,
 ):
     sleeps = sleeps if sleeps is not None else []
 
@@ -190,6 +191,7 @@ def make_deps(
         sleep=fake_sleep,
         audio_status_path=audio_status_path,
         start_services=start_services,
+        base_dir=base_dir,
     )
 
 
@@ -908,6 +910,111 @@ def test_pipeline_apply_hot_danmaku_updates_format_and_guard():
     assert pipeline.repeat_guard_min_length == 8
     assert pipeline.repeat_guard_max_consecutive == 1
     assert pipeline.repeat_guard_reset_after == 5
+
+
+async def test_pipeline_skips_repeated_line_before_translator(
+    tmp_path, caplog
+):
+    texts = ["1回じゃ終わらないよ"] * 3
+
+    class SequenceASR:
+        def __init__(self):
+            self.index = 0
+
+        async def transcribe(self, pcm):
+            value = texts[self.index]
+            self.index += 1
+            return value
+
+    translator = FakeTranslator(result="测试")
+    deps = make_deps(
+        audio_factory=lambda: None,
+        translator=translator,
+        asr=SequenceASR(),
+        base_dir=tmp_path,
+    )
+    cfg = make_cfg()
+    cfg["room_id"] = 123456
+    cfg["skip_lines"] = {
+        "enabled": True,
+        "auto_detect": True,
+        "repeat_threshold": 3,
+        "min_length": 6,
+        "similarity_threshold": 0.9,
+        "log_skipped": True,
+    }
+    pipeline = Pipeline(cfg, deps)
+    with caplog.at_level(logging.INFO, logger="autotl.main"):
+        for _ in range(3):
+            await pipeline._handle(np.zeros(1600, dtype=np.float32))
+
+    assert translator.calls == 2
+    assert deps.sender.enqueued == ["测试", "测试"]
+    assert len(deps.transcript.logs) == 2
+    assert "跳过翻译[自动重复]" in caplog.text
+    assert "原文：1回じゃ終わらないよ" in caplog.text
+    assert "译文：测试" in caplog.text
+
+
+async def test_pipeline_manual_skip_logs_history_translation(
+    tmp_path, caplog
+):
+    transcripts = tmp_path / "data" / "transcripts"
+    transcripts.mkdir(parents=True)
+    (transcripts / "live_20261220_120000.txt").write_text(
+        "[12:00:00] 原文：電行石火じゃ\n"
+        "          译文：电光石火啦\n\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "123456不翻译台词.txt").write_text(
+        "含:石火\n", encoding="utf-8"
+    )
+
+    class StaticASR:
+        async def transcribe(self, pcm):
+            return "電行石火じゃ"
+
+    translator = FakeTranslator(result="不该调用")
+    deps = make_deps(
+        audio_factory=lambda: None,
+        translator=translator,
+        asr=StaticASR(),
+        base_dir=tmp_path,
+    )
+    cfg = make_cfg()
+    cfg["room_id"] = 123456
+    cfg["skip_lines"] = {"enabled": True, "min_length": 6}
+    pipeline = Pipeline(cfg, deps)
+    with caplog.at_level(logging.INFO, logger="autotl.main"):
+        await pipeline._handle(np.zeros(1600, dtype=np.float32))
+
+    assert translator.calls == 0
+    assert deps.sender.enqueued == []
+    assert "跳过翻译[手动清单]" in caplog.text
+    assert "原文：電行石火じゃ" in caplog.text
+    assert "译文：电光石火啦" in caplog.text
+
+
+def test_pipeline_apply_hot_skip_lines_updates_filter():
+    deps = make_deps(audio_factory=lambda: None)
+    pipeline = Pipeline(make_cfg(), deps)
+    pipeline.apply_hot_skip_lines(
+        {
+            "enabled": False,
+            "auto_detect": False,
+            "repeat_threshold": 4,
+            "min_length": 5,
+            "similarity_threshold": 0.85,
+            "log_skipped": False,
+        }
+    )
+    assert pipeline.skip_filter.enabled is False
+    assert pipeline.skip_filter.auto_detect is False
+    assert pipeline.skip_filter.repeat_threshold == 4
+    assert pipeline.skip_filter.min_length == 5
+    assert pipeline.skip_filter.similarity_threshold == 0.85
+    assert pipeline.skip_filter.log_skipped is False
+    assert pipeline.config["skip_lines"]["repeat_threshold"] == 4
 
 
 async def test_pipeline_drops_translation_split_into_four_or_more_parts(caplog):

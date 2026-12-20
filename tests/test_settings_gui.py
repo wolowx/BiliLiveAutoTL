@@ -809,6 +809,12 @@ def _prepare_delete_room_case(tmp_path):
     (tmp_path / "22748536术语表.txt").write_text(
         "B => 乙", encoding="utf-8"
     )
+    (tmp_path / "24481463不翻译台词.txt").write_text(
+        "1回じゃ終わらないよ", encoding="utf-8"
+    )
+    (tmp_path / "22748536不翻译台词.txt").write_text(
+        "スキル", encoding="utf-8"
+    )
     return data_dir
 
 
@@ -837,6 +843,8 @@ def test_delete_history_room_removes_related_config(
         assert app.var_room.get() == "22748536"
         assert app.glossary_room_id == 22748536
         assert app.glossary_text.get("1.0", "end-1c") == "B => 乙"
+        assert app.skip_text.get("1.0", "end-1c") == "スキル"
+        assert app.skip_room_id == 22748536
         assert "24481463" not in list(app.room_combo.cget("values"))
         assert app.room_history == [22748536]
     finally:
@@ -852,6 +860,8 @@ def test_delete_history_room_removes_related_config(
     assert set(profiles) == {"22748536"}
     assert not (tmp_path / "24481463术语表.txt").exists()
     assert (tmp_path / "22748536术语表.txt").exists()
+    assert not (tmp_path / "24481463不翻译台词.txt").exists()
+    assert (tmp_path / "22748536不翻译台词.txt").exists()
 
 
 def test_delete_history_room_cancel_keeps_everything(tmp_path, monkeypatch):
@@ -874,6 +884,7 @@ def test_delete_history_room_cancel_keeps_everything(tmp_path, monkeypatch):
         (data_dir / "直播间历史.json").read_text(encoding="utf-8")
     ) == [24481463, 22748536]
     assert (tmp_path / "24481463术语表.txt").exists()
+    assert (tmp_path / "24481463不翻译台词.txt").exists()
     profiles = json.loads(
         (data_dir / "音频配置.json").read_text(encoding="utf-8")
     )
@@ -916,6 +927,9 @@ def test_delete_last_history_room_clears_room_input(
     (tmp_path / "24481463术语表.txt").write_text(
         "A => 甲", encoding="utf-8"
     )
+    (tmp_path / "24481463不翻译台词.txt").write_text(
+        "1回じゃ終わらないよ", encoding="utf-8"
+    )
     monkeypatch.setattr(
         gui_mod.messagebox, "askyesno", lambda *a, **k: True
     )
@@ -930,6 +944,8 @@ def test_delete_last_history_room_clears_room_input(
         assert app.var_room.get() == ""
         assert app.glossary_room_id == 0
         assert app.glossary_text.get("1.0", "end-1c") == ""
+        assert app.skip_room_id == 0
+        assert app.skip_text.get("1.0", "end-1c") == ""
         assert app.room_history == []
         assert list(app.room_combo.cget("values")) == []
     finally:
@@ -938,6 +954,7 @@ def test_delete_last_history_room_clears_room_input(
         (data_dir / "直播间历史.json").read_text(encoding="utf-8")
     ) == []
     assert not (tmp_path / "24481463术语表.txt").exists()
+    assert not (tmp_path / "24481463不翻译台词.txt").exists()
 
 
 def test_settings_app_switching_room_auto_loads_glossary(tmp_path):
@@ -970,6 +987,138 @@ def test_settings_app_switching_room_auto_loads_glossary(tmp_path):
         assert app.glossary_text.get("1.0", "end-1c") == "旧房间 => 改过"
     finally:
         root.destroy()
+
+
+def test_settings_app_loads_skip_defaults_and_manual_list(tmp_path):
+    prepare(tmp_path)
+    (tmp_path / "24481463不翻译台词.txt").write_text(
+        "1回じゃ終わらないよ\n含:石火\n", encoding="utf-8"
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        titles = [
+            app.notebook.tab(tab, "text") for tab in app.notebook.tabs()
+        ]
+        assert "过滤" in titles
+        assert app.var_skip_enabled.get() is True
+        assert app.var_skip_auto.get() is True
+        assert app.var_skip_threshold.get() == "3"
+        assert app.var_skip_min_len.get() == "6"
+        assert app.var_skip_similarity.get() == "0.9"
+        assert app.var_skip_log.get() is True
+        assert app.skip_room_id == 24481463
+        assert app.skip_text.get("1.0", "end-1c") == (
+            "1回じゃ終わらないよ\n含:石火\n"
+        )
+        assert "24481463不翻译台词.txt" in app.skip_label.cget("text")
+    finally:
+        root.destroy()
+
+
+def test_settings_app_switching_room_auto_loads_skip_list(tmp_path):
+    prepare(tmp_path)
+    (tmp_path / "24481463不翻译台词.txt").write_text(
+        "旧台词", encoding="utf-8"
+    )
+    (tmp_path / "21399689不翻译台词.txt").write_text(
+        "新台词", encoding="utf-8"
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        assert app.skip_text.get("1.0", "end-1c") == "旧台词"
+
+        app.skip_text.delete("1.0", "end")
+        app.skip_text.insert("1.0", "旧台词改过")
+        app.var_room.set("21399689")
+        app._apply_room_change()
+        assert app.skip_room_id == 21399689
+        assert app.skip_text.get("1.0", "end-1c") == "新台词"
+
+        app.var_room.set("24481463")
+        app._apply_room_change()
+        assert app.skip_room_id == 24481463
+        assert app.skip_text.get("1.0", "end-1c") == "旧台词改过"
+    finally:
+        root.destroy()
+
+
+def test_settings_app_saves_skip_settings_and_manual_list(
+    tmp_path, monkeypatch
+):
+    prepare(tmp_path)
+    monkeypatch.setattr(
+        "tools.settings_gui.messagebox.askyesno",
+        lambda *args, **kwargs: True,
+    )
+    monkeypatch.setattr(
+        "tools.settings_gui.messagebox.showinfo",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        "tools.settings_gui.messagebox.showerror",
+        lambda *args, **kwargs: None,
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app.var_skip_enabled.set(False)
+        app.var_skip_auto.set(True)
+        app.var_skip_threshold.set("5")
+        app.var_skip_min_len.set("4")
+        app.var_skip_similarity.set("0.85")
+        app.var_skip_log.set(False)
+        app.skip_text.delete("1.0", "end")
+        app.skip_text.insert("1.0", "含:石火\n!ありがとう\n")
+        app.save(quiet=True)
+        hot = json.loads(
+            (tmp_path / "data" / "热更新.json").read_text(encoding="utf-8")
+        )
+    finally:
+        root.destroy()
+
+    ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
+    assert "启用台词过滤 = 否" in ini_text
+    assert "自动跳过重复台词 = 是" in ini_text
+    assert "重复台词阈值 = 5" in ini_text
+    assert "跳过最短字数 = 4" in ini_text
+    assert "跳过相似度阈值 = 0.85" in ini_text
+    assert "记录跳过日志 = 否" in ini_text
+    data = json.loads(
+        (tmp_path / "config.json").read_text(encoding="utf-8")
+    )
+    assert data["skip_lines"] == {
+        "enabled": False,
+        "auto_detect": True,
+        "repeat_threshold": 5,
+        "min_length": 4,
+        "similarity_threshold": 0.85,
+        "log_skipped": False,
+    }
+    assert (tmp_path / "24481463不翻译台词.txt").read_text(
+        encoding="utf-8"
+    ) == "含:石火\n!ありがとう\n"
+    assert hot["values"]["skip_lines"] == {
+        "enabled": False,
+        "auto_detect": True,
+        "repeat_threshold": 5,
+        "min_length": 4,
+        "similarity_threshold": 0.85,
+        "log_skipped": False,
+    }
 
 
 def test_settings_app_switching_room_loads_audio_profile(tmp_path):

@@ -120,6 +120,14 @@ DEFAULTS: dict = {
             "只输出译文，不要解释、不要引号、不要加括号。保留人名和专有名词。"
         ),
     },
+    "skip_lines": {
+        "enabled": True,
+        "auto_detect": True,
+        "repeat_threshold": 3,
+        "min_length": 6,
+        "similarity_threshold": 0.9,
+        "log_skipped": True,
+    },
     "danmaku": {
         "prefix": "【",
         "suffix": "】",
@@ -174,6 +182,12 @@ TRANSLATION_PROFILES: dict[str, dict] = {
 
 # 中文键 -> (config 段, 字段, 类型)；段名为空表示根级字段。
 USER_SETTING_MAP: dict[str, tuple[str, str, type]] = {
+    "启用台词过滤": ("skip_lines", "enabled", bool),
+    "自动跳过重复台词": ("skip_lines", "auto_detect", bool),
+    "重复台词阈值": ("skip_lines", "repeat_threshold", int),
+    "跳过最短字数": ("skip_lines", "min_length", int),
+    "跳过相似度阈值": ("skip_lines", "similarity_threshold", float),
+    "记录跳过日志": ("skip_lines", "log_skipped", bool),
     "发送间隔最小": ("danmaku", "send_interval_min_seconds", float),
     "发送间隔最大": ("danmaku", "send_interval_max_seconds", float),
     "前缀": ("danmaku", "prefix", str),
@@ -730,6 +744,48 @@ def validate_config(cfg: dict) -> None:
     if cfg.get("keep_waiting", False) and shutdown_after_live:
         raise ConfigError(
             "下播后关机", "不能与“结束后继续等待”同时开启"
+        )
+
+    skip_lines = cfg.get("skip_lines", {})
+    if not isinstance(skip_lines, dict):
+        raise ConfigError("skip_lines", "必须是对象")
+    for key, label in (
+        ("enabled", "启用台词过滤"),
+        ("auto_detect", "自动跳过重复台词"),
+        ("log_skipped", "记录跳过日志"),
+    ):
+        if not isinstance(skip_lines.get(key), bool):
+            raise ConfigError(
+                f"skip_lines.{key}", f"{label}必须是布尔值（true/false）"
+            )
+    repeat_threshold = skip_lines.get("repeat_threshold")
+    if (
+        isinstance(repeat_threshold, bool)
+        or not isinstance(repeat_threshold, int)
+        or not 2 <= repeat_threshold <= 20
+    ):
+        raise ConfigError(
+            "skip_lines.repeat_threshold", "重复台词阈值必须是 2~20 的整数"
+        )
+    skip_min_length = skip_lines.get("min_length")
+    if (
+        isinstance(skip_min_length, bool)
+        or not isinstance(skip_min_length, int)
+        or not 0 <= skip_min_length <= 100
+    ):
+        raise ConfigError(
+            "skip_lines.min_length", "跳过最短字数必须是 0~100 的整数"
+        )
+    skip_similarity = skip_lines.get("similarity_threshold")
+    if isinstance(skip_similarity, bool) or not isinstance(
+        skip_similarity, (int, float)
+    ):
+        raise ConfigError(
+            "skip_lines.similarity_threshold", "跳过相似度阈值必须是数字"
+        )
+    if not 0 <= float(skip_similarity) <= 1:
+        raise ConfigError(
+            "skip_lines.similarity_threshold", "跳过相似度阈值必须在 0~1 之间"
         )
 
     max_reconnects = cfg.get("max_audio_reconnect_attempts", 8)

@@ -58,6 +58,10 @@ from src.ollama_manager import OllamaManager, OllamaStartError  # noqa: E402
 from src.room_monitor import RoomMonitor  # noqa: E402
 from src.running_state import write_running_state  # noqa: E402
 from src.sleep_guard import SleepGuard  # noqa: E402
+from src.skip_lines import (  # noqa: E402
+    SkipLineFilter,
+    format_skip_log,
+)
 from src.stream_source import (  # noqa: E402
     build_ffmpeg_cmd,
     collect_stderr_tail,
@@ -136,6 +140,7 @@ class Deps:
     audio_session_end: bool = False
     offline_confirmed: bool = False
     shutdown_requested: bool = False
+    base_dir: Path | None = None
 
 
 # 2026-12-06 全量转录统计：正常译文最多 3 段（36155 条中仅 8 条），
@@ -177,6 +182,12 @@ class Pipeline:
         self._repeat_key: str | None = None
         self._repeat_count = 0
         self._repeat_blocked = 0
+        skip_cfg = config.get("skip_lines")
+        self.skip_filter = SkipLineFilter(
+            Path(deps.base_dir) if deps.base_dir is not None else ROOT,
+            int(config.get("room_id") or 0),
+            skip_cfg if isinstance(skip_cfg, dict) else {},
+        )
         audio_cfg = config.get("audio") or {}
         self.audio_stall_seconds = float(audio_cfg.get("stall_seconds", 5.0))
         self.sample_rate = int(audio_cfg.get("sample_rate", 16000))
@@ -186,6 +197,23 @@ class Pipeline:
         )
         self.status_path = deps.audio_status_path
         self._last_status_write = 0.0
+
+    def apply_hot_skip_lines(self, values: dict) -> None:
+        if not isinstance(values, dict):
+            return
+        self.skip_filter.apply_config(values)
+        section = self.config.setdefault("skip_lines", {})
+        if isinstance(section, dict):
+            for key in (
+                "enabled",
+                "auto_detect",
+                "repeat_threshold",
+                "min_length",
+                "similarity_threshold",
+                "log_skipped",
+            ):
+                if key in values:
+                    section[key] = values[key]
 
     def apply_hot_danmaku(self, values: dict) -> None:
         """热更新弹幕格式和重复拦截；下一句开始使用。"""
@@ -434,6 +462,15 @@ class Pipeline:
                 log.debug("跳过无有效内容的识别结果: %r", text)
             return
 
+        decision = self.skip_filter.evaluate(text)
+        if decision is not None:
+            message = format_skip_log(text, decision)
+            if self.skip_filter.log_skipped:
+                log.info("%s", message)
+            else:
+                log.debug("%s", message)
+            return
+
         translated = await self._translate(text)
         if not translated:
             return
@@ -446,6 +483,7 @@ class Pipeline:
         if self._block_repeated_translation(text, translated):
             return
 
+        self.skip_filter.remember_translation(text, translated)
         await self.deps.sender.enqueue(translated)
         self.deps.transcript.log(text, translated, parts)
 
@@ -1046,6 +1084,17 @@ def running_state_values(cfg: dict) -> dict:
             key: translation.get(key)
             for key in _RUNNING_TRANSLATION_KEYS
         },
+        "skip_lines": {
+            key: (cfg.get("skip_lines") or {}).get(key)
+            for key in (
+                "enabled",
+                "auto_detect",
+                "repeat_threshold",
+                "min_length",
+                "similarity_threshold",
+                "log_skipped",
+            )
+        },
         "prompt": str(translation.get("raw_prompt") or ""),
         "glossary": str(translation.get("raw_glossary") or ""),
     }
@@ -1300,6 +1349,7 @@ async def async_main() -> int:
             sleep=asyncio.sleep,
             fatal_event=watchdog.fatal,
             audio_status_path=DATA_DIR / "audio_status.json",
+            base_dir=ROOT,
         )
 
         async def start_services() -> None:

@@ -46,6 +46,14 @@ def test_loads_defaults(tmp_path):
     assert cfg["preload_asr"] is False
     assert cfg["keep_waiting"] is True
     assert cfg["shutdown_after_live"] is False
+    assert cfg["skip_lines"] == {
+        "enabled": True,
+        "auto_detect": True,
+        "repeat_threshold": 3,
+        "min_length": 6,
+        "similarity_threshold": 0.9,
+        "log_skipped": True,
+    }
     assert cfg["components"]["check_on_startup"] is True
     assert cfg["components"]["ffmpeg"]["auto_check"] is True
     assert cfg["translation"]["api_key"] == "sk-test"
@@ -287,6 +295,37 @@ def test_user_ini_enables_asr_preload(tmp_path):
 """
     cfg = load_config(prepare(tmp_path, ini))
     assert cfg["preload_asr"] is True
+
+
+def test_user_ini_skip_lines_overrides(tmp_path):
+    ini = """
+[跳过台词]
+启用台词过滤 = 否
+自动跳过重复台词 = 否
+重复台词阈值 = 5
+跳过最短字数 = 4
+跳过相似度阈值 = 0.85
+记录跳过日志 = 否
+"""
+    cfg = load_config(prepare(tmp_path, ini))
+    assert cfg["skip_lines"] == {
+        "enabled": False,
+        "auto_detect": False,
+        "repeat_threshold": 5,
+        "min_length": 4,
+        "similarity_threshold": pytest.approx(0.85),
+        "log_skipped": False,
+    }
+
+
+def test_user_ini_rejects_invalid_skip_line_threshold(tmp_path):
+    ini = """
+[跳过台词]
+重复台词阈值 = 1
+"""
+    with pytest.raises(ConfigError) as exc:
+        load_config(prepare(tmp_path, ini))
+    assert "重复台词阈值" in str(exc.value)
 
 
 def test_user_ini_overrides_prompt_context_and_energy_percent(tmp_path):

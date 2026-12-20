@@ -46,9 +46,13 @@ class FakePipeline:
         self.context_turns = 3
         self.vad = FakeVad()
         self.danmaku = {}
+        self.skip_lines = {}
 
     def apply_hot_danmaku(self, values):
         self.danmaku.update(values)
+
+    def apply_hot_skip_lines(self, values):
+        self.skip_lines.update(values)
 
 
 def make_reloader(tmp_path):
@@ -150,6 +154,29 @@ def test_prompt_and_glossary_apply_only_for_same_room(tmp_path):
     )
     reloader.poll()
     assert translator.system_prompt == "新提示"
+
+
+def test_poll_applies_skip_lines(tmp_path, caplog):
+    reloader, _, _, _, pipeline = make_reloader(tmp_path)
+    write_hot(
+        reloader.path,
+        {
+            "skip_lines": {
+                "repeat_threshold": 4,
+                "min_length": 5,
+                "similarity_threshold": 0.85,
+            }
+        },
+        scheme_id="scheme-1",
+        room_id=1,
+    )
+    with caplog.at_level(logging.INFO, logger="autotl.hot_reload"):
+        assert reloader.poll() is True
+    assert pipeline.skip_lines["repeat_threshold"] == 4
+    assert pipeline.skip_lines["min_length"] == 5
+    assert pipeline.skip_lines["similarity_threshold"] == 0.85
+    assert "重复台词阈值=4" in caplog.text
+    assert "跳过最短字数=5" in caplog.text
 
 
 def test_logs_specific_applied_parameters(caplog, tmp_path):

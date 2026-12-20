@@ -281,6 +281,31 @@ def write_repeat_guard(
     _write_json(path, data)
 
 
+def write_skip_lines(
+    path: Path,
+    *,
+    enabled: bool,
+    auto_detect: bool,
+    repeat_threshold: int,
+    min_length: int,
+    similarity_threshold: float,
+    log_skipped: bool,
+) -> None:
+    path = Path(path)
+    data = _read_json(path)
+    section = data.get("skip_lines")
+    if not isinstance(section, dict):
+        section = {}
+        data["skip_lines"] = section
+    section["enabled"] = bool(enabled)
+    section["auto_detect"] = bool(auto_detect)
+    section["repeat_threshold"] = int(repeat_threshold)
+    section["min_length"] = int(min_length)
+    section["similarity_threshold"] = float(similarity_threshold)
+    section["log_skipped"] = bool(log_skipped)
+    _write_json(path, data)
+
+
 _TRUE = {"是", "true", "1", "yes", "on", "开"}
 _FALSE = {"否", "false", "0", "no", "off", "关"}
 _ADAPTIVE_MODES = {"自适应", "adaptive", "auto", "自动"}
@@ -466,6 +491,22 @@ def parse_settings(raw: dict) -> dict:
     if not 1 <= repeat_reset_after <= 20:
         raise SettingsError("连续拦截后清空上下文 必须在 1~20 之间")
 
+    skip_repeat_threshold = _int_value(
+        raw, "skip_repeat_threshold", "重复台词阈值", 3
+    )
+    if not 2 <= skip_repeat_threshold <= 20:
+        raise SettingsError("重复台词阈值 必须在 2~20 之间")
+    skip_min_length = _int_value(
+        raw, "skip_min_length", "跳过最短字数", 6
+    )
+    if not 0 <= skip_min_length <= 100:
+        raise SettingsError("跳过最短字数 必须在 0~100 之间")
+    skip_similarity = _float_value(
+        raw, "skip_similarity", "跳过相似度阈值", 0.9
+    )
+    if not 0 <= skip_similarity <= 1:
+        raise SettingsError("跳过相似度阈值 必须在 0~1 之间")
+
     custom_temperature = _float_value(
         raw, "custom_temperature", "自定义温度", 0.3
     )
@@ -537,6 +578,12 @@ def parse_settings(raw: dict) -> dict:
         "repeat_guard_min_length": repeat_min_length,
         "repeat_guard_max_consecutive": repeat_max_consecutive,
         "repeat_guard_reset_after": repeat_reset_after,
+        "skip_enabled": _bool_value(raw, "skip_enabled", True),
+        "skip_auto": _bool_value(raw, "skip_auto", True),
+        "skip_repeat_threshold": skip_repeat_threshold,
+        "skip_min_length": skip_min_length,
+        "skip_similarity": skip_similarity,
+        "skip_log": _bool_value(raw, "skip_log", True),
     }
 
 

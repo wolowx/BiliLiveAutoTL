@@ -108,6 +108,14 @@ _TRANSLATION_LABELS = {
     "prompt": "提示词",
     "glossary": "术语表",
 }
+_SKIP_LINE_LABELS = {
+    "enabled": "启用台词过滤",
+    "auto_detect": "自动跳过重复台词",
+    "repeat_threshold": "重复台词阈值",
+    "min_length": "跳过最短字数",
+    "similarity_threshold": "跳过相似度阈值",
+    "log_skipped": "记录跳过日志",
+}
 
 
 def _format_value(value) -> str:
@@ -345,6 +353,15 @@ class HotReloader:
                     pipeline_config.setdefault("vad", {}).update(vad)
                 state_updates["vad"] = dict(vad)
                 applied += self._diff("vad", _VAD_LABELS, vad, old)
+
+            skip_lines = values.get("skip_lines")
+            if isinstance(skip_lines, dict):
+                if self.pipeline is not None:
+                    self.pipeline.apply_hot_skip_lines(skip_lines)
+                state_updates["skip_lines"] = dict(skip_lines)
+                applied += self._diff(
+                    "skip_lines", _SKIP_LINE_LABELS, skip_lines, old
+                )
 
             translation = values.get("translation")
             if isinstance(translation, dict):

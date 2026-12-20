@@ -19,6 +19,7 @@ from src.settings_store import (
     update_ini,
     write_api_key,
     write_repeat_guard,
+    write_skip_lines,
     write_text,
     write_timeouts,
 )
@@ -434,6 +435,74 @@ def test_parse_settings_rejects_waiting_and_shutdown_together():
     with pytest.raises(SettingsError) as exc:
         parse_settings(raw)
     assert "只能选一个" in str(exc.value)
+
+
+def test_parse_settings_skip_line_defaults():
+    parsed = parse_settings(valid_raw())
+    assert parsed["skip_enabled"] is True
+    assert parsed["skip_auto"] is True
+    assert parsed["skip_repeat_threshold"] == 3
+    assert parsed["skip_min_length"] == 6
+    assert parsed["skip_similarity"] == pytest.approx(0.9)
+    assert parsed["skip_log"] is True
+
+
+def test_parse_settings_skip_line_custom_values():
+    parsed = parse_settings(
+        valid_raw(
+            skip_enabled=False,
+            skip_auto=False,
+            skip_repeat_threshold="5",
+            skip_min_length="0",
+            skip_similarity="0.85",
+            skip_log=False,
+        )
+    )
+    assert parsed["skip_enabled"] is False
+    assert parsed["skip_auto"] is False
+    assert parsed["skip_repeat_threshold"] == 5
+    assert parsed["skip_min_length"] == 0
+    assert parsed["skip_similarity"] == pytest.approx(0.85)
+    assert parsed["skip_log"] is False
+
+
+@pytest.mark.parametrize(
+    "values,message",
+    [
+        ({"skip_repeat_threshold": "1"}, "重复台词阈值"),
+        ({"skip_min_length": "-1"}, "跳过最短字数"),
+        ({"skip_similarity": "1.2"}, "跳过相似度阈值"),
+    ],
+)
+def test_parse_settings_rejects_bad_skip_line_values(values, message):
+    with pytest.raises(SettingsError, match=message):
+        parse_settings(valid_raw(**values))
+
+
+def test_write_skip_lines_updates_section_only(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text(
+        json.dumps({"danmaku": {"prefix": "【"}}), encoding="utf-8"
+    )
+    write_skip_lines(
+        path,
+        enabled=False,
+        auto_detect=False,
+        repeat_threshold=4,
+        min_length=3,
+        similarity_threshold=0.8,
+        log_skipped=False,
+    )
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["danmaku"]["prefix"] == "【"
+    assert data["skip_lines"] == {
+        "enabled": False,
+        "auto_detect": False,
+        "repeat_threshold": 4,
+        "min_length": 3,
+        "similarity_threshold": 0.8,
+        "log_skipped": False,
+    }
 
 
 def test_parse_settings_segmentation_defaults():

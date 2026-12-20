@@ -29,6 +29,14 @@
     "stall_seconds": 5.0,
     "gain_db": 6.0
   },
+  "skip_lines": {
+    "enabled": true,
+    "auto_detect": true,
+    "repeat_threshold": 3,
+    "min_length": 6,
+    "similarity_threshold": 0.9,
+    "log_skipped": true
+  },
   "vad": {
     "frame_ms": 30,
     "mode": "adaptive",

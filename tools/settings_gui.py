@@ -105,6 +105,7 @@ from src.settings_store import (  # noqa: E402
     update_ini,
     write_api_key,
     write_repeat_guard,
+    write_skip_lines,
     write_text,
     write_timeouts,
 )
@@ -231,6 +232,9 @@ class SettingsApp(ttk.Frame):
         self.glossary_path = self.base_dir / "术语表.txt"
         self.glossary_room_id = 0
         self.glossary_drafts: dict[int, str] = {}
+        self.skip_room_id = 0
+        self.skip_path = self.base_dir / "0不翻译台词.txt"
+        self.skip_drafts: dict[int, str] = {}
         self.global_audio: dict[str, str] = {}
         self.history_path = history_path(self.base_dir)
         self.audio_status_path = self.base_dir / "data" / "audio_status.json"
@@ -320,6 +324,25 @@ class SettingsApp(ttk.Frame):
         )
         self.var_repeat_reset = tk.StringVar(
             value=str(danmaku.get("repeat_guard_reset_after", 3))
+        )
+        skip = DEFAULTS["skip_lines"]
+        self.var_skip_enabled = tk.BooleanVar(
+            value=bool(skip.get("enabled", True))
+        )
+        self.var_skip_auto = tk.BooleanVar(
+            value=bool(skip.get("auto_detect", True))
+        )
+        self.var_skip_threshold = tk.StringVar(
+            value=str(skip.get("repeat_threshold", 3))
+        )
+        self.var_skip_min_len = tk.StringVar(
+            value=str(skip.get("min_length", 6))
+        )
+        self.var_skip_similarity = tk.StringVar(
+            value=_fmt_number(skip.get("similarity_threshold", 0.9))
+        )
+        self.var_skip_log = tk.BooleanVar(
+            value=bool(skip.get("log_skipped", True))
         )
         self.var_energy = tk.StringVar(
             value=str(
@@ -419,6 +442,7 @@ class SettingsApp(ttk.Frame):
         self._build_translation_tab()
         self._build_components_tab()
         self._build_glossary_tab()
+        self._build_skip_tab()
         self._bind_scroll_wheels()
 
         bottom = ttk.Frame(self)
@@ -1862,11 +1886,133 @@ class SettingsApp(ttk.Frame):
             row=3, column=0, sticky="ew", pady=(6, 0)
         )
 
+    def _build_skip_tab(self) -> None:
+        tab = self._new_tab("过滤")
+        tab.columnconfigure(0, weight=1)
+        tab.rowconfigure(1, weight=1)
+
+        option_frame = ttk.LabelFrame(
+            tab, text="翻译前过滤（省 token）", padding=8
+        )
+        option_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        option_frame.columnconfigure(1, weight=1)
+        ttk.Checkbutton(
+            option_frame,
+            text="启用台词过滤（命中后不调用翻译 API）",
+            variable=self.var_skip_enabled,
+        ).grid(row=0, column=0, columnspan=2, sticky="w")
+        ttk.Checkbutton(
+            option_frame,
+            text="自动跳过重复台词（只在本次运行、当前房间内计数）",
+            variable=self.var_skip_auto,
+        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(4, 0))
+
+        ttk.Label(option_frame, text="重复台词阈值").grid(
+            row=2, column=0, sticky="w", pady=(8, 0)
+        )
+        threshold_row = ttk.Frame(option_frame)
+        threshold_row.grid(row=2, column=1, sticky="w", pady=(8, 0))
+        ttk.Spinbox(
+            threshold_row,
+            from_=2,
+            to=20,
+            increment=1,
+            textvariable=self.var_skip_threshold,
+            width=6,
+        ).pack(side="left")
+        ttk.Label(
+            threshold_row,
+            text="（同一句第 N 次起跳过，首次仍翻译，默认 3）",
+            foreground="#666",
+            font=_HINT_FONT,
+        ).pack(side="left", padx=6)
+
+        ttk.Label(option_frame, text="最短字数").grid(
+            row=3, column=0, sticky="w", pady=(6, 0)
+        )
+        min_row = ttk.Frame(option_frame)
+        min_row.grid(row=3, column=1, sticky="w", pady=(6, 0))
+        ttk.Spinbox(
+            min_row,
+            from_=0,
+            to=100,
+            increment=1,
+            textvariable=self.var_skip_min_len,
+            width=6,
+        ).pack(side="left")
+        ttk.Label(
+            min_row,
+            text="（自动跳过只处理不少于此长度的文本，0 = 不限制，默认 6）",
+            foreground="#666",
+            font=_HINT_FONT,
+        ).pack(side="left", padx=6)
+
+        ttk.Label(option_frame, text="相似度阈值").grid(
+            row=4, column=0, sticky="w", pady=(6, 0)
+        )
+        sim_row = ttk.Frame(option_frame)
+        sim_row.grid(row=4, column=1, sticky="w", pady=(6, 0))
+        ttk.Spinbox(
+            sim_row,
+            from_=0,
+            to=1,
+            increment=0.05,
+            textvariable=self.var_skip_similarity,
+            width=6,
+        ).pack(side="left")
+        ttk.Label(
+            sim_row,
+            text="（0~1，越大越严格，0 = 只认完全一致，默认 0.90）",
+            foreground="#666",
+            font=_HINT_FONT,
+        ).pack(side="left", padx=6)
+
+        ttk.Checkbutton(
+            option_frame,
+            text="记录跳过日志（在日志里显示原文和译文）",
+            variable=self.var_skip_log,
+        ).grid(row=5, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        _hint_label(
+            option_frame,
+            "过滤在识别完成后、翻译请求前执行：命中后不扣翻译 token，"
+            "不写翻译上下文。自动跳过只看本场运行期间出现过的识别原文，"
+            "不会跨场次累计。",
+        ).grid(row=6, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+
+        manual_frame = ttk.LabelFrame(
+            tab, text="手动不翻译清单（当前房间）", padding=8
+        )
+        manual_frame.grid(row=1, column=0, sticky="nsew", pady=(0, 8))
+        manual_frame.columnconfigure(0, weight=1)
+        manual_frame.rowconfigure(2, weight=1)
+        self.skip_label = ttk.Label(manual_frame, text="")
+        self.skip_label.grid(row=0, column=0, sticky="w")
+        _hint_label(
+            manual_frame,
+            "每行一条：# 注释，普通行整句跳过（支持相似度匹配），"
+            "含:关键词 表示包含即跳过，! 开头为白名单，永不跳过。"
+            "手动清单不受最短字数限制，切换直播间自动切换对应文件。",
+        ).grid(row=1, column=0, sticky="ew", pady=(4, 6))
+        skip_text_frame = ttk.Frame(manual_frame)
+        skip_text_frame.grid(row=2, column=0, sticky="nsew")
+        skip_text_frame.columnconfigure(0, weight=1)
+        skip_text_frame.rowconfigure(0, weight=1)
+        self.skip_text = tk.Text(
+            skip_text_frame, wrap="word", height=10, undo=True, font=_FONT
+        )
+        self.skip_text.grid(row=0, column=0, sticky="nsew")
+        skip_scroll = ttk.Scrollbar(
+            skip_text_frame, orient="vertical", command=self.skip_text.yview
+        )
+        skip_scroll.grid(row=0, column=1, sticky="ns")
+        self.skip_text.configure(yscrollcommand=skip_scroll.set)
+
     # ---------------------------------------------------------------- 读取
     def load(self) -> None:
         self.loading = True
         self._cancel_room_switch()
         self.glossary_drafts = {}
+        self.skip_drafts = {}
         try:
             self._load()
         finally:
@@ -1900,6 +2046,8 @@ class SettingsApp(ttk.Frame):
         audio = ini.get("音频", {})
         vad = ini.get("识别", {})
         translation = ini.get("翻译", {})
+        skip_ini = ini.get("跳过台词", {})
+        skip_defaults = DEFAULTS["skip_lines"]
 
         self.var_room.set(str(run.get("直播间号", DEFAULTS["room_id"])))
         self.var_dry.set(_parse_bool(run.get("试运行"), True))
@@ -1960,6 +2108,39 @@ class SettingsApp(ttk.Frame):
         self.var_repeat_min_len.set(str(repeat["min_length"]))
         self.var_repeat_max.set(str(repeat["max_consecutive"]))
         self.var_repeat_reset.set(str(repeat["reset_after"]))
+        self.var_skip_enabled.set(
+            _parse_bool(
+                skip_ini.get("启用台词过滤"), skip_defaults["enabled"]
+            )
+        )
+        self.var_skip_auto.set(
+            _parse_bool(
+                skip_ini.get("自动跳过重复台词"),
+                skip_defaults["auto_detect"],
+            )
+        )
+        skip_threshold = _safe_float(
+            skip_ini.get("重复台词阈值"),
+            skip_defaults["repeat_threshold"],
+        )
+        self.var_skip_threshold.set(str(int(round(skip_threshold))))
+        skip_min_length = _safe_float(
+            skip_ini.get("跳过最短字数"), skip_defaults["min_length"]
+        )
+        self.var_skip_min_len.set(str(int(round(skip_min_length))))
+        self.var_skip_similarity.set(
+            _fmt_number(
+                _safe_float(
+                    skip_ini.get("跳过相似度阈值"),
+                    skip_defaults["similarity_threshold"],
+                )
+            )
+        )
+        self.var_skip_log.set(
+            _parse_bool(
+                skip_ini.get("记录跳过日志"), skip_defaults["log_skipped"]
+            )
+        )
         energy_value = _safe_float(
             vad.get("能量阈值百分比"),
             DEFAULTS["vad"]["energy_threshold"] * 100.0,
@@ -2097,6 +2278,16 @@ class SettingsApp(ttk.Frame):
         self.glossary_text.insert("1.0", glossary_content)
         self._update_glossary_label()
         self._update_glossary_hint()
+        self.skip_room_id = room_id
+        self.skip_path = self._skip_path_for(room_id)
+        try:
+            skip_content = read_text(self.skip_path, "")
+        except SettingsError as exc:
+            messagebox.showerror("读取不翻译台词失败", str(exc), parent=self)
+            skip_content = ""
+        self.skip_text.delete("1.0", "end")
+        self.skip_text.insert("1.0", skip_content)
+        self._update_skip_label()
         self._apply_running_settings(room_id)
 
         self._update_banner()
@@ -2296,6 +2487,14 @@ class SettingsApp(ttk.Frame):
             "repeat_guard_min_length": self.var_repeat_min_len.get().strip(),
             "repeat_guard_max_consecutive": self.var_repeat_max.get().strip(),
             "repeat_guard_reset_after": self.var_repeat_reset.get().strip(),
+            "skip_enabled": bool(self.var_skip_enabled.get()),
+            "skip_auto": bool(self.var_skip_auto.get()),
+            "skip_repeat_threshold": self.var_skip_threshold.get().strip(),
+            "skip_min_length": self.var_skip_min_len.get().strip(),
+            "skip_similarity": self.var_skip_similarity.get().strip(),
+            "skip_log": bool(self.var_skip_log.get()),
+            "skip_manual": self.skip_text.get("1.0", "end-1c"),
+            "skip_room_id": self.skip_room_id,
             "energy_percent": self._energy_text(),
             "gain_db": self.var_gain_db.get().strip(),
             "vad_mode": self._vad_mode_value(),
@@ -2466,9 +2665,12 @@ class SettingsApp(ttk.Frame):
             )
             return
         glossary_path = self.base_dir / f"{room}术语表.txt"
+        skip_path = self._skip_path_for(room)
         details = ["直播间历史记录", "该房间的音频配置"]
         if glossary_path.exists():
             details.insert(1, f"术语表文件 {glossary_path.name}")
+        if skip_path.exists():
+            details.append(f"不翻译台词文件 {skip_path.name}")
         if not messagebox.askyesno(
             "删除历史直播间",
             f"确定删除历史直播间 {room} 吗？\n\n将同时删除：\n- "
@@ -2493,14 +2695,26 @@ class SettingsApp(ttk.Frame):
             pass
         except OSError:
             errors.append("术语表")
+        try:
+            skip_path.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            errors.append("不翻译台词")
 
         # 已删除房间在内存里的草稿也要清掉，避免下次保存把文件写回来。
         self.glossary_drafts.pop(room, None)
+        self.skip_drafts.pop(room, None)
         if self.glossary_room_id == room:
             self.glossary_room_id = 0
             self.glossary_text.delete("1.0", "end")
         elif self.glossary_room_id > 0:
             self._stash_glossary()
+        if self.skip_room_id == room:
+            self.skip_room_id = 0
+            self.skip_text.delete("1.0", "end")
+        elif self.skip_room_id > 0:
+            self._stash_skip_list()
         candidates = load_history(self.history_path)
         candidates.extend(rooms_from_glossaries(self.base_dir))
         self.room_history = normalize_rooms(candidates)[:MAX_HISTORY]
@@ -2509,6 +2723,7 @@ class SettingsApp(ttk.Frame):
             next_room = self.room_history[0]
             self.var_room.set(str(next_room))
             self._load_glossary_room(next_room)
+            self._load_skip_room(next_room)
             self._apply_audio_profile(next_room)
             self._apply_running_settings(next_room)
         else:
@@ -2516,6 +2731,9 @@ class SettingsApp(ttk.Frame):
             self.glossary_room_id = 0
             self.glossary_path = self.base_dir / "术语表.txt"
             self._update_glossary_label()
+            self.skip_room_id = 0
+            self.skip_path = self.base_dir / "0不翻译台词.txt"
+            self._update_skip_label()
         self._update_glossary_hint()
         if errors:
             messagebox.showwarning(
@@ -2563,6 +2781,8 @@ class SettingsApp(ttk.Frame):
             return
         self._stash_glossary()
         self._load_glossary_room(room)
+        self._stash_skip_list()
+        self._load_skip_room(room)
         if self._apply_audio_profile(room):
             self.status.configure(text=f"已载入 {room} 的音频配置")
         self._apply_running_settings(room)
@@ -2588,6 +2808,37 @@ class SettingsApp(ttk.Frame):
             self.glossary_drafts[self.glossary_room_id] = (
                 self.glossary_text.get("1.0", "end-1c")
             )
+
+    def _skip_path_for(self, room: int) -> Path:
+        return self.base_dir / f"{int(room)}不翻译台词.txt"
+
+    def _load_skip_room(self, room: int) -> None:
+        self.skip_room_id = room
+        self.skip_path = self._skip_path_for(room)
+        if room in self.skip_drafts:
+            content = self.skip_drafts[room]
+        else:
+            try:
+                content = read_text(self.skip_path, "")
+            except SettingsError as exc:
+                messagebox.showerror("读取不翻译台词失败", str(exc), parent=self)
+                content = ""
+        self.skip_text.delete("1.0", "end")
+        self.skip_text.insert("1.0", content)
+        self._update_skip_label()
+
+    def _stash_skip_list(self) -> None:
+        if self.skip_room_id > 0:
+            self.skip_drafts[self.skip_room_id] = self.skip_text.get(
+                "1.0", "end-1c"
+            )
+
+    def _update_skip_label(self) -> None:
+        try:
+            display = str(self.skip_path.relative_to(self.base_dir))
+        except ValueError:
+            display = str(self.skip_path)
+        self.skip_label.configure(text=f"当前编辑：{display}")
 
     def _apply_audio_profile(self, room: int) -> bool:
         profile = load_profile(self.base_dir, room)
@@ -3529,6 +3780,14 @@ class SettingsApp(ttk.Frame):
                 "max_speech_seconds": parsed["max_speech_seconds"],
                 "silence_seconds": parsed["silence_seconds"],
             },
+            "skip_lines": {
+                "enabled": parsed["skip_enabled"],
+                "auto_detect": parsed["skip_auto"],
+                "repeat_threshold": parsed["skip_repeat_threshold"],
+                "min_length": parsed["skip_min_length"],
+                "similarity_threshold": parsed["skip_similarity"],
+                "log_skipped": parsed["skip_log"],
+            },
             "translation": translation,
         }
 
@@ -3561,6 +3820,13 @@ class SettingsApp(ttk.Frame):
         "repeat_guard_min_length",
         "repeat_guard_max_consecutive",
         "repeat_guard_reset_after",
+        "skip_enabled",
+        "skip_auto",
+        "skip_repeat_threshold",
+        "skip_min_length",
+        "skip_similarity",
+        "skip_log",
+        "skip_manual",
         "energy_percent",
         "vad_mode",
         "noise_margin_db",
@@ -3612,6 +3878,12 @@ class SettingsApp(ttk.Frame):
             self.var_repeat_min_len,
             self.var_repeat_max,
             self.var_repeat_reset,
+            self.var_skip_enabled,
+            self.var_skip_auto,
+            self.var_skip_threshold,
+            self.var_skip_min_len,
+            self.var_skip_similarity,
+            self.var_skip_log,
             self.var_energy,
             self.var_gain_db,
             self.var_vad_mode,
@@ -3650,7 +3922,7 @@ class SettingsApp(ttk.Frame):
             self.var_api_key,
         ):
             variable.trace_add("write", self._on_scheme_view_edited)
-        for widget in (self.prompt_text, self.glossary_text):
+        for widget in (self.prompt_text, self.glossary_text, self.skip_text):
             widget.bind(
                 "<<Modified>>", self._on_change_text_modified, add="+"
             )
@@ -3779,6 +4051,12 @@ class SettingsApp(ttk.Frame):
             "repeat_guard_min_length": self.var_repeat_min_len.get(),
             "repeat_guard_max_consecutive": self.var_repeat_max.get(),
             "repeat_guard_reset_after": self.var_repeat_reset.get(),
+            "skip_enabled": self.var_skip_enabled.get(),
+            "skip_auto": self.var_skip_auto.get(),
+            "skip_repeat_threshold": self.var_skip_threshold.get(),
+            "skip_min_length": self.var_skip_min_len.get(),
+            "skip_similarity": self.var_skip_similarity.get(),
+            "skip_log": self.var_skip_log.get(),
             "energy_percent": self._energy_text(),
             "gain_db": self.var_gain_db.get(),
             "vad_mode": self._vad_mode_value(),
@@ -3866,9 +4144,13 @@ class SettingsApp(ttk.Frame):
 
         self._cancel_room_switch()
         self._stash_glossary()
+        self._stash_skip_list()
         if parsed["room_id"] != self.glossary_room_id:
             self._load_glossary_room(parsed["room_id"])
             self._stash_glossary()
+        if parsed["room_id"] != self.skip_room_id:
+            self._load_skip_room(parsed["room_id"])
+            self._stash_skip_list()
         if (
             running_target
             and "glossary" in self._overridden_keys
@@ -3885,6 +4167,11 @@ class SettingsApp(ttk.Frame):
             path = self.base_dir / f"{room_id}术语表.txt"
             if content or path.exists():
                 glossary_writes.append((path, content))
+        skip_writes = []
+        for room_id, content in self.skip_drafts.items():
+            path = self._skip_path_for(room_id)
+            if content or path.exists():
+                skip_writes.append((path, content))
 
         updates = {
             ("运行", "直播间号"): str(parsed["room_id"]),
@@ -3906,6 +4193,22 @@ class SettingsApp(ttk.Frame):
             ("弹幕", "最小字数"): str(parsed["min_length"]),
             ("弹幕", "删除末尾句号"): (
                 "是" if parsed["strip_period"] else "否"
+            ),
+            ("跳过台词", "启用台词过滤"): (
+                "是" if parsed["skip_enabled"] else "否"
+            ),
+            ("跳过台词", "自动跳过重复台词"): (
+                "是" if parsed["skip_auto"] else "否"
+            ),
+            ("跳过台词", "重复台词阈值"): str(
+                parsed["skip_repeat_threshold"]
+            ),
+            ("跳过台词", "跳过最短字数"): str(parsed["skip_min_length"]),
+            ("跳过台词", "跳过相似度阈值"): _fmt_number(
+                parsed["skip_similarity"]
+            ),
+            ("跳过台词", "记录跳过日志"): (
+                "是" if parsed["skip_log"] else "否"
             ),
             ("识别", "能量阈值百分比"): _fmt_number(parsed["energy_percent"]),
             ("识别", "阈值模式"): (
@@ -3940,6 +4243,8 @@ class SettingsApp(ttk.Frame):
             write_text(self.prompt_path, prompt_content)
             for glossary_path, glossary_content in glossary_writes:
                 write_text(glossary_path, glossary_content)
+            for skip_path, skip_content in skip_writes:
+                write_text(skip_path, skip_content)
             write_timeouts(
                 self.config_path,
                 parsed["poll_seconds"],
@@ -3953,6 +4258,15 @@ class SettingsApp(ttk.Frame):
                     "repeat_guard_max_consecutive"
                 ],
                 reset_after=parsed["repeat_guard_reset_after"],
+            )
+            write_skip_lines(
+                self.config_path,
+                enabled=parsed["skip_enabled"],
+                auto_detect=parsed["skip_auto"],
+                repeat_threshold=parsed["skip_repeat_threshold"],
+                min_length=parsed["skip_min_length"],
+                similarity_threshold=parsed["skip_similarity"],
+                log_skipped=parsed["skip_log"],
             )
             write_api_key(self.config_path, "")
             current_ids = {item["id"] for item in normalized}
