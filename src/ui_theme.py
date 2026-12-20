@@ -13,23 +13,26 @@ FONT_FAMILY = "Microsoft YaHei UI"
 FONT = (FONT_FAMILY, 10)
 HINT_FONT = (FONT_FAMILY, 9)
 
-MAIN_BG = "#F7F8FA"
-CONTENT_BG = "#FFFFFF"
+MAIN_BG = "#EDF1F7"
+CONTENT_BG = "#FAFBFD"
+FIELD_BG = "#FFFFFF"
 TEXT = "#252A34"
 MUTED = "#858D9A"
 ACCENT = "#3478F6"
-BORDER = "#E5E8EF"
+BORDER = "#DCE3ED"
+INPUT_BORDER = "#9EABBE"
+CONTROL_BORDER = "#B5C1D3"
 HOVER_BG = "#EDF3FF"
 INFO_BG = "#EDF5FF"
 INFO_BORDER = "#C9DFFF"
 INFO_TEXT = "#526B89"
-CONTROL_BORDER = "#C2CBD9"
 CHECK_BORDER = "#8F9AAC"
-TAB_FG = "#465060"
+TAB_FG = "#3F4B5E"
 TAB_SELECTED_FG = "#1F5FD6"
+TAB_FONT = (FONT_FAMILY, 10, "bold")
 
-DISABLED_BG = "#F2F4F8"
-READONLY_BG = "#F7F8FA"
+DISABLED_BG = "#F1F4F9"
+READONLY_BG = "#F4F7FB"
 SELECT_BG = "#D6E6FF"
 PRESSED_BG = "#DCE9FF"
 ACCENT_ACTIVE = "#2F6EE6"
@@ -39,7 +42,7 @@ SCROLLBAR_BG = "#D5DAE3"
 SCROLLBAR_ACTIVE = "#C7CED9"
 SCROLLBAR_PRESSED = "#B8C1CF"
 SCROLLBAR_DISABLED = "#E8EBF1"
-TAB_BG = "#E8EDF4"
+TAB_BG = "#E4EAF3"
 
 
 
@@ -105,7 +108,7 @@ def _configure_checkbutton_indicator(style: ttk.Style, scale: float) -> None:
             return _make_check_indicator(master, scale, fill, border, mark)
 
         images = {
-            "unchecked": make(CONTENT_BG, CHECK_BORDER),
+            "unchecked": make(FIELD_BG, CHECK_BORDER),
             "unchecked_active": make(HOVER_BG, ACCENT),
             "unchecked_disabled": make(DISABLED_BG, CONTROL_BORDER),
             "checked": make(ACCENT, ACCENT, "#FFFFFF"),
@@ -194,7 +197,7 @@ def _configure_ttk(style: ttk.Style, scale: float = 1.0) -> None:
     # 普通按钮：白底细灰边；主按钮：蓝底白字。
     style.configure(
         "TButton",
-        background=CONTENT_BG,
+        background=FIELD_BG,
         foreground=TEXT,
         bordercolor=CONTROL_BORDER,
         lightcolor=CONTROL_BORDER,
@@ -249,7 +252,7 @@ def _configure_ttk(style: ttk.Style, scale: float = 1.0) -> None:
         padding=(12, 4),
         width=0,
         anchor="center",
-        font=FONT,
+        font=(FONT_FAMILY, 10, "bold"),
     )
     style.map(
         "Primary.TButton",
@@ -281,11 +284,11 @@ def _configure_ttk(style: ttk.Style, scale: float = 1.0) -> None:
 
     style.configure(
         "TEntry",
-        fieldbackground=CONTENT_BG,
+        fieldbackground=FIELD_BG,
         foreground=TEXT,
-        bordercolor=CONTROL_BORDER,
-        lightcolor=CONTROL_BORDER,
-        darkcolor=CONTROL_BORDER,
+        bordercolor=INPUT_BORDER,
+        lightcolor=INPUT_BORDER,
+        darkcolor=INPUT_BORDER,
         insertcolor=ACCENT,
         padding=(6, 3),
     )
@@ -302,12 +305,12 @@ def _configure_ttk(style: ttk.Style, scale: float = 1.0) -> None:
 
     style.configure(
         "TCombobox",
-        fieldbackground=CONTENT_BG,
-        background=CONTENT_BG,
+        fieldbackground=FIELD_BG,
+        background=FIELD_BG,
         foreground=TEXT,
-        bordercolor=CONTROL_BORDER,
-        lightcolor=CONTROL_BORDER,
-        darkcolor=CONTROL_BORDER,
+        bordercolor=INPUT_BORDER,
+        lightcolor=INPUT_BORDER,
+        darkcolor=INPUT_BORDER,
         arrowcolor=TEXT,
         arrowsize=arrow,
         insertcolor=ACCENT,
@@ -317,14 +320,14 @@ def _configure_ttk(style: ttk.Style, scale: float = 1.0) -> None:
         "TCombobox",
         fieldbackground=[
             ("disabled", DISABLED_BG),
-            ("readonly", CONTENT_BG),
+            ("readonly", FIELD_BG),
         ],
         foreground=[
             ("disabled", MUTED),
             ("readonly", "focus", TEXT),
             ("readonly", TEXT),
         ],
-        selectbackground=[("readonly", CONTENT_BG)],
+        selectbackground=[("readonly", FIELD_BG)],
         selectforeground=[("readonly", TEXT)],
         background=[
             ("disabled", DISABLED_BG),
@@ -338,12 +341,12 @@ def _configure_ttk(style: ttk.Style, scale: float = 1.0) -> None:
 
     style.configure(
         "TSpinbox",
-        fieldbackground=CONTENT_BG,
-        background=CONTENT_BG,
+        fieldbackground=FIELD_BG,
+        background=FIELD_BG,
         foreground=TEXT,
-        bordercolor=CONTROL_BORDER,
-        lightcolor=CONTROL_BORDER,
-        darkcolor=CONTROL_BORDER,
+        bordercolor=INPUT_BORDER,
+        lightcolor=INPUT_BORDER,
+        darkcolor=INPUT_BORDER,
         arrowcolor=TEXT,
         arrowsize=arrow,
         insertcolor=ACCENT,
@@ -392,10 +395,10 @@ def _configure_ttk(style: ttk.Style, scale: float = 1.0) -> None:
         foreground=TAB_FG,
         padding=(14, 6),
         borderwidth=0,
-        bordercolor=CONTROL_BORDER,
+        bordercolor=BORDER,
         lightcolor=TAB_BG,
-        darkcolor=CONTROL_BORDER,
-        font=FONT,
+        darkcolor=BORDER,
+        font=TAB_FONT,
     )
     style.map(
         "TNotebook.Tab",
@@ -418,7 +421,7 @@ def _configure_ttk(style: ttk.Style, scale: float = 1.0) -> None:
     style.configure(
         "TLabelframe.Label",
         background=CONTENT_BG,
-        foreground=TEXT,
+        foreground=TAB_SELECTED_FG,
         font=(FONT_FAMILY, 10, "bold"),
     )
 
@@ -532,7 +535,7 @@ def _configure_ttk(style: ttk.Style, scale: float = 1.0) -> None:
 
 
 def _configure_classic(root: tk.Misc) -> None:
-    root.option_add("*Text.background", CONTENT_BG)
+    root.option_add("*Text.background", FIELD_BG)
     root.option_add("*Text.foreground", TEXT)
     root.option_add("*Text.insertBackground", ACCENT)
     root.option_add("*Text.selectBackground", SELECT_BG)
@@ -543,11 +546,16 @@ def _configure_classic(root: tk.Misc) -> None:
     root.option_add("*Text.borderWidth", 0)
     root.option_add("*Text.relief", "flat")
 
-    root.option_add("*TCombobox*Listbox.background", CONTENT_BG)
+    root.option_add("*TCombobox*Listbox.background", FIELD_BG)
     root.option_add("*TCombobox*Listbox.foreground", TEXT)
     root.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
     root.option_add("*TCombobox*Listbox.selectForeground", "#FFFFFF")
     root.option_add("*TCombobox*Listbox.font", FONT)
+    root.option_add("*TCombobox*Listbox.borderWidth", 1)
+    root.option_add("*TCombobox*Listbox.relief", "solid")
+    root.option_add("*TCombobox*Listbox.highlightThickness", 1)
+    root.option_add("*TCombobox*Listbox.highlightBackground", INPUT_BORDER)
+    root.option_add("*TCombobox*Listbox.highlightColor", ACCENT)
 
 
 def apply_theme(master: tk.Misc) -> ttk.Style:
