@@ -2,18 +2,28 @@
 """翻译前的本地过滤：手动不翻译清单 + 自动重复台词检测。
 
 命中后不调用翻译 API、不扣 token，也不写入翻译上下文。
-自动检测只在当前机器人进程/当前房间内计数，不跨场次累计。
+自动检测按当前房间跨场次累计计数，记录保存在
+data/自动跳过记录/{房间号}.json。
 """
 
 from __future__ import annotations
 
 import difflib
+import json
+import logging
 import re
+import time
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
+log = logging.getLogger(__name__)
+
 MANUAL_FILE_SUFFIX = "不翻译台词.txt"
+REPEAT_STATE_DIR_NAME = "自动跳过记录"
+REPEAT_STATE_VERSION = 1
+MAX_REPEAT_ENTRIES = 2000
+SAVE_INTERVAL_SECONDS = 1.0
 
 SKIP_DEFAULTS = {
     "enabled": True,
@@ -53,6 +63,24 @@ def similarity(a: str, b: str) -> float:
 
 def manual_skip_path(base_dir: Path, room_id: int) -> Path:
     return Path(base_dir) / f"{int(room_id)}{MANUAL_FILE_SUFFIX}"
+
+
+def repeat_state_dir(base_dir: Path) -> Path:
+    return Path(base_dir) / "data" / REPEAT_STATE_DIR_NAME
+
+
+def repeat_state_path(base_dir: Path, room_id: int) -> Path:
+    return repeat_state_dir(base_dir) / f"{int(room_id)}.json"
+
+
+def delete_repeat_state(base_dir: Path, room_id: int) -> bool:
+    """删除某个直播间的自动跳过记录；返回是否真的删除了文件。"""
+    path = repeat_state_path(base_dir, room_id)
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        return False
+    return True
 
 
 @dataclass(frozen=True)
@@ -96,6 +124,7 @@ class RepeatEntry:
     original: str
     count: int = 1
     translation: str = ""
+    last_seen: float = 0.0
 
 
 @dataclass
@@ -152,6 +181,9 @@ class SkipLineFilter:
 
         self._entries: list[RepeatEntry] = []
         self._by_norm: dict[str, RepeatEntry] = {}
+        self._dirty = False
+        self._last_save = 0.0
+        self._load_entries()
 
         self._translations: dict[str, str] = {}
         self._translation_misses: set[str] = set()
@@ -194,16 +226,138 @@ class SkipLineFilter:
         room = int(room_id or 0)
         if room == self.room_id:
             return
+        self.flush()
         self.room_id = room
         self.manual_path = manual_skip_path(self.base_dir, room)
         self._refresh_manual(force=True)
         self._entries.clear()
         self._by_norm.clear()
+        self._dirty = False
+        self._last_save = 0.0
+        self._load_entries()
         self._translations.clear()
         self._translation_misses.clear()
         self._history_loaded = False
         self._history_translations.clear()
         self._history_buckets.clear()
+
+    # ---------------------------------------------------------------- 持久化
+    def _load_entries(self) -> None:
+        self._entries = []
+        self._by_norm = {}
+        if self.room_id <= 0:
+            return
+        path = repeat_state_path(self.base_dir, self.room_id)
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8-sig"))
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError) as exc:
+            log.warning("读取自动跳过记录失败 %s: %s", path, exc)
+            return
+        items = raw.get("entries") if isinstance(raw, dict) else None
+        if not isinstance(items, list):
+            return
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            norm = item.get("norm")
+            if not isinstance(norm, str) or not norm:
+                continue
+            try:
+                if isinstance(item.get("count"), bool):
+                    raise ValueError
+                count = max(1, int(item.get("count", 1)))
+            except (TypeError, ValueError):
+                count = 1
+            original = item.get("original")
+            translation = item.get("translation")
+            try:
+                if isinstance(item.get("last_seen"), bool):
+                    raise ValueError
+                last_seen = float(item.get("last_seen", 0.0))
+            except (TypeError, ValueError):
+                last_seen = 0.0
+            entry = RepeatEntry(
+                norm=norm,
+                original=str(original) if original is not None else norm,
+                count=count,
+                translation=str(translation or ""),
+                last_seen=last_seen,
+            )
+            existing = self._by_norm.get(norm)
+            if existing is not None:
+                if entry.count >= existing.count:
+                    existing.original = entry.original
+                    existing.count = entry.count
+                    if entry.translation:
+                        existing.translation = entry.translation
+                    existing.last_seen = max(
+                        existing.last_seen, entry.last_seen
+                    )
+                continue
+            self._entries.append(entry)
+            self._by_norm[norm] = entry
+        self._prune_entries()
+
+    def _prune_entries(self) -> None:
+        if len(self._entries) <= MAX_REPEAT_ENTRIES:
+            return
+        keep = sorted(
+            self._entries,
+            key=lambda entry: (entry.count, entry.last_seen),
+            reverse=True,
+        )[:MAX_REPEAT_ENTRIES]
+        keep_ids = {id(entry) for entry in keep}
+        self._entries = [
+            entry for entry in self._entries if id(entry) in keep_ids
+        ]
+        self._by_norm = {entry.norm: entry for entry in self._entries}
+
+    def _save_entries(self) -> None:
+        if self.room_id <= 0:
+            self._dirty = False
+            return
+        path = repeat_state_path(self.base_dir, self.room_id)
+        payload = {
+            "version": REPEAT_STATE_VERSION,
+            "room_id": self.room_id,
+            "entries": [
+                {
+                    "norm": entry.norm,
+                    "original": entry.original,
+                    "count": int(entry.count),
+                    "translation": entry.translation,
+                    "last_seen": round(float(entry.last_seen), 3),
+                }
+                for entry in self._entries
+            ],
+        }
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temp = path.with_name(path.name + ".tmp")
+            temp.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            temp.replace(path)
+        except OSError as exc:
+            log.warning("保存自动跳过记录失败 %s: %s", path, exc)
+            return
+        self._dirty = False
+        self._last_save = time.monotonic()
+
+    def _maybe_save(self) -> None:
+        if not self._dirty:
+            return
+        now = time.monotonic()
+        if now - self._last_save >= SAVE_INTERVAL_SECONDS:
+            self._save_entries()
+
+    def flush(self) -> None:
+        """立即把当前房间的自动跳过计数写入磁盘。"""
+        if self._dirty:
+            self._save_entries()
 
     # ---------------------------------------------------------------- 手动清单
     def _refresh_manual(self, force: bool = False) -> None:
@@ -298,8 +452,10 @@ class SkipLineFilter:
         self._translations[norm] = value
         self._translation_misses.discard(norm)
         entry = self._by_norm.get(norm)
-        if entry is not None:
+        if entry is not None and entry.translation != value:
             entry.translation = value
+            self._dirty = True
+            self._maybe_save()
 
     def _best_similar_translation(
         self, norm: str, table: dict[str, str], buckets=None
@@ -417,22 +573,34 @@ class SkipLineFilter:
         if self.min_length > 0 and len(norm) < self.min_length:
             return None
 
+        now = time.time()
         entry = self._by_norm.get(norm)
         ratio = 1.0
         matched = ""
         if entry is not None:
             entry.count += 1
+            entry.last_seen = now
             matched = entry.original
+            self._dirty = True
+            self._maybe_save()
         else:
             best = self._best_repeat_entry(norm)
             if best is not None:
                 entry, ratio = best
                 entry.count += 1
+                entry.last_seen = now
                 matched = entry.original
+                self._dirty = True
+                self._maybe_save()
             else:
-                entry = RepeatEntry(norm=norm, original=str(text))
+                entry = RepeatEntry(
+                    norm=norm, original=str(text), last_seen=now
+                )
                 self._entries.append(entry)
                 self._by_norm[norm] = entry
+                self._prune_entries()
+                self._dirty = True
+                self._maybe_save()
                 return None
         if entry.count < self.repeat_threshold:
             return None

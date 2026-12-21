@@ -33,7 +33,7 @@ TAB_FONT = (FONT_FAMILY, 10, "bold")
 
 DISABLED_BG = "#F1F4F9"
 READONLY_BG = "#F4F7FB"
-SELECT_BG = "#D6E6FF"
+SELECT_BG = "#A9CCFF"
 PRESSED_BG = "#DCE9FF"
 ACCENT_ACTIVE = "#2F6EE6"
 ACCENT_PRESSED = "#2A64D8"
@@ -240,6 +240,7 @@ _CHECK_IMAGES: list[dict] = []
 
 def _configure_ttk(style: ttk.Style, scale: float = 1.0) -> None:
     arrow = max(13, int(round(11 * scale)))
+    spin_arrow = max(18, int(round(17.5 * scale)))
     style.configure(
         ".",
         background=CONTENT_BG,
@@ -422,9 +423,9 @@ def _configure_ttk(style: ttk.Style, scale: float = 1.0) -> None:
         lightcolor=INPUT_BORDER,
         darkcolor=INPUT_BORDER,
         arrowcolor=TEXT,
-        arrowsize=arrow,
+        arrowsize=spin_arrow,
         insertcolor=ACCENT,
-        padding=(6, 3, arrow + 7, 3),
+        padding=(6, 3, spin_arrow + 7, 3),
     )
     style.map(
         "TSpinbox",

@@ -118,6 +118,10 @@ from src.settings_store import (  # noqa: E402
     write_text,
     write_timeouts,
 )
+from src.skip_lines import (  # noqa: E402
+    delete_repeat_state,
+    repeat_state_path,
+)
 
 _TRUE = {"是", "true", "1", "yes", "on", "开"}
 _FALSE = {"否", "false", "0", "no", "off", "关"}
@@ -2090,7 +2094,7 @@ class SettingsApp(ttk.Frame):
             variable=self.var_skip_auto,
         ).pack(side="left")
         _inline_hint(
-            skip_auto_row, "只在本次运行、当前房间内计数"
+            skip_auto_row, "按当前房间跨场次累计"
         ).pack(side="left", padx=(8, 0))
 
         ttk.Label(option_frame, text="重复台词阈值").grid(
@@ -2168,8 +2172,8 @@ class SettingsApp(ttk.Frame):
         _hint_label(
             option_frame,
             "过滤在识别完成后、翻译请求前执行：命中后不扣翻译 token，"
-            "不写翻译上下文。自动跳过只看本场运行期间出现过的识别原文，"
-            "不会跨场次累计。",
+            "不写翻译上下文。自动跳过按当前房间累计出现过的识别原文，"
+            "跨场次保留，切换直播间时使用对应房间自己的记录。",
         ).grid(row=6, column=0, columnspan=2, sticky="ew", pady=(4, 0))
 
         manual_frame = ttk.LabelFrame(
@@ -2862,11 +2866,14 @@ class SettingsApp(ttk.Frame):
             return
         glossary_path = self.base_dir / f"{room}术语表.txt"
         skip_path = self._skip_path_for(room)
+        repeat_path = repeat_state_path(self.base_dir, room)
         details = ["直播间历史记录", "该房间的音频配置"]
         if glossary_path.exists():
             details.insert(1, f"术语表文件 {glossary_path.name}")
         if skip_path.exists():
             details.append(f"不翻译台词文件 {skip_path.name}")
+        if repeat_path.exists():
+            details.append("该房间的自动跳过记录")
         if not messagebox.askyesno(
             "删除历史直播间",
             f"确定删除历史直播间 {room} 吗？\n\n将同时删除：\n- "
@@ -2897,6 +2904,10 @@ class SettingsApp(ttk.Frame):
             pass
         except OSError:
             errors.append("不翻译台词")
+        try:
+            delete_repeat_state(self.base_dir, room)
+        except OSError:
+            errors.append("自动跳过记录")
 
         # 已删除房间在内存里的草稿也要清掉，避免下次保存把文件写回来。
         self.glossary_drafts.pop(room, None)

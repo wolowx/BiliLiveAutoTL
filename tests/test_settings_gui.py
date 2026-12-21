@@ -816,6 +816,20 @@ def _prepare_delete_room_case(tmp_path):
     (tmp_path / "22748536不翻译台词.txt").write_text(
         "スキル", encoding="utf-8"
     )
+    repeat_dir = data_dir / "自动跳过记录"
+    repeat_dir.mkdir()
+    for room in (24481463, 22748536):
+        (repeat_dir / f"{room}.json").write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "room_id": room,
+                    "entries": [],
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
     return data_dir
 
 
@@ -841,6 +855,7 @@ def test_delete_history_room_removes_related_config(
         app.delete_history_room()
         assert any("确定删除历史直播间 24481463" in msg for msg in asked)
         assert "24481463术语表.txt" in asked[0]
+        assert "自动跳过记录" in asked[0]
         assert app.var_room.get() == "22748536"
         assert app.glossary_room_id == 22748536
         assert app.glossary_text.get("1.0", "end-1c") == "B => 乙"
@@ -863,6 +878,8 @@ def test_delete_history_room_removes_related_config(
     assert (tmp_path / "22748536术语表.txt").exists()
     assert not (tmp_path / "24481463不翻译台词.txt").exists()
     assert (tmp_path / "22748536不翻译台词.txt").exists()
+    assert not (data_dir / "自动跳过记录" / "24481463.json").exists()
+    assert (data_dir / "自动跳过记录" / "22748536.json").exists()
 
 
 def test_delete_history_room_cancel_keeps_everything(tmp_path, monkeypatch):
@@ -886,6 +903,7 @@ def test_delete_history_room_cancel_keeps_everything(tmp_path, monkeypatch):
     ) == [24481463, 22748536]
     assert (tmp_path / "24481463术语表.txt").exists()
     assert (tmp_path / "24481463不翻译台词.txt").exists()
+    assert (data_dir / "自动跳过记录" / "24481463.json").exists()
     profiles = json.loads(
         (data_dir / "音频配置.json").read_text(encoding="utf-8")
     )

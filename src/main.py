@@ -262,6 +262,8 @@ class Pipeline:
             producer.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await producer
+            with contextlib.suppress(Exception):
+                self.skip_filter.flush()
 
     async def _produce(self, queue: asyncio.Queue) -> None:
         attempts = 0

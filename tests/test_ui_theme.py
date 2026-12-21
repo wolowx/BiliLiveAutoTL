@@ -20,6 +20,7 @@ def test_theme_palette_matches_design():
     assert ui_theme.INFO_BG == "#EDF5FF"
     assert ui_theme.INFO_BORDER == "#C9DFFF"
     assert ui_theme.INFO_TEXT == "#526B89"
+    assert ui_theme.SELECT_BG == "#A9CCFF"
 
 
 def test_apply_theme_uses_clam_and_palette():
@@ -36,6 +37,14 @@ def test_apply_theme_uses_clam_and_palette():
         assert style.lookup("TLabel", "foreground") == ui_theme.TEXT
         assert style.lookup("Primary.TButton", "background") == ui_theme.ACCENT
         assert style.lookup("TEntry", "fieldbackground") == ui_theme.FIELD_BG
+        assert style.configure(".", "selectbackground") == ui_theme.SELECT_BG
+        text = tkinter.Text(root)
+        assert text.cget("selectbackground") == ui_theme.SELECT_BG
+        scale = ui_theme._dpi_scale(root)
+        spin_arrow = int(style.lookup("TSpinbox", "arrowsize"))
+        combo_arrow = int(style.lookup("TCombobox", "arrowsize"))
+        assert spin_arrow == max(18, int(round(17.5 * scale)))
+        assert spin_arrow > combo_arrow
         assert style.lookup("TLabelframe", "bordercolor") == ui_theme.BORDER
         assert style.lookup("TNotebook.Tab", "foreground", ("selected",)) == ui_theme.TAB_SELECTED_FG
         assert "bold" in str(style.lookup("TNotebook.Tab", "font"))
