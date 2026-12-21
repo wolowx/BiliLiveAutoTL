@@ -39,6 +39,19 @@ def _widget_texts(widget):
     return texts
 
 
+def _scroll_tab(app, title):
+    outer = None
+    for tab_id in app.notebook.tabs():
+        if app.notebook.tab(tab_id, "text") == title:
+            outer = app.nametowidget(tab_id)
+            break
+    assert outer is not None
+    for canvas, tab in app._scroll_targets:
+        if canvas.master is outer:
+            return canvas, tab
+    raise AssertionError(f"页签没有滚动条：{title}")
+
+
 def test_settings_app_loads_example_files(tmp_path):
     prepare(tmp_path)
     try:
@@ -547,7 +560,7 @@ def test_settings_app_translation_tab_rows_do_not_overlap(tmp_path):
     try:
         app = SettingsApp(root, base_dir=tmp_path)
         root.update_idletasks()
-        translation_tab = app._scroll_targets[1][1]
+        _canvas, translation_tab = _scroll_tab(app, "翻译")
         prompt_frame = app.prompt_text.master
         prompt_row = int(prompt_frame.grid_info()["row"])
         for child in translation_tab.winfo_children():
@@ -1245,9 +1258,36 @@ def test_settings_app_vad_tab_has_scrollbar(tmp_path):
         app = SettingsApp(root, base_dir=tmp_path)
         root.update_idletasks()
         assert app._scroll_targets
-        canvas, tab = app._scroll_targets[0]
-        assert canvas.cget("yscrollcommand")
-        assert canvas.bbox("all") is not None
+        for title in ("运行", "弹幕", "识别", "过滤"):
+            canvas, _tab = _scroll_tab(app, title)
+            assert canvas.cget("yscrollcommand")
+            assert canvas.bbox("all") is not None
+    finally:
+        root.destroy()
+
+
+def test_repeat_guard_groups_wrap_adaptively(tmp_path):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        root.update_idletasks()
+        groups = app.repeat_groups
+        assert len(groups) == 3
+
+        class Event:
+            def __init__(self, width):
+                self.width = width
+
+        app._reflow_repeat_groups(Event(10000))
+        assert [int(group.grid_info()["row"]) for group in groups] == [0, 0, 0]
+
+        app._reflow_repeat_groups(Event(10))
+        assert [int(group.grid_info()["row"]) for group in groups] == [0, 1, 2]
     finally:
         root.destroy()
 
@@ -1282,8 +1322,8 @@ def test_settings_app_segmentation_controls_are_on_danmaku_tab(tmp_path):
     try:
         app = SettingsApp(root, base_dir=tmp_path)
         root.update_idletasks()
-        danmaku_tab = app.nametowidget(app.notebook.tabs()[1])
-        vad_tab = app._scroll_targets[0][1]
+        _canvas, danmaku_tab = _scroll_tab(app, "弹幕")
+        _canvas, vad_tab = _scroll_tab(app, "识别")
         danmaku_texts = " ".join(_widget_texts(danmaku_tab))
         vad_texts = " ".join(_widget_texts(vad_tab))
         assert "最长一句" in danmaku_texts

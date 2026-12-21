@@ -181,6 +181,40 @@ def _inline_hint(parent: tk.Misc, text: str, **kwargs) -> ttk.Label:
     )
 
 
+def _bind_adaptive_wrap(
+    label: ttk.Label,
+    container: tk.Misc,
+    siblings=(),
+    *,
+    minimum: int = 80,
+    padding: int = 16,
+) -> None:
+    """容器变窄时让控件右侧的说明文字自动换行，避免被裁切。"""
+    siblings = tuple(siblings)
+    try:
+        label.configure(wraplength=minimum)
+    except tk.TclError:
+        pass
+
+    def update(_event=None) -> None:
+        try:
+            width = int(container.winfo_width())
+            if width <= 1:
+                width = int(container.winfo_reqwidth())
+            used = padding + sum(
+                max(1, int(widget.winfo_reqwidth())) for widget in siblings
+            )
+            wrap = max(minimum, width - used)
+            current = int(float(label.cget("wraplength") or 0))
+            if current != wrap:
+                label.configure(wraplength=wrap)
+        except (tk.TclError, ValueError):
+            return
+
+    container.bind("<Configure>", update, add="+")
+    update()
+
+
 def _parse_bool(value, default: bool = True) -> bool:
     if isinstance(value, bool):
         return value
@@ -560,7 +594,7 @@ class SettingsApp(ttk.Frame):
             canvas.bind("<MouseWheel>", on_wheel, add="+")
 
     def _build_run_tab(self) -> None:
-        tab = self._new_tab("运行")
+        tab = self._new_tab("运行", scrollable=True)
         tab.columnconfigure(1, weight=1)
         ttk.Label(tab, text="直播间号").grid(
             row=0, column=0, sticky="w", pady=6
@@ -577,18 +611,28 @@ class SettingsApp(ttk.Frame):
         self.room_combo.bind(
             "<<ComboboxSelected>>", lambda _event: self._select_room_now()
         )
-        ttk.Label(
+        self.room_hint = ttk.Label(
             room_frame,
             text="可直接输入，或下拉选择用过的直播间",
             foreground=ui_theme.MUTED,
             font=_HINT_FONT,
-        ).pack(side="left", padx=6)
+        )
         self.delete_room_button = ttk.Button(
             room_frame,
             text="删除",
             command=self.delete_history_room,
         )
         self.delete_room_button.pack(side="right")
+        self.room_hint.pack(
+            side="left", padx=6, fill="x", expand=True
+        )
+        _bind_adaptive_wrap(
+            self.room_hint,
+            room_frame,
+            (self.room_combo, self.delete_room_button),
+            minimum=80,
+            padding=30,
+        )
         dry_row = ttk.Frame(tab)
         dry_row.grid(row=1, column=0, columnspan=2, sticky="w", pady=6)
         ttk.Checkbutton(
@@ -706,7 +750,7 @@ class SettingsApp(ttk.Frame):
         ).grid(row=4, column=0, columnspan=2, sticky="ew", pady=(12, 0))
 
     def _build_danmaku_tab(self) -> None:
-        tab = self._new_tab("弹幕")
+        tab = self._new_tab("弹幕", scrollable=True)
         tab.columnconfigure(1, weight=1)
 
         ttk.Label(tab, text="发送间隔（秒）").grid(
@@ -794,18 +838,33 @@ class SettingsApp(ttk.Frame):
             row=4, column=0, sticky="w", pady=6
         )
         lengths = ttk.Frame(tab)
-        lengths.grid(row=4, column=1, sticky="w", pady=6)
-        ttk.Label(lengths, text="最少").pack(side="left")
-        ttk.Spinbox(
+        lengths.grid(row=4, column=1, sticky="ew", pady=6)
+        min_label = ttk.Label(lengths, text="最少")
+        min_label.pack(side="left")
+        min_spin = ttk.Spinbox(
             lengths, from_=1, to=40, textvariable=self.var_min_len, width=5
-        ).pack(side="left", padx=(4, 10))
-        ttk.Label(lengths, text="最多").pack(side="left")
-        ttk.Spinbox(
+        )
+        min_spin.pack(side="left", padx=(4, 10))
+        max_label = ttk.Label(lengths, text="最多")
+        max_label.pack(side="left")
+        max_spin = ttk.Spinbox(
             lengths, from_=1, to=40, textvariable=self.var_max_len, width=5
-        ).pack(side="left", padx=4)
-        ttk.Label(
-            lengths, text="B站上限 40，含前后缀", foreground=ui_theme.MUTED, font=_HINT_FONT
-        ).pack(side="left", padx=6)
+        )
+        max_spin.pack(side="left", padx=4)
+        length_hint = ttk.Label(
+            lengths,
+            text="B站上限 40，含前后缀",
+            foreground=ui_theme.MUTED,
+            font=_HINT_FONT,
+        )
+        length_hint.pack(side="left", padx=6, fill="x", expand=True)
+        _bind_adaptive_wrap(
+            length_hint,
+            lengths,
+            (min_label, min_spin, max_label, max_spin),
+            minimum=90,
+            padding=20,
+        )
 
         ttk.Checkbutton(
             tab,
@@ -819,46 +878,99 @@ class SettingsApp(ttk.Frame):
         repeat_frame.grid(
             row=6, column=0, columnspan=2, sticky="ew", pady=(6, 0)
         )
+        repeat_frame.columnconfigure(0, weight=1)
         ttk.Checkbutton(
             repeat_frame,
             text="启用",
             variable=self.var_repeat_enabled,
         ).grid(row=0, column=0, sticky="w")
-        repeat_row = ttk.Frame(repeat_frame)
-        repeat_row.grid(row=1, column=0, sticky="w", pady=(6, 0))
-        ttk.Label(repeat_row, text="最少字数").pack(side="left")
+        self.repeat_row = ttk.Frame(repeat_frame)
+        self.repeat_row.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+
+        min_group = ttk.Frame(self.repeat_row)
+        ttk.Label(min_group, text="最少字数").pack(side="left")
         ttk.Spinbox(
-            repeat_row,
+            min_group,
             from_=1,
             to=40,
             textvariable=self.var_repeat_min_len,
             width=5,
-        ).pack(side="left", padx=(4, 12))
-        ttk.Label(repeat_row, text="允许连续发送").pack(side="left")
+        ).pack(side="left", padx=(4, 0))
+
+        max_group = ttk.Frame(self.repeat_row)
+        ttk.Label(max_group, text="允许连续发送").pack(side="left")
         ttk.Spinbox(
-            repeat_row,
+            max_group,
             from_=1,
             to=20,
             textvariable=self.var_repeat_max,
             width=5,
         ).pack(side="left", padx=(4, 4))
-        ttk.Label(repeat_row, text="次").pack(side="left")
-        ttk.Label(repeat_row, text="连续拦截").pack(
-            side="left", padx=(12, 0)
-        )
+        ttk.Label(max_group, text="次").pack(side="left")
+
+        reset_group = ttk.Frame(self.repeat_row)
+        ttk.Label(reset_group, text="连续拦截").pack(side="left")
         ttk.Spinbox(
-            repeat_row,
+            reset_group,
             from_=1,
             to=20,
             textvariable=self.var_repeat_reset,
             width=5,
         ).pack(side="left", padx=(4, 4))
-        ttk.Label(repeat_row, text="次后清空上下文").pack(side="left")
-        _hint_label(
+        ttk.Label(reset_group, text="次后清空上下文").pack(side="left")
+
+        self.repeat_groups = [min_group, max_group, reset_group]
+        self._repeat_layout_sig = None
+        self.repeat_row.bind(
+            "<Configure>", self._reflow_repeat_groups, add="+"
+        )
+        self._reflow_repeat_groups()
+
+        self.repeat_hint = _hint_label(
             repeat_frame,
             "同一句译文连续出现时，超过允许次数就不再发送，并弹系统通知。"
             "只对达到最少字数的译文生效。",
-        ).grid(row=2, column=0, sticky="ew", pady=(6, 0))
+        )
+        self.repeat_hint.grid(row=2, column=0, sticky="ew", pady=(6, 0))
+
+    def _reflow_repeat_groups(self, event=None) -> None:
+        """窗口变窄时把重复译文拦截的控件组自动换到下一行。"""
+        row = getattr(self, "repeat_row", None)
+        if row is None or not hasattr(self, "repeat_groups"):
+            return
+        if event is not None:
+            width = int(event.width)
+        else:
+            width = int(row.winfo_width())
+        groups = self.repeat_groups
+        gap = 16
+        if width <= 1:
+            width = sum(
+                max(1, int(group.winfo_reqwidth())) for group in groups
+            ) + gap * max(0, len(groups) - 1)
+        positions = []
+        line = 0
+        col = 0
+        used = 0
+        for group in groups:
+            item_width = max(1, int(group.winfo_reqwidth()))
+            extra = gap if col > 0 else 0
+            if col > 0 and used + extra + item_width > width:
+                line += 1
+                col = 0
+                used = 0
+                extra = 0
+            positions.append((line, col))
+            used += extra + item_width
+            col += 1
+        signature = tuple(positions)
+        if signature == self._repeat_layout_sig:
+            return
+        self._repeat_layout_sig = signature
+        last_col = max(col for _line, col in positions)
+        for group, (line, col) in zip(groups, positions):
+            padx = (0, gap) if col < last_col else (0, 0)
+            group.grid(row=line, column=col, sticky="w", padx=padx)
 
     def _build_vad_tab(self) -> None:
         tab = self._new_tab("识别", scrollable=True)
@@ -2065,7 +2177,7 @@ class SettingsApp(ttk.Frame):
         )
 
     def _build_skip_tab(self) -> None:
-        tab = self._new_tab("过滤")
+        tab = self._new_tab("过滤", scrollable=True)
         tab.columnconfigure(0, weight=1)
         tab.rowconfigure(1, weight=1)
 
@@ -2101,61 +2213,90 @@ class SettingsApp(ttk.Frame):
             row=2, column=0, sticky="w", pady=(8, 0)
         )
         threshold_row = ttk.Frame(option_frame)
-        threshold_row.grid(row=2, column=1, sticky="w", pady=(8, 0))
-        ttk.Spinbox(
+        threshold_row.grid(row=2, column=1, sticky="ew", pady=(8, 0))
+        threshold_spin = ttk.Spinbox(
             threshold_row,
             from_=2,
             to=20,
             increment=1,
             textvariable=self.var_skip_threshold,
             width=6,
-        ).pack(side="left")
-        ttk.Label(
+        )
+        threshold_spin.pack(side="left")
+        threshold_hint = ttk.Label(
             threshold_row,
             text="同一句第 N 次起跳过，首次仍翻译，默认 3",
             foreground=ui_theme.MUTED,
             font=_HINT_FONT,
-        ).pack(side="left", padx=6)
+        )
+        threshold_hint.pack(
+            side="left", padx=6, fill="x", expand=True
+        )
+        _bind_adaptive_wrap(
+            threshold_hint,
+            threshold_row,
+            (threshold_spin,),
+            minimum=120,
+            padding=18,
+        )
 
         ttk.Label(option_frame, text="最短字数").grid(
             row=3, column=0, sticky="w", pady=(6, 0)
         )
         min_row = ttk.Frame(option_frame)
-        min_row.grid(row=3, column=1, sticky="w", pady=(6, 0))
-        ttk.Spinbox(
+        min_row.grid(row=3, column=1, sticky="ew", pady=(6, 0))
+        min_spin = ttk.Spinbox(
             min_row,
             from_=0,
             to=100,
             increment=1,
             textvariable=self.var_skip_min_len,
             width=6,
-        ).pack(side="left")
-        ttk.Label(
+        )
+        min_spin.pack(side="left")
+        min_hint = ttk.Label(
             min_row,
             text="自动跳过只处理不少于此长度的文本，0 = 不限制，默认 6",
             foreground=ui_theme.MUTED,
             font=_HINT_FONT,
-        ).pack(side="left", padx=6)
+        )
+        min_hint.pack(side="left", padx=6, fill="x", expand=True)
+        _bind_adaptive_wrap(
+            min_hint,
+            min_row,
+            (min_spin,),
+            minimum=120,
+            padding=18,
+        )
 
         ttk.Label(option_frame, text="相似度阈值").grid(
             row=4, column=0, sticky="w", pady=(6, 0)
         )
         sim_row = ttk.Frame(option_frame)
-        sim_row.grid(row=4, column=1, sticky="w", pady=(6, 0))
-        ttk.Spinbox(
+        sim_row.grid(row=4, column=1, sticky="ew", pady=(6, 0))
+        sim_spin = ttk.Spinbox(
             sim_row,
             from_=0,
             to=1,
             increment=0.05,
             textvariable=self.var_skip_similarity,
             width=6,
-        ).pack(side="left")
-        ttk.Label(
+        )
+        sim_spin.pack(side="left")
+        sim_hint = ttk.Label(
             sim_row,
             text="0~1，越大越严格，0 = 只认完全一致，默认 0.90",
             foreground=ui_theme.MUTED,
             font=_HINT_FONT,
-        ).pack(side="left", padx=6)
+        )
+        sim_hint.pack(side="left", padx=6, fill="x", expand=True)
+        _bind_adaptive_wrap(
+            sim_hint,
+            sim_row,
+            (sim_spin,),
+            minimum=120,
+            padding=18,
+        )
 
         skip_log_row = ttk.Frame(option_frame)
         skip_log_row.grid(
