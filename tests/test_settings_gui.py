@@ -1221,6 +1221,7 @@ def test_settings_app_update_button_on_top_and_vad_controls_grayed(tmp_path):
         ):
             assert "disabled" in widget.state()
         assert str(app.adaptive_hint.cget("foreground")) == ui_theme.MUTED
+        assert "disabled" not in app.adaptive_frame.state()
         assert "disabled" not in app.energy_spin.state()
 
         app.var_vad_mode.set(gui_mod._MODE_ADAPTIVE)

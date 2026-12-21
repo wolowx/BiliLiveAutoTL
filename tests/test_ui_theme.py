@@ -35,6 +35,8 @@ def test_apply_theme_uses_clam_and_palette():
         assert style.lookup("TFrame", "background") == ui_theme.CONTENT_BG
         assert style.lookup("App.TFrame", "background") == ui_theme.MAIN_BG
         assert style.lookup("TLabel", "foreground") == ui_theme.TEXT
+        assert style.lookup("TLabel", "background", ("disabled",)) == ui_theme.CONTENT_BG
+        assert style.lookup("App.TLabel", "background", ("disabled",)) == ui_theme.MAIN_BG
         assert style.lookup("Primary.TButton", "background") == ui_theme.ACCENT
         assert style.lookup("TEntry", "fieldbackground") == ui_theme.FIELD_BG
         assert style.configure(".", "selectbackground") == ui_theme.SELECT_BG

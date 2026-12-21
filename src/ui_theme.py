@@ -260,13 +260,22 @@ def _configure_ttk(style: ttk.Style, scale: float = 1.0) -> None:
         foreground=MUTED,
         font=FONT,
     )
+    style.map(
+        "App.TLabel",
+        foreground=[("disabled", MUTED)],
+        background=[("disabled", MAIN_BG)],
+    )
     style.configure(
         "TLabel",
         background=CONTENT_BG,
         foreground=TEXT,
         font=FONT,
     )
-    style.map("TLabel", foreground=[("disabled", MUTED)])
+    style.map(
+        "TLabel",
+        foreground=[("disabled", MUTED)],
+        background=[("disabled", CONTENT_BG)],
+    )
 
     # 普通按钮：白底细灰边；主按钮：蓝底白字。
     style.configure(

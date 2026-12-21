@@ -2777,7 +2777,8 @@ class SettingsApp(ttk.Frame):
         self.adaptive_hint.configure(
             foreground=ui_theme.INFO_TEXT if adaptive else ui_theme.MUTED
         )
-        self._set_widget_enabled(self.adaptive_frame, adaptive)
+        # 只禁用内部控件，不禁用整个 LabelFrame，否则 clam 会用默认的
+        # 米灰色禁用底色，与固定百分比模式下的浅蓝灰置灰色调不一致。
         self._set_widget_enabled(self.energy_scale, not adaptive)
         self._set_widget_enabled(self.energy_spin, not adaptive)
         self.vad_mode_hint.configure(
