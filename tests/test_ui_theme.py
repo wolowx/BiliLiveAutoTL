@@ -41,10 +41,9 @@ def test_apply_theme_uses_clam_and_palette():
         text = tkinter.Text(root)
         assert text.cget("selectbackground") == ui_theme.SELECT_BG
         scale = ui_theme._dpi_scale(root)
-        spin_arrow = int(style.lookup("TSpinbox", "arrowsize"))
-        combo_arrow = int(style.lookup("TCombobox", "arrowsize"))
-        assert spin_arrow == max(18, int(round(17.5 * scale)))
-        assert spin_arrow > combo_arrow
+        expected_arrow = max(13, int(round(11 * scale)))
+        assert int(style.lookup("TSpinbox", "arrowsize")) == expected_arrow
+        assert int(style.lookup("TCombobox", "arrowsize")) == expected_arrow
         assert style.lookup("TLabelframe", "bordercolor") == ui_theme.BORDER
         assert style.lookup("TNotebook.Tab", "foreground", ("selected",)) == ui_theme.TAB_SELECTED_FG
         assert "bold" in str(style.lookup("TNotebook.Tab", "font"))

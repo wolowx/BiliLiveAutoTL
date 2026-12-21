@@ -240,7 +240,6 @@ _CHECK_IMAGES: list[dict] = []
 
 def _configure_ttk(style: ttk.Style, scale: float = 1.0) -> None:
     arrow = max(13, int(round(11 * scale)))
-    spin_arrow = max(18, int(round(17.5 * scale)))
     style.configure(
         ".",
         background=CONTENT_BG,
@@ -423,9 +422,9 @@ def _configure_ttk(style: ttk.Style, scale: float = 1.0) -> None:
         lightcolor=INPUT_BORDER,
         darkcolor=INPUT_BORDER,
         arrowcolor=TEXT,
-        arrowsize=spin_arrow,
+        arrowsize=arrow,
         insertcolor=ACCENT,
-        padding=(6, 3, spin_arrow + 7, 3),
+        padding=(6, 3, arrow + 7, 3),
     )
     style.map(
         "TSpinbox",
