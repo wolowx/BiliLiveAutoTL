@@ -1983,7 +1983,8 @@ def test_open_while_bot_running_shows_effective_gain(
         # 文件里待生效的增益是 0，但机器人实际还在用 2。
         assert app.var_gain_db.get() == "2"
 
-        # 只改灵敏度：没动增益，保存时保留文件中待生效的 0。
+        # 只改灵敏度：没动增益，保存时保留文件中待生效的 6；
+        # 保存后窗口显示刚保存的目标值，而不是继续显示运行值 2。
         app.var_margin_db.set("12")
         app.save(quiet=True)
         ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
@@ -1992,13 +1993,14 @@ def test_open_while_bot_running_shows_effective_gain(
             (tmp_path / "data" / "音频配置.json").read_text(encoding="utf-8")
         )
         assert profiles["24481463"]["gain_db"] == 6
-        assert app.var_gain_db.get() == "2"
+        assert app.var_gain_db.get() == "6"
 
         # 明确改增益时以界面为准。
         app.var_gain_db.set("3")
         app.save(quiet=True)
         ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
         assert "音量增益 = 3" in ini_text
+        assert app.var_gain_db.get() == "3"
     finally:
         root.destroy()
 
@@ -2166,13 +2168,16 @@ def test_running_snapshot_shows_effective_values_and_preserves_pending(
         )
         assert deepseek["model"] == "deepseek-flash"
         assert float(deepseek["temperature"]) == 0.3
-        # 保存并重新加载后仍显示运行值。
-        assert app.var_gain_db.get() == "2"
-        assert app.var_model.get() == "old-model"
+        # 保存后窗口显示刚写入的目标值；重新打开且机器人仍在运行时
+        # 才会再次显示运行值（见下方回归测试）。
+        assert app.var_gain_db.get() == "6"
+        assert app.var_preload_asr.get() is False
+        assert app.var_model.get() == "deepseek-flash"
 
         # 明确改模型：以窗口为准写入目标值。
         app.var_model.set("new-model")
         app.save(quiet=True)
+        assert app.var_model.get() == "new-model"
         store = load_scheme_store(tmp_path)
         deepseek = next(
             item for item in store["schemes"] if item["id"] == "deepseek"
@@ -2180,6 +2185,78 @@ def test_running_snapshot_shows_effective_values_and_preserves_pending(
         assert deepseek["model"] == "new-model"
     finally:
         root.destroy()
+
+
+def test_save_restart_param_while_running_shows_saved_value_until_reopen(
+    monkeypatch, tmp_path
+):
+    prepare(tmp_path)
+    shutil.copy(ROOT / "config.example.json", tmp_path / "config.json")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "运行中设置.json").write_text(
+        json.dumps(
+            {
+                "version": 2,
+                "values": {
+                    "room_id": 24481463,
+                    "preload_asr": False,
+                    "gain_db": 6,
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    running = {"value": True}
+    monkeypatch.setattr(
+        SettingsApp, "_bot_running", lambda self: running["value"]
+    )
+    monkeypatch.setattr(
+        gui_mod.messagebox, "askyesno", lambda *a, **k: True
+    )
+    monkeypatch.setattr(
+        gui_mod.messagebox, "showinfo", lambda *a, **k: None
+    )
+
+    def make_app():
+        root = tkinter.Tk()
+        root.withdraw()
+        app = SettingsApp(root, base_dir=tmp_path)
+        return root, app
+
+    try:
+        root, app = make_app()
+        assert app.var_gain_db.get() == "6"
+        assert app.var_preload_asr.get() is False
+
+        app.var_gain_db.set("10")
+        app.var_preload_asr.set(True)
+        app.save(quiet=True)
+        # 保存后立即显示刚保存的新值，而不是回退到机器人正在使用的旧值。
+        assert app.var_gain_db.get() == "10"
+        assert app.var_preload_asr.get() is True
+        ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
+        assert "音量增益 = 10" in ini_text
+        assert "提前预加载模型 = 是" in ini_text
+        root.destroy()
+
+        # 机器人未关闭时重新打开设置：显示正在运行的旧值。
+        root, reopened = make_app()
+        assert reopened.var_gain_db.get() == "6"
+        assert reopened.var_preload_asr.get() is False
+        root.destroy()
+
+        # 关闭机器人后再打开设置：显示已保存的新值。
+        running["value"] = False
+        root, after_stop = make_app()
+        assert after_stop.var_gain_db.get() == "10"
+        assert after_stop.var_preload_asr.get() is True
+        root.destroy()
+    finally:
+        try:
+            root.destroy()
+        except Exception:
+            pass
 
 
 def test_switching_scheme_leaves_running_view(monkeypatch, tmp_path):

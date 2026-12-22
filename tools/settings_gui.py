@@ -2349,20 +2349,20 @@ class SettingsApp(ttk.Frame):
         self.skip_text.configure(yscrollcommand=skip_scroll.set)
 
     # ---------------------------------------------------------------- 读取
-    def load(self) -> None:
+    def load(self, *, apply_running: bool = True) -> None:
         self.loading = True
         self._cancel_room_switch()
         self.glossary_drafts = {}
         self.skip_drafts = {}
         try:
-            self._load()
+            self._load(apply_running=apply_running)
         finally:
             self.loading = False
         self._update_scheme_controls()
         if self.load_ok:
             self.original = self._collect()
 
-    def _load(self) -> None:
+    def _load(self, *, apply_running: bool = True) -> None:
         self.load_ok = False
         self._reset_running_state()
         try:
@@ -2629,7 +2629,8 @@ class SettingsApp(ttk.Frame):
         self.skip_text.delete("1.0", "end")
         self.skip_text.insert("1.0", skip_content)
         self._update_skip_label()
-        self._apply_running_settings(room_id)
+        if apply_running:
+            self._apply_running_settings(room_id)
 
         self._update_banner()
         self._update_energy_label()
@@ -4672,7 +4673,9 @@ class SettingsApp(ttk.Frame):
             notes.append("音频配置写入失败")
         note = "".join(f"，{item}" for item in notes)
 
-        self.load()
+        # 保存后显示刚写入的目标值；只有重新打开设置且机器人仍在运行时，
+        # 才重新显示机器人当前实际生效的值。
+        self.load(apply_running=False)
         hot_error = ""
         try:
             hot_parsed = parse_settings(self._collect())
