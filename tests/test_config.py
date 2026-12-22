@@ -33,7 +33,7 @@ def prepare(tmp_path: Path, ini_text: str | None = None) -> Path:
 
 def test_loads_defaults(tmp_path):
     cfg = load_config(prepare(tmp_path))
-    assert cfg["room_id"] == 24481463
+    assert cfg["room_id"] == 21399689
     assert cfg["danmaku"]["send_interval_min_seconds"] == 1.0
     assert cfg["danmaku"]["send_interval_max_seconds"] == 2.0
     assert cfg["danmaku"]["prefix"] == "『"
@@ -56,6 +56,8 @@ def test_loads_defaults(tmp_path):
     }
     assert cfg["components"]["check_on_startup"] is True
     assert cfg["components"]["ffmpeg"]["auto_check"] is True
+    assert cfg["asr"]["python_path"] == ""
+    assert cfg["asr"]["model_path"] == ""
     assert cfg["translation"]["api_key"] == "sk-test"
 
 
@@ -605,7 +607,7 @@ def test_glossary_is_appended_to_prompt(tmp_path):
 提示词 = 基础提示词
 """
     prepare(tmp_path, ini)
-    (tmp_path / "24481463术语表.txt").write_text(
+    (tmp_path / "21399689术语表.txt").write_text(
         "# 注释\nミラ Milu\nnicemenber 感谢舰长\n"
         "シャドウブリンガー => 暗影之逆焰\n",
         encoding="utf-8",

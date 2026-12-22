@@ -20,6 +20,7 @@ for _path in (HERE, HERE.parents[1] if len(HERE.parents) > 1 else HERE):
 from packaging.installer.apply import install  # noqa: E402
 from packaging.installer.asr_step import (  # noqa: E402
     asr_installed,
+    asr_runtime_needs_update,
     run_asr,
 )
 
@@ -32,6 +33,7 @@ class InstallerApp:
         self.queue: queue.Queue = queue.Queue()
         self.asr_cancel = threading.Event()
         self.asr_running = False
+        self.asr_updating = False
         self.installing = True
         self.exit_code = 0
         self.close_when_done = False
@@ -120,6 +122,21 @@ class InstallerApp:
         self._append("机器人文件安装完成。")
         if asr_installed(self.target):
             self._append("已保留现有语音识别组件。")
+            needs_update, flavor, reason = asr_runtime_needs_update(
+                self.target
+            )
+            if needs_update:
+                self._append(f"语音识别运行时需要更新：{reason}")
+                if flavor == "cuda" and not messagebox.askyesno(
+                    "更新语音识别运行库",
+                    "检测到语音识别运行库需要更新（CUDA 版约 3GB）。\n\n"
+                    "选“否”可稍后在设置窗口“组件”页重新安装。",
+                    parent=self.root,
+                ):
+                    self._finish()
+                    return
+                self._start_asr(flavor, updating=True)
+                return
             self._finish()
             return
         if messagebox.askyesno(
@@ -141,23 +158,31 @@ class InstallerApp:
         messagebox.showerror("安装失败", str(exc), parent=self.root)
         self.root.destroy()
 
-    def _start_asr(self) -> None:
+    def _start_asr(self, flavor: str = "auto", *, updating: bool = False) -> None:
         self.asr_running = True
+        self.asr_updating = updating
         self.asr_cancel.clear()
         self.cancel_button.configure(state="normal")
-        self.status.configure(text="正在安装语音识别，请稍候…")
+        self.status.configure(
+            text=(
+                "正在更新语音识别运行库，请稍候…"
+                if updating
+                else "正在安装语音识别，请稍候…"
+            )
+        )
         python = self.target / "python" / "python.exe"
         threading.Thread(
-            target=self._asr_worker, args=(python,), daemon=True
+            target=self._asr_worker, args=(python, flavor), daemon=True
         ).start()
 
-    def _asr_worker(self, python: Path) -> None:
+    def _asr_worker(self, python: Path, flavor: str) -> None:
         try:
             ok = run_asr(
                 self.target,
                 python,
                 on_line=lambda line: self.queue.put(("line", line)),
                 cancel=self.asr_cancel,
+                flavor=flavor,
             )
             self.queue.put(("asr_done", ok))
         except Exception as exc:  # noqa: BLE001
@@ -192,12 +217,13 @@ class InstallerApp:
     def _on_asr_done(self, ok: bool) -> None:
         self.asr_running = False
         self.cancel_button.configure(state="disabled")
+        action = "更新" if self.asr_updating else "安装"
         if ok:
-            self._append("语音识别安装完成。")
-            self.status.configure(text="语音识别安装完成")
+            self._append(f"语音识别{action}完成。")
+            self.status.configure(text=f"语音识别{action}完成")
         else:
-            self._append("语音识别安装已取消。")
-            self.status.configure(text="语音识别未安装")
+            self._append(f"语音识别{action}已取消。")
+            self.status.configure(text=f"语音识别{action}未完成")
         if self.close_when_done:
             self.root.destroy()
             return
@@ -206,13 +232,14 @@ class InstallerApp:
     def _on_asr_error(self, exc: Exception) -> None:
         self.asr_running = False
         self.cancel_button.configure(state="disabled")
-        self._append(f"语音识别安装失败：{exc}")
+        action = "更新" if self.asr_updating else "安装"
+        self._append(f"语音识别{action}失败：{exc}")
         if self.close_when_done:
             self.root.destroy()
             return
         messagebox.showwarning(
             "语音识别未完成",
-            f"语音识别安装失败：\n{exc}\n\n"
+            f"语音识别{action}失败：\n{exc}\n\n"
             "机器人已安装，可以之后在设置窗口“组件”页重试。",
             parent=self.root,
         )

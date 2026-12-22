@@ -76,12 +76,12 @@ DEFAULTS: dict = {
         "pre_roll_ms": 200,
     },
     "asr": {
-        "python_path": r"E:\LiveTranslate\.venv\Scripts\python.exe",
-        "model_path": r"E:\LiveTranslate\models\modelscope\models\iic--SenseVoiceSmall",
+        "python_path": "",
+        "model_path": "",
         "device": "cuda:0",
         "language": "ja",
         "language_filter": True,
-        "startup_timeout_seconds": 120,
+        "startup_timeout_seconds": 300,
     },
     "translation": {
         "model_profile": "deepseek",

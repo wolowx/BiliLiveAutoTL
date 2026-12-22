@@ -74,15 +74,34 @@ def find_python312(root: Path | None = None, runner=subprocess.run):
 
 
 def python_status(root: Path | None = None, version_reader=None) -> dict:
-    python = managed_python(root)
-    installed = python.is_file()
-    version = ""
-    if installed:
-        version = (version_reader or _read_version)(python)
+    base = Path(root or ROOT)
+    if os.name == "nt":
+        candidates = (
+            (managed_python(base), "managed"),
+            (base / "python" / "python.exe", "bundled"),
+            (base / ".venv" / "Scripts" / "python.exe", "venv"),
+        )
+    else:
+        candidates = (
+            (managed_python(base), "managed"),
+            (base / "python" / "bin" / "python3", "bundled"),
+            (base / ".venv" / "bin" / "python", "venv"),
+        )
+    reader = version_reader or _read_version
+    for path, source in candidates:
+        if not path.is_file():
+            continue
+        return {
+            "installed": True,
+            "path": str(path),
+            "version": reader(path),
+            "source": source,
+        }
     return {
-        "installed": installed,
-        "path": str(python),
-        "version": version,
+        "installed": False,
+        "path": str(managed_python(base)),
+        "version": "",
+        "source": "none",
     }
 
 

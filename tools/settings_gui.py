@@ -28,8 +28,9 @@ if str(ROOT) not in sys.path:
 
 from src.asr_setup import (  # noqa: E402
     asr_install_state,
+    asr_model_path,
     asr_model_status,
-    asr_runtime_status,
+    asr_runtime_info,
     detect_nvidia_gpus,
     update_config_asr_paths,
 )
@@ -1596,30 +1597,20 @@ class SettingsApp(ttk.Frame):
         if python["version"]:
             lines.append(f"  {python['version']}")
 
-        runtime = asr_runtime_status(self.base_dir)
-        asr_cfg = cfg.get("asr") or {}
-        configured_python = str(asr_cfg.get("python_path") or "").strip()
-        configured_ok = bool(
-            configured_python and Path(configured_python).is_file()
-        )
-        if runtime["installed"]:
+        runtime = asr_runtime_info(self.base_dir, cfg)
+        if runtime["source"] == "managed":
             runtime_label = "已安装"
-        elif configured_ok:
+        elif runtime["source"] == "external":
             runtime_label = "使用现有环境"
         else:
             runtime_label = "未安装"
         lines.append("")
         lines.append("ASR 运行时：" + runtime_label)
-        lines.append(f"  {configured_python or runtime['python']}")
+        lines.append(f"  {runtime['python']}")
         if runtime["flavor"]:
             lines.append(f"  类型：{runtime['flavor']}")
 
-        model_path = str(asr_cfg.get("model_path") or "").strip()
-        model = asr_model_status(
-            Path(model_path)
-            if model_path
-            else self.base_dir / "data" / "models" / "iic--SenseVoiceSmall"
-        )
+        model = asr_model_status(asr_model_path(self.base_dir, cfg))
         lines.append(
             "ASR 模型："
             + ("已安装" if model["installed"] else "未安装")
@@ -1925,13 +1916,7 @@ class SettingsApp(ttk.Frame):
 
     def _download_asr_model(self) -> None:
         cfg = self._component_cfg()
-        asr_cfg = cfg.get("asr") or {}
-        configured = str(asr_cfg.get("model_path") or "").strip()
-        model_path = (
-            Path(configured)
-            if configured
-            else self.base_dir / "data" / "models" / "iic--SenseVoiceSmall"
-        )
+        model_path = asr_model_path(self.base_dir, cfg)
         status = asr_model_status(model_path)
         if status["installed"]:
             size = status["size_bytes"] / (1024 * 1024)
@@ -1950,14 +1935,35 @@ class SettingsApp(ttk.Frame):
             default=messagebox.NO,
         ):
             return
-        self._run_component_cli("asr_setup.py", "download-model")
+        self._run_component_cli(
+            "asr_setup.py",
+            "download-model",
+            on_done=self._asr_model_download_done,
+            message="已在新窗口开始下载 ASR 模型，完成后会自动写入配置。",
+        )
+
+    def _asr_model_download_done(self, code: int) -> None:
+        try:
+            self._refresh_components()
+        except Exception:
+            pass
+        if code == 0:
+            self.status.configure(text="ASR 模型下载完成，配置已更新")
+            return
+        self.status.configure(text="ASR 模型下载失败")
+        messagebox.showwarning(
+            "ASR 模型下载失败",
+            "模型下载失败，请查看命令窗口中的错误信息，或稍后重试。",
+            parent=self,
+        )
 
     def _install_python(self) -> None:
         status = python_status(self.base_dir)
         if status["installed"]:
+            detail = status["version"] or "版本未知"
             messagebox.showinfo(
                 "Python 已安装",
-                f"项目 Python 已安装：\n{status['version'] or status['path']}",
+                f"项目 Python 已安装：\n{detail}\n{status['path']}",
                 parent=self,
             )
             return

@@ -109,6 +109,49 @@ def test_python_status_missing(tmp_path):
     assert status["installed"] is False
 
 
+def test_python_status_detects_bundled_python(tmp_path):
+    bundled = tmp_path / "python" / "python.exe"
+    bundled.parent.mkdir(parents=True)
+    bundled.write_bytes(b"")
+    status = python_runtime.python_status(
+        tmp_path, version_reader=lambda _path: "3.12.10"
+    )
+    assert status["installed"] is True
+    assert status["source"] == "bundled"
+    assert status["path"] == str(bundled)
+    assert status["version"] == "3.12.10"
+
+
+def test_python_status_detects_project_venv(tmp_path):
+    venv_python = tmp_path / ".venv" / "Scripts" / "python.exe"
+    venv_python.parent.mkdir(parents=True)
+    venv_python.write_bytes(b"")
+    status = python_runtime.python_status(
+        tmp_path, version_reader=lambda _path: "3.12.10"
+    )
+    assert status["installed"] is True
+    assert status["source"] == "venv"
+    assert status["path"] == str(venv_python)
+
+
+def test_python_candidates_normalizes_pythonw(monkeypatch, tmp_path):
+    bundle = tmp_path / "python"
+    bundle.mkdir()
+    console = bundle / "python.exe"
+    windowless = bundle / "pythonw.exe"
+    console.write_bytes(b"")
+    windowless.write_bytes(b"")
+    from src import asr_setup
+
+    monkeypatch.setattr(asr_setup.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(
+        asr_setup, "sys", SimpleNamespace(executable=str(windowless))
+    )
+    candidates = asr_setup.python_candidates(tmp_path)
+    assert [str(console)] in candidates
+    assert [str(windowless)] not in candidates
+
+
 def test_manifest_python_entry_is_valid():
     root = Path(__file__).resolve().parents[1]
     data = json.loads((root / "components.example.json").read_text("utf-8"))

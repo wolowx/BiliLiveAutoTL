@@ -84,6 +84,32 @@ def test_existing_asr_is_preserved_without_offer(tmp_path, monkeypatch):
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows Tk only")
+def test_existing_asr_runtime_update_is_started(tmp_path, monkeypatch):
+    monkeypatch.setattr(installer_gui, "asr_installed", lambda _t: True)
+    monkeypatch.setattr(
+        installer_gui,
+        "asr_runtime_needs_update",
+        lambda _t: (True, "cpu", "旧版 ASR 依赖"),
+    )
+    root = tkinter.Tk()
+    root.withdraw()
+    app = installer_gui.InstallerApp(root, tmp_path, tmp_path / "target")
+    started = []
+    monkeypatch.setattr(
+        app,
+        "_start_asr",
+        lambda flavor="auto", updating=False: started.append(
+            (flavor, updating)
+        ),
+    )
+    try:
+        app._on_install_done({"version": "1.1.8"})
+        assert started == [("cpu", True)]
+    finally:
+        root.destroy()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows Tk only")
 def test_install_error_sets_nonzero_exit_code(tmp_path, monkeypatch):
     monkeypatch.setattr(
         installer_gui.messagebox,

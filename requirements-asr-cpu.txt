@@ -1,5 +1,6 @@
 -i https://pypi.tuna.tsinghua.edu.cn/simple
 --extra-index-url https://mirrors.nju.edu.cn/pytorch/whl/cpu
-torch==2.9.1+cpu
-torchaudio==2.9.1+cpu
+# Pin torch 2.8.0: 2.9.x fails to load c10.dll (WinError 1114) on some Windows machines.
+torch==2.8.0+cpu
+torchaudio==2.8.0+cpu
 -r requirements-asr.txt

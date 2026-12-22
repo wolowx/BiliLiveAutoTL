@@ -84,7 +84,9 @@ class RoomMonitor:
     async def _poll(self) -> bool | None:
         now = self.clock()
         try:
-            info = await self.get_room_info()
+            info = await asyncio.wait_for(
+                self.get_room_info(), timeout=20.0
+            )
         except Exception as exc:
             self._api_error_count += 1
             if self._api_error_since is None:
@@ -136,11 +138,23 @@ class RoomMonitor:
 
     async def wait_for_live(self) -> bool:
         start = self.clock()
+        room = self.cfg.get("room_id") or "未知"
+        logged_waiting = False
         while True:
             live = await self._poll()
             if live is True:
+                log.info("直播间 %s 正在直播，开始拉流和翻译", room)
                 return True
+            if live is False and not logged_waiting:
+                log.info(
+                    "等待开播：直播间 %s（每 %.0f 秒检查一次，最长等待 %.0f 分钟）",
+                    room,
+                    self.poll_interval,
+                    self.max_wait / 60.0,
+                )
+                logged_waiting = True
             if self.clock() - start >= self.max_wait:
+                log.info("等待开播超时（直播间 %s）", room)
                 return False
             await self.sleep(self.poll_interval)
 

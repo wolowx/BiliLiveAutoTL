@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import os
 import queue
 import re
 import struct
@@ -14,7 +16,45 @@ import threading
 import time
 from pathlib import Path
 
+from src.asr_setup import asr_model_path, asr_model_status, asr_runtime_info
+
 ROOT = Path(__file__).resolve().parents[1]
+log = logging.getLogger("autotl.asr")
+
+PROGRESS_PREFIX = "[ASR]"
+DEFAULT_STARTUP_TIMEOUT_SECONDS = 300.0
+MIN_STARTUP_TIMEOUT_SECONDS = 300.0
+
+
+def _startup_timeout(asr_cfg: dict) -> float:
+    raw = asr_cfg.get("startup_timeout_seconds", DEFAULT_STARTUP_TIMEOUT_SECONDS)
+    try:
+        timeout = float(raw)
+    except (TypeError, ValueError):
+        timeout = DEFAULT_STARTUP_TIMEOUT_SECONDS
+    if timeout <= 0:
+        timeout = DEFAULT_STARTUP_TIMEOUT_SECONDS
+    return max(timeout, MIN_STARTUP_TIMEOUT_SECONDS)
+
+
+def _terminate_process_tree(proc) -> None:
+    pid = getattr(proc, "pid", None)
+    if os.name == "nt" and pid:
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=False,
+            )
+        except Exception:
+            pass
+    try:
+        if proc.poll() is None:
+            proc.kill()
+    except Exception:
+        pass
 
 
 class AsrError(Exception):
@@ -113,10 +153,25 @@ class AsrClient:
 def start_asr_worker(cfg: dict) -> subprocess.Popen:
     """启动 ASR 子进程，返回 Popen；端口挂在 proc.asr_port 上。"""
     asr_cfg = cfg.get("asr", {}) if isinstance(cfg, dict) else {}
-    python_path = asr_cfg.get("python_path") or sys.executable
-    model_path = asr_cfg.get("model_path") or ""
+    base = Path(str(os.environ.get("AUTOTL_BASE_DIR") or "").strip() or ROOT)
+    runtime = asr_runtime_info(base, cfg)
+    python_path = Path(str(runtime["python"]))
+    model_path = asr_model_path(base, cfg)
     device = asr_cfg.get("device", "cuda:0")
-    timeout = float(asr_cfg.get("startup_timeout_seconds", 120))
+    if runtime["flavor"] == "cpu" and str(device).lower().startswith("cuda"):
+        device = "cpu"
+    timeout = _startup_timeout(asr_cfg)
+
+    if not python_path.is_file():
+        raise AsrError(
+            f"ASR 运行时未安装（找不到 Python：{python_path}），"
+            "请先在设置→组件页安装 ASR 运行时"
+        )
+    if not asr_model_status(model_path)["installed"]:
+        raise AsrError(
+            f"ASR 模型未安装（{model_path}），"
+            "请先在设置→组件页下载 ASR 模型"
+        )
 
     cmd = [
         str(python_path),
@@ -128,6 +183,11 @@ def start_asr_worker(cfg: dict) -> subprocess.Popen:
         "--port",
         "0",
     ]
+    log.info("启动 ASR 子进程：%s（模型：%s，设备：%s）", python_path, model_path, device)
+    log.info("首次加载 ASR 模型可能需要几十秒，请稍候……")
+    env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUTF8"] = "1"
     try:
         proc = subprocess.Popen(
             cmd,
@@ -137,6 +197,7 @@ def start_asr_worker(cfg: dict) -> subprocess.Popen:
             encoding="utf-8",
             errors="replace",
             bufsize=1,
+            env=env,
         )
     except OSError as exc:
         raise AsrError(f"无法启动 ASR 子进程: {exc}") from exc
@@ -153,16 +214,26 @@ def start_asr_worker(cfg: dict) -> subprocess.Popen:
     threading.Thread(target=_reader, daemon=True).start()
 
     port = None
+    tail: list[str] = []
+    eof = False
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
             line = lines.get(timeout=0.2)
         except queue.Empty:
             if proc.poll() is not None:
+                eof = True
                 break
             continue
         if line is None:
+            eof = True
             break
+        text = line.strip()
+        if text and text.startswith(PROGRESS_PREFIX):
+            log.info("%s", text)
+        if text and (not tail or tail[-1] != text):
+            tail.append(text)
+            tail = tail[-12:]
         if line.startswith("READY "):
             try:
                 port = int(line.split()[1])
@@ -171,11 +242,33 @@ def start_asr_worker(cfg: dict) -> subprocess.Popen:
             break
 
     if port is None:
-        try:
-            proc.kill()
-        except OSError:
-            pass
-        raise AsrError("ASR 子进程启动失败（没有收到 READY）")
+        exit_code = proc.poll()
+        if exit_code is None and eof:
+            # 输出管道先关闭时进程可能还没完全退出，稍等再取退出码
+            wait = getattr(proc, "wait", None)
+            if callable(wait):
+                try:
+                    exit_code = wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    exit_code = proc.poll()
+                except Exception:
+                    exit_code = proc.poll()
+        timed_out = exit_code is None and not eof
+        _terminate_process_tree(proc)
+        detail = " | ".join(tail[-6:])
+        if timed_out:
+            message = f"ASR 子进程启动超时（{timeout:g} 秒，没有收到 READY）"
+        elif exit_code is not None:
+            message = (
+                f"ASR 子进程启动失败（退出码 {exit_code}，没有收到 READY）"
+            )
+        else:
+            message = "ASR 子进程启动失败（没有收到 READY）"
+        if detail:
+            message += f"：{detail}"
+        log.error("%s", message)
+        raise AsrError(message)
 
+    log.info("ASR 已就绪（端口 %s）", port)
     proc.asr_port = port  # type: ignore[attr-defined]
     return proc

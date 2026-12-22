@@ -18,12 +18,16 @@ from src import ui_theme
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def prepare(tmp_path):
+def prepare(tmp_path, *, room="24481463"):
     shutil.copy(ROOT / "config.example.json", tmp_path / "config.example.json")
     shutil.copy(
         ROOT / "用户设置.example.ini", tmp_path / "用户设置.example.ini"
     )
     shutil.copy(ROOT / "提示词.example.txt", tmp_path / "提示词.example.txt")
+    if room is not None:
+        text = (ROOT / "用户设置.example.ini").read_text(encoding="utf-8")
+        text = text.replace("直播间号 = 21399689", f"直播间号 = {room}")
+        (tmp_path / "用户设置.ini").write_text(text, encoding="utf-8")
 
 
 def _widget_texts(widget):
@@ -53,7 +57,7 @@ def _scroll_tab(app, title):
 
 
 def test_settings_app_loads_example_files(tmp_path):
-    prepare(tmp_path)
+    prepare(tmp_path, room=None)
     try:
         root = tkinter.Tk()
     except tkinter.TclError:
@@ -61,7 +65,7 @@ def test_settings_app_loads_example_files(tmp_path):
     root.withdraw()
     try:
         app = SettingsApp(root, base_dir=tmp_path)
-        assert app.var_room.get() == "24481463"
+        assert app.var_room.get() == "21399689"
         assert app.var_dry.get() is True
         assert app.var_preload_asr.get() is False
         assert app.var_stay_after_live.get() is True
@@ -229,6 +233,53 @@ def test_components_status_has_scrollbar(tmp_path):
     try:
         app = SettingsApp(root, base_dir=tmp_path)
         assert app.comp_status.cget("yscrollcommand")
+    finally:
+        root.destroy()
+
+
+def test_refresh_components_ignores_stale_asr_paths(tmp_path):
+    prepare(tmp_path)
+    cfg = json.loads(
+        (tmp_path / "config.example.json").read_text(encoding="utf-8")
+    )
+    stale = tmp_path / "stale-LiveTranslate"
+    cfg["asr"]["python_path"] = str(stale / "python.exe")
+    cfg["asr"]["model_path"] = str(stale / "model")
+    (tmp_path / "config.json").write_text(
+        json.dumps(cfg, ensure_ascii=False), encoding="utf-8"
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app._refresh_components()
+        text = app.comp_status.get("1.0", "end-1c")
+        assert "stale-LiveTranslate" not in text
+        assert "asr-venv" in text
+        assert "iic--SenseVoiceSmall" in text
+    finally:
+        root.destroy()
+
+
+def test_refresh_components_detects_bundled_python(tmp_path):
+    prepare(tmp_path)
+    bundled = tmp_path / "python" / "python.exe"
+    bundled.parent.mkdir(parents=True)
+    bundled.write_bytes(b"")
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app._refresh_components()
+        text = app.comp_status.get("1.0", "end-1c")
+        assert "Python 3.12：已安装" in text
+        assert str(bundled) in text
     finally:
         root.destroy()
 
@@ -460,6 +511,34 @@ def test_download_asr_model_skips_when_installed(monkeypatch, tmp_path):
         app._run_component_cli = lambda *a: calls.append(a)
         app._download_asr_model()
         assert calls == []
+    finally:
+        root.destroy()
+
+
+def test_download_asr_model_starts_component_without_runtime(
+    monkeypatch, tmp_path
+):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        monkeypatch.setattr(
+            gui_mod.messagebox, "askyesno", lambda *a, **k: True
+        )
+        calls = []
+        monkeypatch.setattr(
+            app,
+            "_run_component_cli",
+            lambda *args, **kwargs: calls.append((args, kwargs)),
+        )
+        app._download_asr_model()
+        assert calls
+        assert calls[0][0][:2] == ("asr_setup.py", "download-model")
+        assert callable(calls[0][1]["on_done"])
     finally:
         root.destroy()
 

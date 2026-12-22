@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from tools import components as components_cli
 from tools import ollama_setup, python_setup
+from tools import asr_setup as asr_cli
 
 
 def test_python_cli_passes_mirror_and_parallel(monkeypatch):
@@ -56,6 +57,32 @@ def test_ollama_cli_passes_mirror_and_parallel(monkeypatch):
     assert kwargs["connections"] == 4
     assert kwargs["resume"] is True
     assert "gh-proxy.com" in kwargs["mirrors"]
+
+
+def test_asr_model_cli_downloads_without_runtime_python(monkeypatch, tmp_path):
+    calls = []
+
+    def fake_download(root, **kwargs):
+        calls.append(("download", root, kwargs))
+        return tmp_path / "data" / "models" / "iic--SenseVoiceSmall"
+
+    monkeypatch.setattr(asr_cli, "ROOT", tmp_path)
+    monkeypatch.setattr(asr_cli, "download_asr_model", fake_download)
+    monkeypatch.setattr(
+        asr_cli,
+        "update_config_asr_paths",
+        lambda *args, **kwargs: calls.append(("config", args, kwargs)),
+    )
+    code = asr_cli.cmd_download_model(
+        SimpleNamespace(model="iic/SenseVoiceSmall")
+    )
+    assert code == 0
+    kind, root, kwargs = calls[0]
+    assert kind == "download"
+    assert root == tmp_path
+    assert callable(kwargs["on_file"])
+    assert callable(kwargs["on_stats"])
+    assert calls[1][0] == "config"
 
 
 def test_ffmpeg_cli_passes_mirror_and_parallel(monkeypatch):

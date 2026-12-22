@@ -1161,6 +1161,11 @@ async def async_main() -> int:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     logger = setup_logging(DATA_DIR, cfg)
     logger.info("启动版本：%s", describe_version(ROOT))
+    logger.info(
+        "直播间：%s（试运行：%s）",
+        cfg.get("room_id"),
+        "是" if cfg.get("dry_run", True) else "否",
+    )
     lock = SingleInstanceLock(DATA_DIR / "bot.lock")
     if not lock.acquire():
         print("[lock] 已经有一个实例在运行", flush=True)
@@ -1238,6 +1243,7 @@ async def async_main() -> int:
         )
 
         async def audio_source():
+            log.info("正在获取直播流地址……")
             initial = await get_audio_stream(room, cred)
             ffmpeg = resolve_ffmpeg(cfg)
             log.info("ffmpeg：%s（%s）", ffmpeg, ffmpeg_version(ffmpeg))

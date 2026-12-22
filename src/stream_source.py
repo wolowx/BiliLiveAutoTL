@@ -361,10 +361,13 @@ async def get_audio_stream(
         for attempt in range(max(0, int(quality_retries)) + 1):
             try:
                 try:
-                    info = await v2(live_qn=ScreenResolution.FLUENCY)
+                    info = await asyncio.wait_for(
+                        v2(live_qn=ScreenResolution.FLUENCY),
+                        timeout=20.0,
+                    )
                 except TypeError:
                     # 兼容旧版 bilibili-api 不支持 live_qn 参数。
-                    info = await v2()
+                    info = await asyncio.wait_for(v2(), timeout=20.0)
             except Exception as exc:
                 log.warning("v2 拉流接口失败：%s", exc)
                 break
@@ -435,7 +438,9 @@ async def get_audio_stream(
             return stream
 
     try:
-        info = await room.get_room_play_info()
+        info = await asyncio.wait_for(
+            room.get_room_play_info(), timeout=20.0
+        )
     except Exception as exc:
         raise StreamError(f"获取直播流地址失败: {exc}") from exc
     if not isinstance(info, dict):

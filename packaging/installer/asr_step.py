@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import queue
 import shutil
@@ -34,6 +36,70 @@ def asr_installed(target: Path) -> bool:
     else:
         python = target / ASR_VENV / "bin" / "python"
     return python.is_file() and (target / MODEL_RELATIVE).is_dir()
+
+
+def _read_state(target: Path) -> dict:
+    try:
+        data = json.loads(
+            (Path(target) / STATE_RELATIVE).read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _detect_flavor(target: Path, state: dict) -> str:
+    flavor = str(state.get("flavor") or "").strip().lower()
+    if flavor in ("cpu", "cuda"):
+        return flavor
+    site = Path(target) / ASR_VENV / "Lib" / "site-packages"
+    version_file = site / "torch" / "version.py"
+    try:
+        text = version_file.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        text = ""
+    if "+cpu" in text:
+        return "cpu"
+    if "+cu" in text:
+        return "cuda"
+    return ""
+
+
+def _model_installed(target: Path) -> bool:
+    model = Path(target) / MODEL_RELATIVE
+    snapshots = model / "snapshots"
+    if snapshots.is_dir():
+        for item in snapshots.iterdir():
+            if item.is_dir() and (item / "model.pt").is_file():
+                return True
+    return (model / "model.pt").is_file() and (model / "config.yaml").is_file()
+
+
+def asr_runtime_needs_update(target: Path) -> tuple[bool, str, str]:
+    """比较已安装 ASR 运行时的依赖版本与安装包内是否一致。
+
+    返回 (是否需要更新, flavor, 原因)。旧版本安装没有记录依赖哈希，会触发
+    一次自动更新，把有 DLL 兼容问题的 PyTorch 2.9.x 降级到固定版本。
+    """
+    target = Path(target)
+    if not asr_installed(target):
+        return False, "auto", ""
+    state = _read_state(target)
+    flavor = _detect_flavor(target, state)
+    if not flavor:
+        return True, "auto", "无法识别已安装的 PyTorch 版本"
+    if flavor == "cuda" and shutil.which("nvidia-smi") is None:
+        flavor = "cpu"
+    requirements = target / f"requirements-asr-{flavor}.txt"
+    if not requirements.is_file():
+        return False, flavor, ""
+    expected = hashlib.sha256(requirements.read_bytes()).hexdigest()
+    installed = str(state.get("requirements_hash") or "").strip().lower()
+    if installed and installed == expected:
+        return False, flavor, ""
+    if not installed:
+        return True, flavor, "旧版 ASR 依赖需要升级到兼容的 PyTorch 2.8.0"
+    return True, flavor, "ASR 依赖版本已变化"
 
 
 def _remove(path: Path) -> None:
@@ -125,6 +191,7 @@ def run_asr(
     on_line=lambda _line: None,
     cancel=None,
     popen=subprocess.Popen,
+    flavor: str = "auto",
 ) -> bool:
     target = Path(target)
     python = Path(python)
@@ -141,16 +208,19 @@ def run_asr(
             str(target / "tools" / "asr_setup.py"),
             "install",
             "--flavor",
-            "auto",
+            flavor,
             "--python",
             str(python),
         ],
-        [
-            str(python),
-            str(target / "tools" / "asr_setup.py"),
-            "download-model",
-        ],
     ]
+    if not _model_installed(target):
+        commands.append(
+            [
+                str(python),
+                str(target / "tools" / "asr_setup.py"),
+                "download-model",
+            ]
+        )
     try:
         for cmd in commands:
             if not _run_stream(cmd, target, on_line, cancel, popen):

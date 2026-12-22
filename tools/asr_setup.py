@@ -23,12 +23,12 @@ if str(ROOT) not in sys.path:
 
 from src.asr_setup import (  # noqa: E402
     AsrSetupError,
+    asr_model_path,
     asr_model_status,
-    asr_runtime_status,
+    asr_runtime_info,
     detect_nvidia_gpus,
     download_asr_model,
     ensure_asr_runtime,
-    python_candidates,
     update_config_asr_paths,
 )
 
@@ -45,52 +45,49 @@ def _format_size(size: int) -> str:
     return f"{size / (1024 * 1024):.0f} MB"
 
 
-def _asr_python(cfg: dict) -> list[str] | None:
-    configured = str((cfg.get("asr") or {}).get("python_path") or "").strip()
-    if configured and Path(configured).is_file():
-        return [configured]
-    status = asr_runtime_status(ROOT)
-    if status["installed"]:
-        return [status["python"]]
-    candidates = python_candidates(ROOT)
-    return candidates[0] if candidates else None
+def _print_stats(done, total, speed, eta) -> None:
+    done_mb = done / (1024 * 1024)
+    speed_mb = speed / (1024 * 1024)
+    if total:
+        total_mb = total / (1024 * 1024)
+        text = (
+            f"已下载 {done_mb:.1f}/{total_mb:.1f} MB，"
+            f"{speed_mb:.2f} MB/s，剩余 {eta:.0f} 秒"
+        )
+    else:
+        text = f"已下载 {done_mb:.1f} MB，{speed_mb:.2f} MB/s"
+    print("\r" + text, end="", flush=True)
+
+
+def _on_model_file(path: str, skipped: bool) -> None:
+    if skipped:
+        print(f"\n已存在，跳过：{path}")
+    else:
+        print(f"\n下载：{path}")
 
 
 def cmd_status(args) -> int:
     cfg = _read_config()
-    runtime = asr_runtime_status(ROOT)
-    runtime_python = _asr_python(cfg)
-    runtime_installed = bool(
-        runtime_python and Path(runtime_python[0]).is_file()
-    )
-    managed = Path(runtime["python"])
-    if runtime["installed"]:
-        runtime_source = "项目管理的运行时"
-    elif runtime_installed:
-        runtime_source = "外部/现有环境"
-    else:
-        runtime_source = "未安装"
-
-    configured_model = str(
-        (cfg.get("asr") or {}).get("model_path") or ""
-    ).strip()
-    model_path = Path(configured_model) if configured_model else (
-        ROOT / "data" / "models" / "iic--SenseVoiceSmall"
-    )
+    runtime = asr_runtime_info(ROOT, cfg)
+    source_labels = {
+        "managed": "项目管理的运行时",
+        "external": "外部/现有环境",
+        "none": "未安装",
+    }
+    runtime_source = source_labels.get(runtime["source"], "未安装")
+    model_path = asr_model_path(ROOT, cfg)
     model = asr_model_status(model_path)
     gpus = detect_nvidia_gpus()
 
     print("显卡：", "；".join(gpus) if gpus else "未检测到 NVIDIA 显卡")
     print("ASR 运行时：", runtime_source)
-    print("  类型：", runtime["flavor"] or ("外部" if runtime_installed else "未知"))
-    print("  Python：", runtime_python[0] if runtime_python else "未找到")
-    if managed.is_file():
-        print("  项目内：", managed)
+    print("  类型：", runtime["flavor"] or ("外部" if runtime["external"] else "未知"))
+    print("  Python：", runtime["python"])
     print("ASR 模型：", "已安装" if model["installed"] else "未安装")
     print("  位置：", model["path"])
     if model["installed"]:
         print("  大小：", _format_size(model["size_bytes"]))
-    if not runtime_installed:
+    if not runtime["installed"]:
         print("提示：运行 python tools/asr_setup.py install 安装运行时")
     if not model["installed"]:
         print("提示：运行 python tools/asr_setup.py download-model 下载模型")
@@ -124,16 +121,14 @@ def cmd_install(args) -> int:
 
 
 def cmd_download_model(args) -> int:
-    cfg = _read_config()
-    python = _asr_python(cfg)
-    if not python:
-        raise AsrSetupError("找不到 ASR Python，请先安装运行时")
     print("下载 ASR 模型（约 897MB）……")
     model_path = download_asr_model(
         ROOT,
-        python=python,
         model_id=args.model,
+        on_file=_on_model_file,
+        on_stats=_print_stats,
     )
+    print()
     update_config_asr_paths(
         ROOT / "config.json",
         model_path=model_path,

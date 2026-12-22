@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -74,6 +75,7 @@ def test_install_asr_runtime_creates_venv_and_writes_state(tmp_path):
     state = json.loads((root / "data" / "runtime" / "asr.json").read_text("utf-8"))
     assert state["flavor"] == "cuda"
     assert state["python"] == "data/asr-venv/Scripts/python.exe"
+    assert len(state["requirements_hash"]) == 64
     commands = [" ".join(cmd) for cmd, _ in runner.calls]
     assert any("requirements-asr-cuda.txt" in cmd for cmd in commands)
     assert any(asr_setup.PIP_INDEX in cmd for cmd in commands)
@@ -90,6 +92,29 @@ def test_install_asr_runtime_cpu_uses_cpu_requirements(tmp_path):
     )
     commands = [" ".join(cmd) for cmd, _ in runner.calls]
     assert any("requirements-asr-cpu.txt" in cmd for cmd in commands)
+
+
+def test_install_vc_runtime_copies_bundled_dlls(tmp_path):
+    if asr_setup.os.name != "nt":
+        pytest.skip("Windows only")
+    torch_lib = (
+        tmp_path
+        / "data"
+        / "asr-venv"
+        / "Lib"
+        / "site-packages"
+        / "torch"
+        / "lib"
+    )
+    torch_lib.mkdir(parents=True)
+    src = tmp_path / "assets" / "vc_runtime"
+    src.mkdir(parents=True)
+    for name in asr_setup.VC_RUNTIME_DLLS:
+        (src / name).write_bytes(b"dll-" + name.encode())
+    venv = tmp_path / "data" / "asr-venv"
+    assert asr_setup.install_vc_runtime(tmp_path, venv) == 3
+    assert (torch_lib / "msvcp140.dll").read_bytes() == b"dll-msvcp140.dll"
+    assert asr_setup.install_vc_runtime(tmp_path, venv) == 0
 
 
 def test_install_asr_runtime_can_stream_pip_output(tmp_path):
@@ -156,6 +181,55 @@ def test_asr_install_state_managed(tmp_path):
     assert state["needs_install"] is False
 
 
+def test_asr_paths_ignore_stale_external_defaults(tmp_path):
+    stale_python = tmp_path / "stale-LiveTranslate" / "python.exe"
+    stale_model = tmp_path / "stale-LiveTranslate" / "model"
+    cfg = {
+        "asr": {
+            "python_path": str(stale_python),
+            "model_path": str(stale_model),
+        }
+    }
+    info = asr_setup.asr_runtime_info(tmp_path, cfg)
+    assert info["installed"] is False
+    assert info["source"] == "none"
+    expected_python = tmp_path / "data" / "asr-venv" / "Scripts" / "python.exe"
+    assert Path(info["python"]) == expected_python
+    model_path = asr_setup.asr_model_path(tmp_path, cfg)
+    assert model_path == tmp_path / "data" / "models" / "iic--SenseVoiceSmall"
+
+
+def test_asr_paths_prefer_local_managed_runtime_and_model(tmp_path):
+    venv_python = tmp_path / "data" / "asr-venv" / "Scripts" / "python.exe"
+    venv_python.parent.mkdir(parents=True)
+    venv_python.write_bytes(b"")
+    runtime = tmp_path / "data" / "runtime"
+    runtime.mkdir(parents=True)
+    (runtime / "asr.json").write_text(
+        json.dumps(
+            {
+                "flavor": "cpu",
+                "python": "data/asr-venv/Scripts/python.exe",
+            }
+        ),
+        encoding="utf-8",
+    )
+    model_dir = tmp_path / "data" / "models" / "iic--SenseVoiceSmall"
+    model_dir.mkdir(parents=True)
+    (model_dir / "model.pt").write_bytes(b"weights")
+    cfg = {
+        "asr": {
+            "python_path": str(tmp_path / "stale-LiveTranslate" / "python.exe"),
+            "model_path": str(tmp_path / "stale-LiveTranslate" / "model"),
+        }
+    }
+    info = asr_setup.asr_runtime_info(tmp_path, cfg)
+    assert info["source"] == "managed"
+    assert info["python"] == str(venv_python)
+    assert info["flavor"] == "cpu"
+    assert asr_setup.asr_model_path(tmp_path, cfg) == model_dir
+
+
 def test_runtime_status_reads_state(tmp_path):
     runtime = tmp_path / "data" / "runtime"
     runtime.mkdir(parents=True)
@@ -215,6 +289,119 @@ def test_download_asr_model_creates_snapshot(tmp_path):
     status = asr_setup.asr_model_status(model_path)
     assert status["installed"] is True
     assert status["size_bytes"] == 7
+
+
+def test_download_asr_model_direct_files_without_asr_python(tmp_path):
+    contents = {"config.yaml": b"conf", "model.pt": b"weights"}
+    files = [
+        {
+            "path": name,
+            "size": len(content),
+            "sha256": hashlib.sha256(content).hexdigest(),
+        }
+        for name, content in contents.items()
+    ]
+    calls = []
+
+    def downloader(url, dest, **kwargs):
+        calls.append((url, dest, kwargs))
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(contents[dest.name])
+        return dest
+
+    model_path = asr_setup.download_asr_model(
+        tmp_path,
+        file_lister=lambda model_id: files,
+        file_downloader=downloader,
+    )
+
+    assert model_path == tmp_path / "data" / "models" / "iic--SenseVoiceSmall"
+    assert len(calls) == 2
+    assert "iic/SenseVoiceSmall/repo" in calls[0][0]
+    assert "FilePath=config.yaml" in calls[0][0]
+    assert "FilePath=model.pt" in calls[1][0]
+    assert calls[1][2]["expected_size"] == 7
+    assert calls[1][2]["expected_sha256"] == files[1]["sha256"]
+    status = asr_setup.asr_model_status(model_path)
+    assert status["installed"] is True
+    assert status["size_bytes"] == 11
+
+
+def test_download_asr_model_skips_existing_verified_files(tmp_path):
+    model_dir = tmp_path / "data" / "models" / "iic--SenseVoiceSmall"
+    model_dir.mkdir(parents=True)
+    content = b"weights"
+    (model_dir / "model.pt").write_bytes(content)
+    files = [
+        {
+            "path": "model.pt",
+            "size": len(content),
+            "sha256": hashlib.sha256(content).hexdigest(),
+        }
+    ]
+    seen = []
+    model_path = asr_setup.download_asr_model(
+        tmp_path,
+        file_lister=lambda _model_id: files,
+        file_downloader=lambda *a, **k: (_ for _ in ()).throw(
+            AssertionError("不应重新下载")
+        ),
+        on_file=lambda path, skipped: seen.append((path, skipped)),
+    )
+    assert model_path == model_dir
+    assert seen == [("model.pt", True)]
+
+
+def test_download_http_file_verifies_sha_and_replaces(monkeypatch, tmp_path):
+    payload = b"model-bytes" * 100
+    seen_requests = []
+
+    class Response:
+        status = 200
+        headers = {"Content-Length": str(len(payload))}
+
+        def __init__(self):
+            self._data = payload
+            self._offset = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self, size):
+            chunk = self._data[self._offset : self._offset + size]
+            self._offset += len(chunk)
+            return chunk
+
+    class Opener:
+        def open(self, request, timeout=None):
+            seen_requests.append(request)
+            return Response()
+
+    monkeypatch.setattr(asr_setup, "_DIRECT_OPENER", Opener())
+    stats = []
+    dest = tmp_path / "file.bin"
+    result = asr_setup._download_http_file(
+        "https://modelscope.cn/example",
+        dest,
+        expected_size=len(payload),
+        expected_sha256=hashlib.sha256(payload).hexdigest(),
+        on_stats=lambda *args: stats.append(args),
+    )
+    assert result == dest
+    assert dest.read_bytes() == payload
+    assert seen_requests
+    assert stats
+    with pytest.raises(asr_setup.AsrSetupError):
+        asr_setup._download_http_file(
+            "https://modelscope.cn/example",
+            tmp_path / "bad.bin",
+            expected_size=len(payload),
+            expected_sha256="0" * 64,
+        )
+    assert not (tmp_path / "bad.bin").exists()
 
 
 def test_update_config_asr_paths(tmp_path):

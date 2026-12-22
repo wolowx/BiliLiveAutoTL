@@ -1,6 +1,6 @@
 {
-  "room_id": 24481463,
-  "room_url": "https://live.bilibili.com/24481463",
+  "room_id": 21399689,
+  "room_url": "https://live.bilibili.com/21399689",
   "poll_interval_seconds": 20,
   "max_wait_for_live_seconds": 86400,
   "offline_exit_seconds": 600,
@@ -51,12 +51,12 @@
     "pre_roll_ms": 200
   },
   "asr": {
-    "python_path": "E:\\LiveTranslate\\.venv\\Scripts\\python.exe",
-    "model_path": "E:\\LiveTranslate\\models\\modelscope\\models\\iic--SenseVoiceSmall",
+    "python_path": "",
+    "model_path": "",
     "device": "cuda:0",
     "language": "ja",
     "language_filter": true,
-    "startup_timeout_seconds": 120
+    "startup_timeout_seconds": 300
   },
   "translation": {
     "model_profile": "deepseek",
