@@ -145,6 +145,83 @@ def test_install_ffmpeg_rejects_version_mismatch(tmp_path):
             verify=lambda _path: "ffmpeg version 9.0.2-essentials_build",
         )
     assert managed_ffmpeg(runtime) is None
+    assert not (runtime / "ffmpeg" / "9.1.0").exists()
+
+
+def _install_version(tmp_path, runtime, version):
+    source = tmp_path / f"ffmpeg-{version}.exe"
+    source.write_bytes(f"ffmpeg-{version}".encode("utf-8"))
+    return install_ffmpeg(
+        source,
+        version,
+        runtime,
+        verify=lambda _path, value=version: f"ffmpeg version {value}",
+    )
+
+
+def test_install_ffmpeg_keeps_only_previous_version(tmp_path):
+    runtime = tmp_path / "runtime"
+    _install_version(tmp_path, runtime, "9.0.2")
+    _install_version(tmp_path, runtime, "9.1.0")
+    current = json.loads(
+        (runtime / "current.json").read_text(encoding="utf-8")
+    )
+    assert current["version"] == "9.1.0"
+    assert current["previous"]["version"] == "9.0.2"
+    assert current["previous"]["path"] == "ffmpeg/9.0.2/ffmpeg.exe"
+    assert (runtime / "ffmpeg" / "9.0.2" / "ffmpeg.exe").is_file()
+
+    _install_version(tmp_path, runtime, "9.2.0")
+    current = json.loads(
+        (runtime / "current.json").read_text(encoding="utf-8")
+    )
+    assert current["version"] == "9.2.0"
+    assert current["previous"]["version"] == "9.1.0"
+    assert (runtime / "ffmpeg" / "9.2.0" / "ffmpeg.exe").is_file()
+    assert (runtime / "ffmpeg" / "9.1.0" / "ffmpeg.exe").is_file()
+    assert not (runtime / "ffmpeg" / "9.0.2").exists()
+    assert managed_ffmpeg(runtime) == str(
+        (runtime / "ffmpeg" / "9.2.0" / "ffmpeg.exe").resolve()
+    )
+
+
+def test_managed_ffmpeg_falls_back_to_previous_when_current_missing(
+    tmp_path,
+):
+    runtime = tmp_path / "runtime"
+    _install_version(tmp_path, runtime, "9.0.2")
+    _install_version(tmp_path, runtime, "9.1.0")
+    current_exe = runtime / "ffmpeg" / "9.1.0" / "ffmpeg.exe"
+    current_exe.unlink()
+
+    fallback = runtime / "ffmpeg" / "9.0.2" / "ffmpeg.exe"
+    assert managed_ffmpeg(runtime) == str(fallback.resolve())
+
+
+def test_failed_ffmpeg_update_keeps_current_and_backup(tmp_path):
+    runtime = tmp_path / "runtime"
+    _install_version(tmp_path, runtime, "9.0.2")
+    _install_version(tmp_path, runtime, "9.1.0")
+    bad_source = tmp_path / "bad.exe"
+    bad_source.write_bytes(b"bad")
+
+    with pytest.raises(ComponentError):
+        install_ffmpeg(
+            bad_source,
+            "9.2.0",
+            runtime,
+            verify=lambda _path: "ffmpeg version 9.1.0",
+        )
+
+    current = json.loads(
+        (runtime / "current.json").read_text(encoding="utf-8")
+    )
+    assert current["version"] == "9.1.0"
+    assert current["previous"]["version"] == "9.0.2"
+    assert not (runtime / "ffmpeg" / "9.2.0").exists()
+    assert managed_ffmpeg(runtime) == str(
+        (runtime / "ffmpeg" / "9.1.0" / "ffmpeg.exe").resolve()
+    )
 
 
 def test_managed_ffmpeg_returns_none_when_missing(tmp_path):

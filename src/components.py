@@ -447,6 +447,86 @@ def download_to_file(
     raise ComponentError(f"下载失败: {last_error}")
 
 
+def _read_current_record(root: Path) -> dict | None:
+    path = root / "current.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _resolve_record_path(root: Path, record) -> str | None:
+    if not isinstance(record, dict):
+        return None
+    value = record.get("path")
+    if not isinstance(value, str) or not value:
+        return None
+    path = Path(value)
+    if not path.is_absolute():
+        path = root / path
+    if path.is_file():
+        return str(path.resolve())
+    return None
+
+
+def _relative_record(root: Path, record: dict, version: str) -> dict | None:
+    resolved = _resolve_record_path(root, record)
+    if not resolved:
+        return None
+    relative = record.get("path")
+    try:
+        relative = Path(resolved).relative_to(root.resolve()).as_posix()
+    except ValueError:
+        if not isinstance(relative, str) or not relative:
+            return None
+    result = {"version": version, "path": relative}
+    if record.get("installed_at"):
+        result["installed_at"] = str(record["installed_at"])
+    return result
+
+
+def _previous_record_for_install(
+    root: Path, existing: dict | None, new_version: str
+) -> dict | None:
+    """计算升级后要保留的唯一旧版本记录。"""
+    if not isinstance(existing, dict):
+        return None
+    old_version = str(existing.get("version") or "").strip()
+    if old_version and old_version != new_version:
+        previous = _relative_record(root, existing, old_version)
+        if previous is not None:
+            return previous
+    # 重新安装同一版本时沿用原来的备用版本。
+    old_previous = existing.get("previous")
+    if isinstance(old_previous, dict):
+        version = str(old_previous.get("version") or "").strip()
+        if version and version != new_version:
+            return _relative_record(root, old_previous, version)
+    return None
+
+
+def _prune_ffmpeg_versions(root: Path, keep: set[str]) -> None:
+    """只保留当前版本和上一个版本，删除更早的托管版本目录。"""
+    base = root / "ffmpeg"
+    try:
+        entries = list(base.iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        if entry.name in keep:
+            continue
+        if not _VERSION_RE.fullmatch(entry.name):
+            continue
+        try:
+            if entry.is_dir():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+        except OSError as exc:
+            log.warning("清理旧版 ffmpeg 失败 %s: %s", entry, exc)
+
+
 def install_ffmpeg(
     source: Path,
     version: str,
@@ -454,7 +534,11 @@ def install_ffmpeg(
     *,
     verify=None,
 ) -> Path:
-    """把下载好的 ffmpeg 放进 data/runtime/ffmpeg/<version>/ 并切换 current。"""
+    """把下载好的 ffmpeg 放进 data/runtime/ffmpeg/<version>/ 并切换 current。
+
+    更新成功时保留被替换的上一个版本作为备用，只保留这一个旧版本。
+    下载或安装校验失败时不修改 current.json，继续使用当前版本。
+    """
     source = Path(source)
     if not source.is_file():
         raise ComponentError(f"找不到 ffmpeg 文件: {source}")
@@ -462,6 +546,9 @@ def install_ffmpeg(
     version_tuple = parse_version(version)
     canonical = ".".join(str(part) for part in version_tuple)
     root = Path(runtime_root or DEFAULT_RUNTIME_ROOT)
+    existing = _read_current_record(root)
+    previous = _previous_record_for_install(root, existing, canonical)
+
     target_dir = root / "ffmpeg" / canonical
     target = target_dir / "ffmpeg.exe"
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -475,9 +562,17 @@ def install_ffmpeg(
             reported_tuple = parse_version(reported)
         except Exception as exc:
             temp.unlink(missing_ok=True)
+            try:
+                target_dir.rmdir()
+            except OSError:
+                pass
             raise ComponentError(f"ffmpeg 校验失败: {exc}") from exc
         if reported_tuple[: len(version_tuple)] != version_tuple:
             temp.unlink(missing_ok=True)
+            try:
+                target_dir.rmdir()
+            except OSError:
+                pass
             raise ComponentError(
                 f"ffmpeg 版本不符：期望 {canonical}，实际 {reported}"
             )
@@ -490,6 +585,8 @@ def install_ffmpeg(
         "path": relative,
         "installed_at": datetime.now().isoformat(timespec="seconds"),
     }
+    if previous is not None:
+        current["previous"] = previous
     current_path = root / "current.json"
     temp_current = root / "current.json.part"
     temp_current.write_text(
@@ -497,26 +594,24 @@ def install_ffmpeg(
         encoding="utf-8",
     )
     temp_current.replace(current_path)
+    keep = {canonical}
+    if previous is not None:
+        keep.add(str(previous["version"]))
+    _prune_ffmpeg_versions(root, keep)
     log.info("ffmpeg 已安装：%s", target)
     return target
 
 
 def managed_ffmpeg(runtime_root: Path | None = None) -> str | None:
-    """返回 data/runtime/current.json 指向的 ffmpeg；没有或失效返回 None。"""
+    """返回当前 ffmpeg；当前版本文件失效时回退到保留的上一个版本。"""
     root = Path(runtime_root or DEFAULT_RUNTIME_ROOT)
-    current_path = root / "current.json"
-    try:
-        data = json.loads(current_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    data = _read_current_record(root)
+    if data is None:
         return None
-    if not isinstance(data, dict):
-        return None
-    value = data.get("path")
-    if not isinstance(value, str) or not value:
-        return None
-    path = Path(value)
-    if not path.is_absolute():
-        path = root / path
-    if path.is_file():
-        return str(path.resolve())
+    current = _resolve_record_path(root, data)
+    if current:
+        return current
+    previous = data.get("previous")
+    if isinstance(previous, dict):
+        return _resolve_record_path(root, previous)
     return None

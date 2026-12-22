@@ -233,6 +233,140 @@ def test_components_status_has_scrollbar(tmp_path):
         root.destroy()
 
 
+def test_ffmpeg_check_update_prompts_and_runs_install(monkeypatch, tmp_path):
+    prepare(tmp_path)
+    shutil.copy(ROOT / "config.example.json", tmp_path / "config.json")
+    manifest = {
+        "version": 1,
+        "ffmpeg": {
+            "latest": "9.1.0",
+            "released": "2026-12-20",
+            "url": "https://example.com/ffmpeg.exe",
+            "mirror": "https://mirror.example/ffmpeg.exe",
+            "sha256": "a" * 64,
+            "size": 2 * 1024 * 1024,
+        },
+    }
+    (tmp_path / "components.json").write_text(
+        json.dumps(manifest, ensure_ascii=False), encoding="utf-8"
+    )
+    monkeypatch.setattr(gui_mod, "resolve_ffmpeg", lambda cfg: "ffmpeg.exe")
+    monkeypatch.setattr(
+        gui_mod, "ffmpeg_version", lambda path: "ffmpeg version 9.0.2"
+    )
+    asked = []
+    monkeypatch.setattr(
+        gui_mod.messagebox,
+        "askyesno",
+        lambda title, message, **kwargs: asked.append(
+            (title, message, kwargs)
+        )
+        or True,
+    )
+    monkeypatch.setattr(
+        gui_mod.messagebox, "showinfo", lambda *args, **kwargs: None
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        started = []
+        monkeypatch.setattr(
+            app,
+            "_run_component_cli",
+            lambda script, *args, **kwargs: started.append(
+                (script, args, kwargs)
+            ),
+        )
+        app._check_ffmpeg()
+        assert asked
+        assert "9.1.0" in asked[0][1]
+        assert "是否自动下载并安装" in asked[0][1]
+        assert started
+        script, args, kwargs = started[0]
+        assert script == "components.py"
+        assert list(args) == [
+            "install",
+            "--url",
+            "https://example.com/ffmpeg.exe",
+            "--version",
+            "9.1.0",
+            "--mirror",
+            "https://mirror.example/ffmpeg.exe",
+            "--sha256",
+            "a" * 64,
+            "--size",
+            str(2 * 1024 * 1024),
+        ]
+        assert callable(kwargs["on_done"])
+    finally:
+        root.destroy()
+
+
+def test_ffmpeg_check_update_cancel_and_missing_url(monkeypatch, tmp_path):
+    prepare(tmp_path)
+    shutil.copy(ROOT / "config.example.json", tmp_path / "config.json")
+    manifest = {
+        "version": 1,
+        "ffmpeg": {
+            "latest": "9.1.0",
+            "url": "https://example.com/ffmpeg.exe",
+        },
+    }
+    (tmp_path / "components.json").write_text(
+        json.dumps(manifest, ensure_ascii=False), encoding="utf-8"
+    )
+    monkeypatch.setattr(gui_mod, "resolve_ffmpeg", lambda cfg: "ffmpeg.exe")
+    monkeypatch.setattr(
+        gui_mod, "ffmpeg_version", lambda path: "ffmpeg version 9.0.2"
+    )
+    infos = []
+    monkeypatch.setattr(
+        gui_mod.messagebox,
+        "showinfo",
+        lambda title, message, **kwargs: infos.append(message),
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        started = []
+        monkeypatch.setattr(
+            app,
+            "_run_component_cli",
+            lambda *args, **kwargs: started.append((args, kwargs)),
+        )
+        monkeypatch.setattr(
+            gui_mod.messagebox, "askyesno", lambda *args, **kwargs: False
+        )
+        app._check_ffmpeg()
+        assert started == []
+
+        manifest["ffmpeg"]["url"] = ""
+        (tmp_path / "components.json").write_text(
+            json.dumps(manifest, ensure_ascii=False), encoding="utf-8"
+        )
+        app._check_ffmpeg()
+        assert started == []
+        assert any("没有下载地址" in message for message in infos)
+
+        manifest["ffmpeg"].update(latest="9.0.2", url="https://example.com/ffmpeg.exe")
+        (tmp_path / "components.json").write_text(
+            json.dumps(manifest, ensure_ascii=False), encoding="utf-8"
+        )
+        app._check_ffmpeg()
+        assert started == []
+        assert any("已是最新" in message for message in infos)
+    finally:
+        root.destroy()
+
+
 def test_install_asr_skips_existing_external_environment(
     monkeypatch, tmp_path
 ):

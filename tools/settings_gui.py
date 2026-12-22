@@ -1449,7 +1449,9 @@ class SettingsApp(ttk.Frame):
         ).grid(row=0, column=0, sticky="w")
         _hint_label(
             ffmpeg_frame,
-            "检查只提示，不会自动更新。下载地址在 components.json 里配置。",
+            "发现新版本会提示，确认后自动下载并安装。"
+            "更新成功后保留上一个版本作为备用，下载或安装失败继续使用当前版本。"
+            "下载地址在 components.json 里配置。",
         ).grid(row=1, column=0, sticky="ew", pady=(6, 0))
 
         asr_frame = ttk.LabelFrame(
@@ -1675,17 +1677,77 @@ class SettingsApp(ttk.Frame):
         except Exception as exc:
             messagebox.showerror("检查失败", str(exc), parent=self)
             return
-        if result["update_available"]:
-            message = (
+        if not result["update_available"]:
+            messagebox.showinfo(
+                "ffmpeg 更新",
+                f"当前已是最新：{result['latest']}",
+                parent=self,
+            )
+            return
+        url = str(result.get("url") or "").strip()
+        mirror = str(result.get("mirror") or "").strip()
+        primary = url or mirror
+        if not primary:
+            messagebox.showinfo(
+                "ffmpeg 更新",
                 f"当前：{result['current'] or '未知'}\n"
                 f"最新：{result['latest']}\n\n"
-                "有可用更新。"
+                "发现新版本，但 components.json 里还没有下载地址，无法自动更新。",
+                parent=self,
             )
-            if not result["url"] and not result["mirror"]:
-                message += "\n\ncomponents.json 里还没有下载地址。"
-        else:
-            message = f"当前已是最新：{result['latest']}"
-        messagebox.showinfo("ffmpeg 更新", message, parent=self)
+            return
+        size = int(result.get("size") or 0)
+        size_text = (
+            f"\n大小：约 {size / (1024 * 1024):.1f} MB" if size > 0 else ""
+        )
+        message = (
+            f"当前：{result['current'] or '未知'}\n"
+            f"最新：{result['latest']}{size_text}\n\n"
+            "发现新版本，是否自动下载并安装？\n"
+            "更新成功后会保留当前版本作为备用，"
+            "下载或安装失败会继续使用当前版本。"
+        )
+        if not messagebox.askyesno(
+            "发现 ffmpeg 新版本",
+            message,
+            parent=self,
+            default=messagebox.NO,
+        ):
+            return
+        args = ["install", "--url", primary, "--version", result["latest"]]
+        if url and mirror and mirror != url:
+            args.extend(["--mirror", mirror])
+        sha256 = str(result.get("sha256") or "").strip()
+        if sha256:
+            args.extend(["--sha256", sha256])
+        if size > 0:
+            args.extend(["--size", str(size)])
+        self._run_component_cli(
+            "components.py",
+            *args,
+            on_done=self._ffmpeg_update_done,
+            message=(
+                "已在新窗口开始下载并安装新版本 ffmpeg，"
+                "失败时会继续使用当前版本。"
+            ),
+        )
+
+    def _ffmpeg_update_done(self, code: int) -> None:
+        try:
+            self._refresh_components()
+        except Exception:
+            pass
+        if code == 0:
+            self.status.configure(
+                text="ffmpeg 更新完成，新版本将在下次启动机器人时生效"
+            )
+            return
+        self.status.configure(text="ffmpeg 更新失败，已继续使用当前版本")
+        messagebox.showwarning(
+            "ffmpeg 更新失败",
+            "下载或安装失败，已继续使用当前版本。请查看命令窗口中的错误信息。",
+            parent=self,
+        )
 
     # ---------------------------------------------------------------- 检查更新
     def check_updates(self) -> None:
