@@ -48,7 +48,7 @@ from src.audio_profile import (  # noqa: E402
 )
 from src.components import (  # noqa: E402
     check_ffmpeg_update,
-    load_manifest,
+    load_manifest_merged,
     managed_ffmpeg,
 )
 from src.config import DEFAULTS  # noqa: E402
@@ -1449,9 +1449,9 @@ class SettingsApp(ttk.Frame):
         ).grid(row=0, column=0, sticky="w")
         _hint_label(
             ffmpeg_frame,
-            "发现新版本会提示，确认后自动下载并安装。"
-            "更新成功后保留上一个版本作为备用，下载或安装失败继续使用当前版本。"
-            "下载地址在 components.json 里配置。",
+            "默认从 gyan.dev 最新稳定版检查并下载。发现新版本会提示，"
+            "确认后自动下载并安装。更新成功后保留上一个版本作为备用，"
+            "下载或安装失败继续使用当前版本。可在 components.json 里修改下载源。",
         ).grid(row=1, column=0, sticky="ew", pady=(6, 0))
 
         asr_frame = ttk.LabelFrame(
@@ -1670,7 +1670,9 @@ class SettingsApp(ttk.Frame):
         if not manifest_path.is_file():
             manifest_path = ROOT / "components.example.json"
         try:
-            manifest = load_manifest(manifest_path)
+            manifest = load_manifest_merged(
+                manifest_path, ROOT / "components.example.json"
+            )
             path = resolve_ffmpeg(cfg)
             current = ffmpeg_version(path)
             result = check_ffmpeg_update(current, manifest)
@@ -1722,6 +1724,9 @@ class SettingsApp(ttk.Frame):
             args.extend(["--sha256", sha256])
         if size > 0:
             args.extend(["--size", str(size)])
+        archive = str(result.get("archive") or "").strip().lower()
+        if archive:
+            args.extend(["--archive", archive])
         self._run_component_cli(
             "components.py",
             *args,

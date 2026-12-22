@@ -69,6 +69,11 @@ def test_ffmpeg_cli_passes_mirror_and_parallel(monkeypatch):
     monkeypatch.setattr(components_cli, "download_to_file", fake_download)
     monkeypatch.setattr(
         components_cli,
+        "extract_ffmpeg_executable",
+        lambda archive, dest: dest.write_bytes(b"x") or dest,
+    )
+    monkeypatch.setattr(
+        components_cli,
         "install_ffmpeg",
         lambda *args, **kwargs: Path("ffmpeg.exe"),
     )

@@ -1,13 +1,16 @@
 {
   "version": 1,
   "ffmpeg": {
-    "latest": "9.0.2",
-    "released": "2026-12-05",
-    "url": "",
-    "mirror": "",
-    "sha256": "",
-    "size": 0,
-    "note": "优先使用 imageio-ffmpeg 自带的 ffmpeg；如需单独版本，在设置窗口组件页检查更新。"
+    "latest": "9.1",
+    "released": "2026-11-20",
+    "url": "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+    "mirror": "https://github.com/GyanD/codexffmpeg/releases/download/{version}/ffmpeg-{version}-essentials_build.zip",
+    "sha256": "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+    "size": 119467219,
+    "version_url": "https://www.gyan.dev/ffmpeg/builds/release-version",
+    "sha256_url": "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip.sha256",
+    "archive": "zip",
+    "note": "稳定来源：gyan.dev release essentials 最新稳定版，自动读取最新版本和校验和；GitHub GyanD/codexffmpeg 作为备用下载源。"
   },
   "python": {
     "latest": "3.12.10",

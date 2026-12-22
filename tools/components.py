@@ -24,9 +24,10 @@ from src.components import (  # noqa: E402
     ComponentError,
     check_ffmpeg_update,
     download_to_file,
+    extract_ffmpeg_executable,
     format_download_stats,
     install_ffmpeg,
-    load_manifest,
+    load_manifest_merged,
     managed_ffmpeg,
 )
 
@@ -68,7 +69,9 @@ def _current_ffmpeg(cfg: dict) -> tuple[str, str]:
 def cmd_check(args) -> int:
     cfg = _read_config()
     path, current = _current_ffmpeg(cfg)
-    manifest = load_manifest(_manifest_path(args.manifest))
+    manifest = load_manifest_merged(
+        _manifest_path(args.manifest), ROOT / "components.example.json"
+    )
     status = check_ffmpeg_update(current, manifest)
 
     print(f"当前 ffmpeg：{path or '未找到'}")
@@ -93,11 +96,33 @@ def cmd_adopt(args) -> int:
     return 0
 
 
+def _detect_archive(args) -> str:
+    archive = str(getattr(args, "archive", "") or "").strip().lower()
+    if archive:
+        return archive
+    urls = [str(getattr(args, "url", "") or "")]
+    urls.extend(
+        str(item)
+        for item in (getattr(args, "mirror", None) or [])
+        if item
+    )
+    for url in urls:
+        path = url.split("?", 1)[0].lower()
+        if path.endswith(".zip"):
+            return "zip"
+    return ""
+
+
 def cmd_install(args) -> int:
     dest_dir = ROOT / "data" / "runtime" / "download"
     dest_dir.mkdir(parents=True, exist_ok=True)
+    archive = _detect_archive(args)
+    if archive and archive != "zip":
+        raise ComponentError(f"不支持的 ffmpeg 压缩包格式: {archive}")
     with tempfile.TemporaryDirectory(dir=dest_dir) as temp_dir:
-        dest = Path(temp_dir) / "ffmpeg.exe"
+        dest = Path(temp_dir) / (
+            "ffmpeg.zip" if archive == "zip" else "ffmpeg.exe"
+        )
         download_to_file(
             args.url,
             dest,
@@ -109,8 +134,13 @@ def cmd_install(args) -> int:
             on_stats=_print_stats,
         )
         print()
+        if archive == "zip":
+            exe = Path(temp_dir) / "ffmpeg.exe"
+            extract_ffmpeg_executable(dest, exe)
+        else:
+            exe = dest
         target = install_ffmpeg(
-            dest,
+            exe,
             args.version,
             verify=ffmpeg_version,
         )
@@ -160,6 +190,7 @@ def main() -> int:
     install.add_argument("--version", required=True)
     install.add_argument("--sha256", default="")
     install.add_argument("--size", type=int, default=0)
+    install.add_argument("--archive", default="")
     install.set_defaults(func=cmd_install)
 
     models = sub.add_parser("models", help="列出本地翻译模型清单")

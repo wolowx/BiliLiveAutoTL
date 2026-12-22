@@ -14,6 +14,7 @@ import re
 import shutil
 import threading
 import time
+import zipfile
 from datetime import datetime
 from pathlib import Path
 
@@ -68,9 +69,15 @@ def validate_manifest(data: dict) -> dict:
         raise ComponentError("组件清单缺少 ffmpeg.latest")
     parse_version(latest)
 
-    for key in ("url", "mirror"):
+    for key in ("url", "mirror", "version_url", "sha256_url"):
         if key in ffmpeg:
             ffmpeg[key] = _check_url(ffmpeg[key], f"ffmpeg.{key}")
+
+    archive = str(ffmpeg.get("archive") or "").strip().lower()
+    if archive and archive != "zip":
+        raise ComponentError("ffmpeg.archive 只支持 zip")
+    if archive:
+        ffmpeg["archive"] = archive
 
     sha256 = str(ffmpeg.get("sha256") or "").strip()
     if sha256 and not _SHA256_RE.match(sha256):
@@ -117,9 +124,108 @@ def load_manifest(path: Path) -> dict:
     return validate_manifest(raw)
 
 
-def check_ffmpeg_update(current_version: str, manifest: dict) -> dict:
+def load_manifest_merged(path: Path, fallback_path: Path | None = None) -> dict:
+    """读取组件清单；旧版清单缺少 ffmpeg 下载源时用模板补齐。"""
+    data = load_manifest(path)
+    if fallback_path is None:
+        return data
+    fallback = Path(fallback_path)
+    try:
+        if Path(path).resolve() == fallback.resolve() or not fallback.is_file():
+            return data
+    except OSError:
+        if not fallback.is_file():
+            return data
+    try:
+        defaults = load_manifest(fallback)
+    except ComponentError:
+        return data
+    ffmpeg = data.get("ffmpeg")
+    base = defaults.get("ffmpeg")
+    if isinstance(ffmpeg, dict) and isinstance(base, dict):
+        has_source = any(
+            str(ffmpeg.get(key) or "").strip()
+            for key in ("url", "mirror", "version_url")
+        )
+        if not has_source:
+            for key, value in base.items():
+                if key not in ffmpeg or ffmpeg[key] in (None, "", 0):
+                    ffmpeg[key] = value
+    return validate_manifest(data)
+
+
+def _extract_latest_version(text: str) -> str:
+    match = _VERSION_RE.search(str(text or ""))
+    if match is None:
+        raise ComponentError(f"无法识别 ffmpeg 最新版本: {text!r}")
+    return match.group(1)
+
+
+def _extract_sha256(text: str) -> str:
+    match = re.search(r"[0-9a-fA-F]{64}", str(text or ""))
+    if match is None:
+        raise ComponentError("无法识别 ffmpeg 校验和")
+    return match.group(0).lower()
+
+
+def _format_download_url(template: str, version: str) -> str:
+    return (
+        str(template or "")
+        .strip()
+        .replace("{version}", version)
+        .replace("{latest}", version)
+    )
+
+
+def check_ffmpeg_update(
+    current_version: str,
+    manifest: dict,
+    *,
+    client: httpx.Client | None = None,
+    timeout: float = 10.0,
+) -> dict:
     ffmpeg = manifest["ffmpeg"]
-    latest = str(ffmpeg["latest"])
+    manifest_latest = str(ffmpeg["latest"]).strip()
+    latest = manifest_latest
+    released = str(ffmpeg.get("released") or "")
+    url = str(ffmpeg.get("url") or "")
+    mirror_template = str(ffmpeg.get("mirror") or "")
+    sha256 = str(ffmpeg.get("sha256") or "").strip()
+    size = int(ffmpeg.get("size") or 0)
+    archive = str(ffmpeg.get("archive") or "").strip().lower()
+    version_url = str(ffmpeg.get("version_url") or "").strip()
+    sha256_url = str(ffmpeg.get("sha256_url") or "").strip()
+
+    if version_url or sha256_url:
+        own_client = client is None
+        if own_client:
+            client = httpx.Client(
+                timeout=httpx.Timeout(
+                    timeout, connect=min(5.0, timeout)
+                ),
+                follow_redirects=True,
+                trust_env=False,
+            )
+        try:
+            if version_url:
+                response = client.get(version_url)
+                response.raise_for_status()
+                latest = _extract_latest_version(response.text)
+            if latest != manifest_latest:
+                released = ""
+                size = 0
+            if sha256_url:
+                response = client.get(sha256_url)
+                response.raise_for_status()
+                sha256 = _extract_sha256(response.text)
+            elif latest != manifest_latest:
+                sha256 = ""
+        except httpx.HTTPError as exc:
+            raise ComponentError(f"获取 ffmpeg 最新版本失败: {exc}") from exc
+        finally:
+            if own_client:
+                client.close()
+
     current = str(current_version or "").strip()
     if current:
         try:
@@ -132,11 +238,12 @@ def check_ffmpeg_update(current_version: str, manifest: dict) -> dict:
         "current": current,
         "latest": latest,
         "update_available": update_available,
-        "released": str(ffmpeg.get("released") or ""),
-        "url": str(ffmpeg.get("url") or ""),
-        "mirror": str(ffmpeg.get("mirror") or ""),
-        "sha256": str(ffmpeg.get("sha256") or ""),
-        "size": int(ffmpeg.get("size") or 0),
+        "released": released,
+        "url": url,
+        "mirror": _format_download_url(mirror_template, latest),
+        "sha256": sha256,
+        "size": size,
+        "archive": archive,
     }
 
 
@@ -445,6 +552,50 @@ def download_to_file(
             client.close()
 
     raise ComponentError(f"下载失败: {last_error}")
+
+
+def extract_ffmpeg_executable(archive: Path, dest: Path) -> Path:
+    """从 zip 包里取出 bin/ffmpeg.exe 写到 dest。"""
+    archive = Path(archive)
+    dest = Path(dest)
+    if not archive.is_file():
+        raise ComponentError(f"找不到压缩包: {archive}")
+    try:
+        with zipfile.ZipFile(archive) as bundle:
+            names = [
+                name
+                for name in bundle.namelist()
+                if not name.endswith("/")
+            ]
+            bin_matches = [
+                name
+                for name in names
+                if name.replace("\\", "/").lower().endswith("/bin/ffmpeg.exe")
+            ]
+            any_matches = [
+                name
+                for name in names
+                if name.replace("\\", "/").lower() == "ffmpeg.exe"
+                or name.replace("\\", "/").lower().endswith("/ffmpeg.exe")
+            ]
+            candidates = bin_matches or any_matches
+            if not candidates:
+                raise ComponentError("压缩包里找不到 ffmpeg.exe")
+            member = min(candidates, key=len)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            temp = dest.with_name(dest.name + ".part")
+            try:
+                with bundle.open(member) as source, temp.open("wb") as target:
+                    shutil.copyfileobj(source, target)
+                temp.replace(dest)
+            except Exception:
+                temp.unlink(missing_ok=True)
+                raise
+    except zipfile.BadZipFile as exc:
+        raise ComponentError(f"ffmpeg 压缩包损坏: {exc}") from exc
+    except OSError as exc:
+        raise ComponentError(f"解压 ffmpeg 失败: {exc}") from exc
+    return dest
 
 
 def _read_current_record(root: Path) -> dict | None:

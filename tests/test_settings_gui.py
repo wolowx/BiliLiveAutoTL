@@ -245,6 +245,7 @@ def test_ffmpeg_check_update_prompts_and_runs_install(monkeypatch, tmp_path):
             "mirror": "https://mirror.example/ffmpeg.exe",
             "sha256": "a" * 64,
             "size": 2 * 1024 * 1024,
+            "archive": "zip",
         },
     }
     (tmp_path / "components.json").write_text(
@@ -300,6 +301,8 @@ def test_ffmpeg_check_update_prompts_and_runs_install(monkeypatch, tmp_path):
             "a" * 64,
             "--size",
             str(2 * 1024 * 1024),
+            "--archive",
+            "zip",
         ]
         assert callable(kwargs["on_done"])
     finally:
@@ -322,6 +325,14 @@ def test_ffmpeg_check_update_cancel_and_missing_url(monkeypatch, tmp_path):
     monkeypatch.setattr(gui_mod, "resolve_ffmpeg", lambda cfg: "ffmpeg.exe")
     monkeypatch.setattr(
         gui_mod, "ffmpeg_version", lambda path: "ffmpeg version 9.0.2"
+    )
+    original_merged = gui_mod.load_manifest_merged
+    monkeypatch.setattr(
+        gui_mod,
+        "load_manifest_merged",
+        lambda path, fallback=None: original_merged(
+            path, tmp_path / "missing-example.json"
+        ),
     )
     infos = []
     monkeypatch.setattr(

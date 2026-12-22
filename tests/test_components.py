@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 import hashlib
 import json
+import zipfile
 
 import httpx
 import pytest
@@ -10,8 +11,10 @@ from src.components import (
     check_ffmpeg_update,
     compare_versions,
     download_to_file,
+    extract_ffmpeg_executable,
     install_ffmpeg,
     load_manifest,
+    load_manifest_merged,
     managed_ffmpeg,
     parse_version,
 )
@@ -111,6 +114,70 @@ def test_check_ffmpeg_update_without_current(tmp_path):
     manifest = load_manifest(write_manifest(tmp_path, manifest_data("9.0.2")))
     status = check_ffmpeg_update("", manifest)
     assert status["update_available"] is True
+
+
+def test_check_ffmpeg_update_uses_live_version_and_sha(tmp_path):
+    data = manifest_data("9.1")
+    data["ffmpeg"].update(
+        {
+            "url": "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+            "mirror": "https://github.com/GyanD/codexffmpeg/releases/download/{version}/ffmpeg-{version}-essentials_build.zip",
+            "sha256": "a" * 64,
+            "size": 123,
+            "version_url": "https://www.gyan.dev/ffmpeg/builds/release-version",
+            "sha256_url": "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip.sha256",
+            "archive": "zip",
+        }
+    )
+    manifest = load_manifest(write_manifest(tmp_path, data))
+    seen = []
+
+    def handler(request):
+        seen.append(str(request.url))
+        if "release-version" in str(request.url):
+            return httpx.Response(200, text="9.2\n")
+        if "sha256" in str(request.url):
+            return httpx.Response(200, text="b" * 64 + "\n")
+        return httpx.Response(404)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    status = check_ffmpeg_update("9.1", manifest, client=client)
+    assert len(seen) == 2
+    assert status["latest"] == "9.2"
+    assert status["update_available"] is True
+    assert status["sha256"] == "b" * 64
+    assert status["size"] == 0
+    assert status["archive"] == "zip"
+    assert status["mirror"] == (
+        "https://github.com/GyanD/codexffmpeg/releases/download/"
+        "9.2/ffmpeg-9.2-essentials_build.zip"
+    )
+
+
+def test_load_manifest_merged_fills_old_ffmpeg_source(tmp_path):
+    old = manifest_data("9.0.2")
+    old["ffmpeg"].update(url="", mirror="", sha256="", size=0)
+    path = write_manifest(tmp_path, old)
+    example = json_files_root() / "components.example.json"
+    merged = load_manifest_merged(path, example)
+    ffmpeg = merged["ffmpeg"]
+    assert ffmpeg["version_url"].startswith("https://www.gyan.dev/")
+    assert ffmpeg["url"].endswith("ffmpeg-release-essentials.zip")
+    assert ffmpeg["mirror"].startswith("https://github.com/GyanD/")
+    assert ffmpeg["archive"] == "zip"
+    assert ffmpeg["sha256"]
+
+
+def test_extract_ffmpeg_executable_from_zip(tmp_path):
+    archive = tmp_path / "ffmpeg.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("ffmpeg-9.1-essentials_build/README.txt", "readme")
+        bundle.writestr(
+            "ffmpeg-9.1-essentials_build/bin/ffmpeg.exe", b"exe-bytes"
+        )
+    dest = tmp_path / "out" / "ffmpeg.exe"
+    assert extract_ffmpeg_executable(archive, dest) == dest
+    assert dest.read_bytes() == b"exe-bytes"
 
 
 def test_install_ffmpeg_writes_managed_current(tmp_path):
@@ -272,7 +339,11 @@ def test_download_to_file_rejects_bad_sha256(tmp_path):
 def test_example_manifest_is_valid():
     path = json_files_root() / "components.example.json"
     data = load_manifest(path)
-    assert data["ffmpeg"]["latest"] == "9.0.2"
+    assert data["ffmpeg"]["latest"] == "9.1"
+    assert data["ffmpeg"]["version_url"].startswith("https://www.gyan.dev/")
+    assert data["ffmpeg"]["url"].endswith("ffmpeg-release-essentials.zip")
+    assert data["ffmpeg"]["archive"] == "zip"
+    assert data["ffmpeg"]["sha256"]
 
 
 def test_model_catalog_has_many_large_models():
