@@ -1449,9 +1449,7 @@ class SettingsApp(ttk.Frame):
         ).grid(row=0, column=0, sticky="w")
         _hint_label(
             ffmpeg_frame,
-            "默认从 gyan.dev 最新稳定版检查并下载。发现新版本会提示，"
-            "确认后自动下载并安装。更新成功后保留上一个版本作为备用，"
-            "下载或安装失败继续使用当前版本。可在 components.json 里修改下载源。",
+            "更新ffmpeg，将自动下载更新。推荐经常断流时更新。",
         ).grid(row=1, column=0, sticky="ew", pady=(6, 0))
 
         asr_frame = ttk.LabelFrame(
