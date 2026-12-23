@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import codecs
 import hashlib
 import json
 import os
@@ -166,23 +167,81 @@ def _terminate_tree(proc) -> None:
             pass
 
 
-def _run_stream(cmd, target, on_line, cancel, popen) -> bool:
+def _iter_console_segments(chunks):
+    """把输出流拆成普通行和 \\r 进度更新，尽早显示下载/安装进度。"""
+    buffer = ""
+    for chunk in chunks:
+        buffer += chunk
+        while True:
+            cr = buffer.find("\r")
+            lf = buffer.find("\n")
+            positions = [pos for pos in (cr, lf) if pos >= 0]
+            if not positions:
+                break
+            index = min(positions)
+            segment = buffer[:index]
+            terminator = buffer[index]
+            buffer = buffer[index + 1 :]
+            if terminator == "\r" and buffer.startswith("\n"):
+                buffer = buffer[1:]
+                kind = "line"
+            elif terminator == "\r":
+                kind = "progress"
+            else:
+                kind = "line"
+            if segment.strip():
+                yield kind, segment.rstrip()
+    if buffer.strip():
+        yield "line", buffer.rstrip()
+
+
+def _iter_raw_chunks(stream):
+    if stream is None:
+        return
+    fd = None
+    try:
+        fd = stream.fileno()
+    except Exception:
+        fd = None
+    if fd is not None:
+        decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        while True:
+            chunk = os.read(fd, 4096)
+            if not chunk:
+                break
+            text = decoder.decode(chunk)
+            if text:
+                yield text
+        tail = decoder.decode(b"", final=True)
+        if tail:
+            yield tail
+        return
+    for item in stream:
+        if isinstance(item, bytes):
+            item = item.decode("utf-8", "replace")
+        yield item
+
+
+def _run_stream(cmd, target, on_line, cancel, popen, on_progress=None) -> bool:
+    env = os.environ.copy()
+    env["PYTHONUNBUFFERED"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
     proc = popen(
         cmd,
         cwd=str(target),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        bufsize=1,
+        bufsize=0,
+        env=env,
     )
     lines: queue.Queue = queue.Queue()
 
     def reader() -> None:
         try:
-            for line in proc.stdout or []:
-                lines.put(line)
+            for kind, text in _iter_console_segments(
+                _iter_raw_chunks(proc.stdout)
+            ):
+                lines.put((kind, text))
         finally:
             lines.put(None)
 
@@ -192,12 +251,19 @@ def _run_stream(cmd, target, on_line, cancel, popen) -> bool:
             _terminate_tree(proc)
             return False
         try:
-            line = lines.get(timeout=0.2)
+            item = lines.get(timeout=0.2)
         except queue.Empty:
             continue
-        if line is None:
+        if item is None:
             break
-        on_line(line.rstrip())
+        kind, text = item
+        if kind == "progress":
+            if on_progress is not None:
+                on_progress(text)
+            else:
+                on_line(text)
+        else:
+            on_line(text)
     if proc.wait() != 0:
         raise InstallerError(f"ASR 安装失败（code={proc.returncode}）")
     return True
@@ -210,6 +276,7 @@ def run_asr(
     cancel=None,
     popen=subprocess.Popen,
     flavor: str = "auto",
+    on_progress=None,
 ) -> bool:
     target = Path(target)
     python = Path(python)
@@ -241,7 +308,9 @@ def run_asr(
         )
     try:
         for cmd in commands:
-            if not _run_stream(cmd, target, on_line, cancel, popen):
+            if not _run_stream(
+                cmd, target, on_line, cancel, popen, on_progress=on_progress
+            ):
                 cleanup_partial(target, preserve)
                 return False
     except InstallerError:

@@ -110,6 +110,22 @@ def test_existing_asr_runtime_update_is_started(tmp_path, monkeypatch):
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows Tk only")
+def test_asr_progress_event_updates_installer_status(tmp_path):
+    root = tkinter.Tk()
+    root.withdraw()
+    app = installer_gui.InstallerApp(root, tmp_path, tmp_path / "target")
+    try:
+        app.queue.put(
+            ("progress", "已下载 12.3/897.0 MB，3.5 MB/s，剩余 200 秒")
+        )
+        app._poll()
+        text = app.status.cget("text")
+        assert "已下载 12.3/897.0 MB" in text
+    finally:
+        root.destroy()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows Tk only")
 def test_install_error_sets_nonzero_exit_code(tmp_path, monkeypatch):
     monkeypatch.setattr(
         installer_gui.messagebox,

@@ -139,3 +139,19 @@ def test_run_asr_skips_model_download_when_model_installed(tmp_path):
     assert "--flavor" in calls[0]
     assert calls[0][calls[0].index("--flavor") + 1] == "cpu"
     assert "download-model" not in calls[0]
+
+
+def test_console_segments_splits_progress_and_lines():
+    from packaging.installer.asr_step import _iter_console_segments
+
+    segments = list(
+        _iter_console_segments(
+            ["下载中 10%\r下载中 20%\r下载：model.pt\n完成\r\n"]
+        )
+    )
+    assert segments == [
+        ("progress", "下载中 10%"),
+        ("progress", "下载中 20%"),
+        ("line", "下载：model.pt"),
+        ("line", "完成"),
+    ]

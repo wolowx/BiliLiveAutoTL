@@ -151,10 +151,13 @@ def cmd_use_existing(args) -> int:
 
 
 def main() -> int:
-    try:
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(
+                encoding="utf-8", errors="replace", line_buffering=True
+            )
+        except Exception:
+            pass
 
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command")

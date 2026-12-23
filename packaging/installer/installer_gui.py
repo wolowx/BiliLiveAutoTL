@@ -99,6 +99,10 @@ class InstallerApp:
                     self._append(str(value))
                 elif kind == "line":
                     self._append(str(value))
+                elif kind == "progress":
+                    text = str(value).strip()
+                    if text:
+                        self.status.configure(text=f"语音识别：{text}")
                 elif kind == "install_done":
                     self._on_install_done(value)
                 elif kind == "install_error":
@@ -170,6 +174,12 @@ class InstallerApp:
                 else "正在安装语音识别，请稍候…"
             )
         )
+        self._append(
+            "正在更新语音识别运行库（PyTorch），请稍候…"
+            if updating
+            else "正在安装语音识别组件（运行时与模型），请稍候…"
+        )
+        self.progress.start(12)
         python = self.target / "python" / "python.exe"
         threading.Thread(
             target=self._asr_worker, args=(python, flavor), daemon=True
@@ -181,6 +191,7 @@ class InstallerApp:
                 self.target,
                 python,
                 on_line=lambda line: self.queue.put(("line", line)),
+                on_progress=lambda text: self.queue.put(("progress", text)),
                 cancel=self.asr_cancel,
                 flavor=flavor,
             )
@@ -216,6 +227,7 @@ class InstallerApp:
 
     def _on_asr_done(self, ok: bool) -> None:
         self.asr_running = False
+        self.progress.stop()
         self.cancel_button.configure(state="disabled")
         action = "更新" if self.asr_updating else "安装"
         if ok:
@@ -231,6 +243,7 @@ class InstallerApp:
 
     def _on_asr_error(self, exc: Exception) -> None:
         self.asr_running = False
+        self.progress.stop()
         self.cancel_button.configure(state="disabled")
         action = "更新" if self.asr_updating else "安装"
         self._append(f"语音识别{action}失败：{exc}")
