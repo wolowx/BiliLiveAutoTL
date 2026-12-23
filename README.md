@@ -5,6 +5,12 @@
 ```
 主播开播 → 自动拉流 → 日语 VAD/ASR → 翻译 → 小号发弹幕
 ```
+## 示意图
+
+<p align="center">
+  <img src="docs/images/运行.png" alt="运行" width="720">
+</p>
+
 
 ## 功能
 
