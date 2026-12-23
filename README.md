@@ -8,7 +8,7 @@
 ## 示意图
 
 <p align="center">
-  <img src="docs/images/运行.png" alt="运行" width="720">
+  <img src="docs/images/运行.png" alt="运行" width="200">
 </p>
 
 
