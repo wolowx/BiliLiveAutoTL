@@ -23,6 +23,33 @@ class FakeRunner:
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
 
+def make_runtime(root: Path, flavor: str = "cuda") -> Path:
+    rel = "data/asr-venv/Scripts/python.exe"
+    python = root / rel
+    python.parent.mkdir(parents=True, exist_ok=True)
+    python.write_bytes(b"")
+    site = root / "data" / "asr-venv" / "Lib" / "site-packages"
+    (site / "torch").mkdir(parents=True, exist_ok=True)
+    (site / "torch" / "version.py").write_text(
+        "__version__ = '2.8.0+cpu'\n", encoding="utf-8"
+    )
+    (site / "funasr").mkdir(parents=True, exist_ok=True)
+    (site / "funasr" / "__init__.py").write_text("", encoding="utf-8")
+    runtime = root / "data" / "runtime"
+    runtime.mkdir(parents=True, exist_ok=True)
+    (runtime / "asr.json").write_text(
+        json.dumps({"flavor": flavor, "python": rel}), encoding="utf-8"
+    )
+    return python
+
+
+def make_model_dir(path: Path, content: bytes = b"weights") -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    for name in asr_setup.MODEL_REQUIRED_FILES:
+        (path / name).write_bytes(content)
+    return path
+
+
 def test_detect_nvidia_gpus(monkeypatch):
     monkeypatch.setattr(
         asr_setup.shutil,
@@ -167,18 +194,29 @@ def test_asr_install_state_detects_external_python(tmp_path):
 
 
 def test_asr_install_state_managed(tmp_path):
-    runtime = tmp_path / "data" / "runtime"
-    runtime.mkdir(parents=True)
-    (runtime / "asr.json").write_text(
-        json.dumps({"flavor": "cuda", "python": "data/asr-venv/Scripts/python.exe"}),
-        encoding="utf-8",
-    )
-    python = tmp_path / "data" / "asr-venv" / "Scripts" / "python.exe"
-    python.parent.mkdir(parents=True)
-    python.write_bytes(b"")
+    make_runtime(tmp_path, "cuda")
     state = asr_setup.asr_install_state(tmp_path, {})
     assert state["managed"] is True
     assert state["needs_install"] is False
+
+
+def test_runtime_status_rejects_interrupted_install(tmp_path):
+    python = tmp_path / "data" / "asr-venv" / "Scripts" / "python.exe"
+    python.parent.mkdir(parents=True)
+    python.write_bytes(b"")
+    status = asr_setup.asr_runtime_status(tmp_path)
+    assert status["installed"] is False
+    info = asr_setup.asr_runtime_info(tmp_path, {})
+    assert info["source"] == "none"
+    assert info["installed"] is False
+
+    runtime = tmp_path / "data" / "runtime"
+    runtime.mkdir(parents=True)
+    (runtime / "asr.json").write_text(
+        json.dumps({"flavor": "cpu", "python": "data/asr-venv/Scripts/python.exe"}),
+        encoding="utf-8",
+    )
+    assert asr_setup.asr_runtime_status(tmp_path)["installed"] is False
 
 
 def test_asr_paths_ignore_stale_external_defaults(tmp_path):
@@ -200,23 +238,10 @@ def test_asr_paths_ignore_stale_external_defaults(tmp_path):
 
 
 def test_asr_paths_prefer_local_managed_runtime_and_model(tmp_path):
-    venv_python = tmp_path / "data" / "asr-venv" / "Scripts" / "python.exe"
-    venv_python.parent.mkdir(parents=True)
-    venv_python.write_bytes(b"")
-    runtime = tmp_path / "data" / "runtime"
-    runtime.mkdir(parents=True)
-    (runtime / "asr.json").write_text(
-        json.dumps(
-            {
-                "flavor": "cpu",
-                "python": "data/asr-venv/Scripts/python.exe",
-            }
-        ),
-        encoding="utf-8",
+    venv_python = make_runtime(tmp_path, "cpu")
+    model_dir = make_model_dir(
+        tmp_path / "data" / "models" / "iic--SenseVoiceSmall"
     )
-    model_dir = tmp_path / "data" / "models" / "iic--SenseVoiceSmall"
-    model_dir.mkdir(parents=True)
-    (model_dir / "model.pt").write_bytes(b"weights")
     cfg = {
         "asr": {
             "python_path": str(tmp_path / "stale-LiveTranslate" / "python.exe"),
@@ -231,21 +256,7 @@ def test_asr_paths_prefer_local_managed_runtime_and_model(tmp_path):
 
 
 def test_runtime_status_reads_state(tmp_path):
-    runtime = tmp_path / "data" / "runtime"
-    runtime.mkdir(parents=True)
-    (runtime / "asr.json").write_text(
-        json.dumps(
-            {
-                "flavor": "cuda",
-                "python": "data/asr-venv/Scripts/python.exe",
-            }
-        ),
-        encoding="utf-8",
-    )
-    venv_python = tmp_path / "data" / "asr-venv" / "Scripts" / "python.exe"
-    venv_python.parent.mkdir(parents=True)
-    venv_python.write_bytes(b"")
-
+    venv_python = make_runtime(tmp_path, "cuda")
     status = asr_setup.asr_runtime_status(tmp_path)
     assert status["installed"] is True
     assert status["flavor"] == "cuda"
@@ -255,8 +266,7 @@ def test_runtime_status_reads_state(tmp_path):
 def test_model_status_detects_snapshot(tmp_path):
     model_root = tmp_path / "data" / "models"
     snapshot = model_root / "iic--SenseVoiceSmall" / "snapshots" / "abc"
-    snapshot.mkdir(parents=True)
-    (snapshot / "model.pt").write_bytes(b"x" * 10)
+    make_model_dir(snapshot, b"xx")
 
     status = asr_setup.asr_model_status(
         model_root / "iic--SenseVoiceSmall"
@@ -264,6 +274,16 @@ def test_model_status_detects_snapshot(tmp_path):
     assert status["installed"] is True
     assert status["snapshot"] == str(snapshot)
     assert status["size_bytes"] == 10
+
+
+def test_model_status_rejects_interrupted_download(tmp_path):
+    model = tmp_path / "data" / "models" / "iic--SenseVoiceSmall"
+    model.mkdir(parents=True)
+    (model / "config.yaml").write_text("model: SenseVoiceSmall\n", encoding="utf-8")
+    (model / "model.pt.part").write_bytes(b"partial")
+    assert asr_setup.asr_model_status(model)["installed"] is False
+    (model / "model.pt").write_bytes(b"weights")
+    assert asr_setup.asr_model_status(model)["installed"] is False
 
 
 def test_model_status_missing(tmp_path):
@@ -276,7 +296,9 @@ def test_download_asr_model_creates_snapshot(tmp_path):
     def fake_download(model_id, cache_dir, python):
         snapshot = Path(cache_dir) / "iic--SenseVoiceSmall" / "snapshots" / "abc"
         snapshot.mkdir(parents=True)
-        (snapshot / "model.pt").write_bytes(b"weights")
+        for name in asr_setup.MODEL_REQUIRED_FILES:
+            data = b"xxx" if name == "model.pt" else b"x"
+            (snapshot / name).write_bytes(data)
         return snapshot
 
     model_path = asr_setup.download_asr_model(
@@ -292,7 +314,10 @@ def test_download_asr_model_creates_snapshot(tmp_path):
 
 
 def test_download_asr_model_direct_files_without_asr_python(tmp_path):
-    contents = {"config.yaml": b"conf", "model.pt": b"weights"}
+    contents = {
+        name: (b"weights" if name == "model.pt" else b"conf")
+        for name in asr_setup.MODEL_REQUIRED_FILES
+    }
     files = [
         {
             "path": name,
@@ -316,20 +341,24 @@ def test_download_asr_model_direct_files_without_asr_python(tmp_path):
     )
 
     assert model_path == tmp_path / "data" / "models" / "iic--SenseVoiceSmall"
-    assert len(calls) == 2
-    assert "iic/SenseVoiceSmall/repo" in calls[0][0]
-    assert "FilePath=config.yaml" in calls[0][0]
-    assert "FilePath=model.pt" in calls[1][0]
-    assert calls[1][2]["expected_size"] == 7
-    assert calls[1][2]["expected_sha256"] == files[1]["sha256"]
+    assert len(calls) == len(contents)
+    urls = [call[0] for call in calls]
+    assert all("iic/SenseVoiceSmall/repo" in url for url in urls)
+    model_call = next(call for call in calls if "FilePath=model.pt" in call[0])
+    assert model_call[2]["expected_size"] == 7
+    assert (
+        model_call[2]["expected_sha256"]
+        == hashlib.sha256(b"weights").hexdigest()
+    )
     status = asr_setup.asr_model_status(model_path)
     assert status["installed"] is True
-    assert status["size_bytes"] == 11
+    assert status["size_bytes"] == sum(len(v) for v in contents.values())
 
 
 def test_download_asr_model_skips_existing_verified_files(tmp_path):
-    model_dir = tmp_path / "data" / "models" / "iic--SenseVoiceSmall"
-    model_dir.mkdir(parents=True)
+    model_dir = make_model_dir(
+        tmp_path / "data" / "models" / "iic--SenseVoiceSmall"
+    )
     content = b"weights"
     (model_dir / "model.pt").write_bytes(content)
     files = [

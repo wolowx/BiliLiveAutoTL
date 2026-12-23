@@ -26,6 +26,16 @@ async def stop_fake(server):
     await server.wait_closed()
 
 
+def make_complete_model(path):
+    from src.asr_setup import MODEL_REQUIRED_FILES
+
+    path = path
+    path.mkdir(parents=True, exist_ok=True)
+    for name in MODEL_REQUIRED_FILES:
+        (path / name).write_bytes(b"weights")
+    return path
+
+
 async def test_transcribe_roundtrip_with_fake_server():
     async def handler(reader, writer):
         try:
@@ -184,9 +194,7 @@ def test_start_asr_worker_forces_cpu_for_cpu_runtime(monkeypatch, tmp_path):
     python = tmp_path / "asr-venv" / "python.exe"
     python.parent.mkdir(parents=True)
     python.write_bytes(b"")
-    model = tmp_path / "model"
-    model.mkdir()
-    (model / "model.pt").write_bytes(b"weights")
+    model = make_complete_model(tmp_path / "model")
     monkeypatch.setattr(
         asr_client,
         "asr_runtime_info",
@@ -224,9 +232,7 @@ def test_start_asr_worker_forwards_progress_logs(monkeypatch, tmp_path, caplog):
     python = tmp_path / "asr-venv" / "python.exe"
     python.parent.mkdir(parents=True)
     python.write_bytes(b"")
-    model = tmp_path / "model"
-    model.mkdir()
-    (model / "model.pt").write_bytes(b"weights")
+    model = make_complete_model(tmp_path / "model")
     monkeypatch.setattr(
         asr_client,
         "asr_runtime_info",
@@ -285,9 +291,7 @@ def test_start_asr_worker_reports_early_crash_not_timeout(
     python = tmp_path / "asr-venv" / "python.exe"
     python.parent.mkdir(parents=True)
     python.write_bytes(b"")
-    model = tmp_path / "model"
-    model.mkdir()
-    (model / "model.pt").write_bytes(b"weights")
+    model = make_complete_model(tmp_path / "model")
     monkeypatch.setattr(
         asr_client,
         "asr_runtime_info",

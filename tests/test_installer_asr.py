@@ -107,10 +107,12 @@ def test_asr_runtime_needs_update_detects_old_or_changed_requirements(tmp_path):
 
 
 def test_run_asr_skips_model_download_when_model_installed(tmp_path):
+    from packaging.installer.asr_step import MODEL_REQUIRED_FILES
+
     model = tmp_path / MODEL_RELATIVE
     model.mkdir(parents=True)
-    (model / "model.pt").write_bytes(b"weights")
-    (model / "config.yaml").write_text("model: SenseVoiceSmall\n", encoding="utf-8")
+    for name in MODEL_REQUIRED_FILES:
+        (model / name).write_bytes(b"weights")
     calls = []
 
     class FakeProc:

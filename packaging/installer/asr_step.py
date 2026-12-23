@@ -18,6 +18,13 @@ from packaging.installer.install_core import InstallerError
 ASR_VENV = Path("data") / "asr-venv"
 MODEL_RELATIVE = Path("data") / "models" / "iic--SenseVoiceSmall"
 STATE_RELATIVE = Path("data") / "runtime" / "asr.json"
+MODEL_REQUIRED_FILES = (
+    "model.pt",
+    "config.yaml",
+    "tokens.json",
+    "am.mvn",
+    "chn_jpn_yue_eng_ko_spectok.bpe.model",
+)
 
 
 def _paths(target: Path) -> tuple[Path, ...]:
@@ -65,14 +72,25 @@ def _detect_flavor(target: Path, state: dict) -> str:
     return ""
 
 
+def _model_dir_complete(path: Path) -> bool:
+    try:
+        return all(
+            (path / name).is_file()
+            and (path / name).stat().st_size > 0
+            for name in MODEL_REQUIRED_FILES
+        )
+    except OSError:
+        return False
+
+
 def _model_installed(target: Path) -> bool:
     model = Path(target) / MODEL_RELATIVE
     snapshots = model / "snapshots"
     if snapshots.is_dir():
         for item in snapshots.iterdir():
-            if item.is_dir() and (item / "model.pt").is_file():
+            if item.is_dir() and _model_dir_complete(item):
                 return True
-    return (model / "model.pt").is_file() and (model / "config.yaml").is_file()
+    return _model_dir_complete(model)
 
 
 def asr_runtime_needs_update(target: Path) -> tuple[bool, str, str]:

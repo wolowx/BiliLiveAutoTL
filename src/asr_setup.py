@@ -22,6 +22,13 @@ log = logging.getLogger("autotl.asr_setup")
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MODEL_ID = "iic/SenseVoiceSmall"
 MODELSCOPE_REVISION = "master"
+MODEL_REQUIRED_FILES = (
+    "model.pt",
+    "config.yaml",
+    "tokens.json",
+    "am.mvn",
+    "chn_jpn_yue_eng_ko_spectok.bpe.model",
+)
 FLAVORS = ("cuda", "cpu")
 PIP_INDEX = "https://pypi.tuna.tsinghua.edu.cn/simple"
 VC_RUNTIME_DLLS = ("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll")
@@ -261,6 +268,29 @@ def asr_install_state(root: Path | None = None, cfg: dict | None = None) -> dict
     }
 
 
+def _venv_site_packages(python: Path) -> Path | None:
+    root = Path(python).parent.parent
+    win_site = root / "Lib" / "site-packages"
+    if win_site.is_dir():
+        return win_site
+    lib_dir = root / "lib"
+    if lib_dir.is_dir():
+        for candidate in sorted(lib_dir.glob("python*/site-packages")):
+            if candidate.is_dir():
+                return candidate
+    return None
+
+
+def _runtime_files_ready(python: Path) -> bool:
+    site = _venv_site_packages(python)
+    if site is None:
+        return False
+    return (
+        (site / "torch" / "version.py").is_file()
+        and (site / "funasr" / "__init__.py").is_file()
+    )
+
+
 def asr_runtime_status(root: Path | None = None) -> dict:
     base = Path(root or ROOT)
     state_path = base / "data" / "runtime" / "asr.json"
@@ -269,8 +299,10 @@ def asr_runtime_status(root: Path | None = None) -> dict:
         state = json.loads(state_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         state = {}
+    if not isinstance(state, dict):
+        state = {}
 
-    python_value = state.get("python") if isinstance(state, dict) else ""
+    python_value = state.get("python")
     if isinstance(python_value, str) and python_value:
         python = Path(python_value)
         if not python.is_absolute():
@@ -278,8 +310,15 @@ def asr_runtime_status(root: Path | None = None) -> dict:
     else:
         python = venv_python(base / "data" / "asr-venv")
 
+    # 安装中断时 data/asr-venv/Scripts/python.exe 可能已经存在，
+    # 必须同时有完成标记（asr.json）以及 torch/funasr 包才算已安装。
+    installed = (
+        bool(state)
+        and python.is_file()
+        and _runtime_files_ready(python)
+    )
     return {
-        "installed": python.is_file(),
+        "installed": installed,
         "flavor": str(state.get("flavor") or ""),
         "python": str(python),
         "state_path": str(state_path),
@@ -357,17 +396,26 @@ def asr_model_path(
     return local
 
 
+def _model_dir_complete(path: Path) -> bool:
+    try:
+        return all(
+            (path / name).is_file()
+            and (path / name).stat().st_size > 0
+            for name in MODEL_REQUIRED_FILES
+        )
+    except OSError:
+        return False
+
+
 def _resolve_model_dir(model_path: Path) -> tuple[bool, Path | None]:
     path = Path(model_path)
     snapshots = path / "snapshots"
     if snapshots.is_dir():
         dirs = sorted(item for item in snapshots.iterdir() if item.is_dir())
-        if dirs:
-            return True, dirs[-1]
-    if path.is_dir() and any(
-        (path / name).is_file()
-        for name in ("model.pt", "model.bin", "config.yaml")
-    ):
+        for item in reversed(dirs):
+            if _model_dir_complete(item):
+                return True, item
+    if path.is_dir() and _model_dir_complete(path):
         return True, path
     return False, None
 
