@@ -1735,6 +1735,11 @@ class SettingsApp(ttk.Frame):
             self.status.configure(
                 text="ffmpeg 更新完成，新版本将在下次启动机器人时生效"
             )
+            messagebox.showinfo(
+                "更新完成",
+                "ffmpeg 已更新成功，新版本将在下次启动机器人时生效。",
+                parent=self,
+            )
             return
         self.status.configure(text="ffmpeg 更新失败，已继续使用当前版本")
         messagebox.showwarning(
@@ -1911,7 +1916,32 @@ class SettingsApp(ttk.Frame):
         ):
             return
         self._run_component_cli(
-            "asr_setup.py", "install", "--flavor", flavor
+            "asr_setup.py",
+            "install",
+            "--flavor",
+            flavor,
+            on_done=self._asr_runtime_install_done,
+            message="已在新窗口开始安装 ASR 运行时，完成后会提示。",
+        )
+
+    def _asr_runtime_install_done(self, code: int) -> None:
+        try:
+            self._refresh_components()
+        except Exception:
+            pass
+        if code == 0:
+            self.status.configure(text="ASR 运行时安装完成")
+            messagebox.showinfo(
+                "安装完成",
+                "ASR 运行时已安装成功。",
+                parent=self,
+            )
+            return
+        self.status.configure(text="ASR 运行时安装失败")
+        messagebox.showwarning(
+            "ASR 运行时安装失败",
+            "安装失败，请查看命令窗口中的错误信息。",
+            parent=self,
         )
 
     def _download_asr_model(self) -> None:
@@ -1949,6 +1979,11 @@ class SettingsApp(ttk.Frame):
             pass
         if code == 0:
             self.status.configure(text="ASR 模型下载完成，配置已更新")
+            messagebox.showinfo(
+                "下载完成",
+                "ASR 模型已下载成功，配置已更新。",
+                parent=self,
+            )
             return
         self.status.configure(text="ASR 模型下载失败")
         messagebox.showwarning(
@@ -1983,7 +2018,39 @@ class SettingsApp(ttk.Frame):
             default=messagebox.NO,
         ):
             return
-        self._run_component_cli("python_setup.py", "install")
+        self._run_component_cli(
+            "python_setup.py",
+            "install",
+            on_done=self._python_install_done,
+            message="已在新窗口开始安装 Python 3.12，完成后会提示。",
+        )
+
+    def _python_install_done(self, code: int) -> None:
+        try:
+            self._refresh_components()
+        except Exception:
+            pass
+        if code == 0:
+            self.status.configure(text="Python 3.12 安装完成")
+            detail = ""
+            try:
+                status = python_status(self.base_dir)
+            except Exception:
+                status = {}
+            if status.get("installed") and status.get("path"):
+                detail = f"\n{status['path']}"
+            messagebox.showinfo(
+                "安装完成",
+                f"Python 3.12 已安装成功。{detail}",
+                parent=self,
+            )
+            return
+        self.status.configure(text="Python 3.12 安装失败")
+        messagebox.showwarning(
+            "Python 安装失败",
+            "安装失败，请查看命令窗口中的错误信息。",
+            parent=self,
+        )
 
     def _install_ollama(self) -> None:
         cfg = self._component_cfg()
@@ -2005,7 +2072,32 @@ class SettingsApp(ttk.Frame):
             default=messagebox.NO,
         ):
             return
-        self._run_component_cli("ollama_setup.py", "install")
+        self._run_component_cli(
+            "ollama_setup.py",
+            "install",
+            on_done=self._ollama_install_done,
+            message="已在新窗口开始安装 Ollama 本体，完成后会提示。",
+        )
+
+    def _ollama_install_done(self, code: int) -> None:
+        try:
+            self._refresh_components()
+        except Exception:
+            pass
+        if code == 0:
+            self.status.configure(text="Ollama 本体安装完成")
+            messagebox.showinfo(
+                "安装完成",
+                "Ollama 本体已安装成功。",
+                parent=self,
+            )
+            return
+        self.status.configure(text="Ollama 本体安装失败")
+        messagebox.showwarning(
+            "Ollama 安装失败",
+            "安装失败，请查看命令窗口中的错误信息。",
+            parent=self,
+        )
 
     def _refresh_component_models(self) -> None:
         try:
@@ -2184,6 +2276,11 @@ class SettingsApp(ttk.Frame):
             self.status.configure(
                 text="本地模型下载失败，请查看下载窗口中的错误信息"
             )
+            messagebox.showwarning(
+                "下载失败",
+                f"本地模型 {model} 下载失败，请查看下载窗口中的错误信息。",
+                parent=self,
+            )
             return
         if not self.load_ok:
             return
@@ -2199,6 +2296,12 @@ class SettingsApp(ttk.Frame):
                 self.status.configure(
                     text=f"本地模型已下载，但自动添加翻译方案失败：{exc}"
                 )
+                messagebox.showwarning(
+                    "下载完成",
+                    f"本地模型 {model} 已下载成功，"
+                    f"但自动添加翻译方案失败：{exc}",
+                    parent=self,
+                )
                 return
             scheme = self._scheme_for_ui(disk_scheme)
             self.schemes.append(scheme)
@@ -2211,9 +2314,20 @@ class SettingsApp(ttk.Frame):
             self.status.configure(
                 text=f"已自动添加翻译方案“{name}”，可在“翻译”页选择并保存"
             )
+            messagebox.showinfo(
+                "下载完成",
+                f"本地模型 {model} 已下载成功，已自动添加翻译方案"
+                f"“{name}”，可在“翻译”页选择并保存。",
+                parent=self,
+            )
         else:
             self.status.configure(
                 text=f"本地模型已下载，翻译方案“{name}”已存在"
+            )
+            messagebox.showinfo(
+                "下载完成",
+                f"本地模型 {model} 已下载成功，翻译方案“{name}”已存在。",
+                parent=self,
             )
 
     def _build_glossary_tab(self) -> None:
@@ -4935,13 +5049,13 @@ def main() -> None:
         _set_window_icon(root)
         root.title("DanmakuBot 设置")
         saved = load_window_rect(
-            placement_path(ROOT), "gui", (930, 930)
+            placement_path(ROOT), "gui", (860, 800)
         )
         if saved is not None:
             x, y, width, height = saved
             root.geometry(f"{width}x{height}+{x}+{y}")
         else:
-            root.geometry("930x930")
+            root.geometry("860x800")
         root.minsize(700, 600)
         app = SettingsApp(root, base_dir=ROOT)
         rect = parse_tk_geometry(root.wm_geometry())

@@ -623,6 +623,15 @@ def test_download_ollama_model_registers_local_scheme(monkeypatch, tmp_path):
         monkeypatch.setattr(
             gui_mod.messagebox, "askyesno", lambda *a, **k: True
         )
+        infos = []
+        monkeypatch.setattr(
+            gui_mod.messagebox,
+            "showinfo",
+            lambda title, message, **kwargs: infos.append((title, message)),
+        )
+        monkeypatch.setattr(
+            gui_mod.messagebox, "showwarning", lambda *a, **k: None
+        )
         calls = []
 
         def fake_cli(script, *args, **kwargs):
@@ -646,6 +655,10 @@ def test_download_ollama_model_registers_local_scheme(monkeypatch, tmp_path):
         assert scheme["type"] == "ollama"
         assert "本地 Qwen3 8B" in app.scheme_combo.cget("values")
         assert "已自动添加翻译方案" in app.status.cget("text")
+        assert any(
+            title == "下载完成" and "已下载成功" in message
+            for title, message in infos
+        )
 
         app._load_scheme_into_ui(scheme["id"])
         assert app.var_api_base.get() == gui_mod.LOCAL_API_BASE
@@ -1117,6 +1130,49 @@ def test_delete_history_room_removes_related_config(
     assert (tmp_path / "22748536不翻译台词.txt").exists()
     assert not (data_dir / "自动跳过记录" / "24481463.json").exists()
     assert (data_dir / "自动跳过记录" / "22748536.json").exists()
+
+
+def test_component_install_done_shows_success_prompts(tmp_path, monkeypatch):
+    prepare(tmp_path)
+    infos = []
+    warnings = []
+    monkeypatch.setattr(
+        gui_mod.messagebox,
+        "showinfo",
+        lambda title, message, **kwargs: infos.append((title, message)),
+    )
+    monkeypatch.setattr(
+        gui_mod.messagebox,
+        "showwarning",
+        lambda title, message, **kwargs: warnings.append((title, message)),
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app._refresh_components = lambda: None
+        monkeypatch.setattr(
+            gui_mod,
+            "python_status",
+            lambda _root: {"installed": True, "path": r"C:\py\python.exe"},
+        )
+        app._ffmpeg_update_done(0)
+        app._asr_runtime_install_done(0)
+        app._asr_model_download_done(0)
+        app._python_install_done(0)
+        app._ollama_install_done(0)
+        assert warnings == []
+        messages = "\n".join(message for _title, message in infos)
+        assert "ffmpeg 已更新成功" in messages
+        assert "ASR 运行时已安装成功" in messages
+        assert "ASR 模型已下载成功" in messages
+        assert "Python 3.12 已安装成功" in messages
+        assert "Ollama 本体已安装成功" in messages
+    finally:
+        root.destroy()
 
 
 def test_delete_history_room_cancel_keeps_everything(tmp_path, monkeypatch):
