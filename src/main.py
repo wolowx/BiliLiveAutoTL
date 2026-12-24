@@ -211,6 +211,7 @@ class Pipeline:
                 "min_length",
                 "similarity_threshold",
                 "log_skipped",
+                "session_only",
             ):
                 if key in values:
                     section[key] = values[key]
@@ -1095,6 +1096,7 @@ def running_state_values(cfg: dict) -> dict:
                 "min_length",
                 "similarity_threshold",
                 "log_skipped",
+                "session_only",
             )
         },
         "prompt": str(translation.get("raw_prompt") or ""),

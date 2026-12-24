@@ -115,6 +115,7 @@ _SKIP_LINE_LABELS = {
     "min_length": "跳过最短字数",
     "similarity_threshold": "跳过相似度阈值",
     "log_skipped": "记录跳过日志",
+    "session_only": "按本次直播累计",
 }
 
 

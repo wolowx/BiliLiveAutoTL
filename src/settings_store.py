@@ -285,11 +285,10 @@ def write_skip_lines(
     path: Path,
     *,
     enabled: bool,
-    auto_detect: bool,
     repeat_threshold: int,
     min_length: int,
     similarity_threshold: float,
-    log_skipped: bool,
+    session_only: bool = False,
 ) -> None:
     path = Path(path)
     data = _read_json(path)
@@ -298,11 +297,13 @@ def write_skip_lines(
         section = {}
         data["skip_lines"] = section
     section["enabled"] = bool(enabled)
-    section["auto_detect"] = bool(auto_detect)
+    # 自动跳过重复台词随过滤启用自动开启，跳过日志固定开启。
+    section["auto_detect"] = bool(enabled)
     section["repeat_threshold"] = int(repeat_threshold)
     section["min_length"] = int(min_length)
     section["similarity_threshold"] = float(similarity_threshold)
-    section["log_skipped"] = bool(log_skipped)
+    section["log_skipped"] = True
+    section["session_only"] = bool(session_only)
     _write_json(path, data)
 
 
@@ -579,11 +580,10 @@ def parse_settings(raw: dict) -> dict:
         "repeat_guard_max_consecutive": repeat_max_consecutive,
         "repeat_guard_reset_after": repeat_reset_after,
         "skip_enabled": _bool_value(raw, "skip_enabled", True),
-        "skip_auto": _bool_value(raw, "skip_auto", True),
+        "skip_session_only": _bool_value(raw, "skip_session_only", False),
         "skip_repeat_threshold": skip_repeat_threshold,
         "skip_min_length": skip_min_length,
         "skip_similarity": skip_similarity,
-        "skip_log": _bool_value(raw, "skip_log", True),
     }
 
 

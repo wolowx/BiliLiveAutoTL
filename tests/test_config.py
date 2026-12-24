@@ -53,6 +53,7 @@ def test_loads_defaults(tmp_path):
         "min_length": 6,
         "similarity_threshold": 0.9,
         "log_skipped": True,
+        "session_only": False,
     }
     assert cfg["components"]["check_on_startup"] is True
     assert cfg["components"]["ffmpeg"]["auto_check"] is True
@@ -308,6 +309,7 @@ def test_user_ini_skip_lines_overrides(tmp_path):
 跳过最短字数 = 4
 跳过相似度阈值 = 0.85
 记录跳过日志 = 否
+按本次直播累计 = 是
 """
     cfg = load_config(prepare(tmp_path, ini))
     assert cfg["skip_lines"] == {
@@ -316,7 +318,8 @@ def test_user_ini_skip_lines_overrides(tmp_path):
         "repeat_threshold": 5,
         "min_length": 4,
         "similarity_threshold": pytest.approx(0.85),
-        "log_skipped": False,
+        "log_skipped": True,
+        "session_only": True,
     }
 
 

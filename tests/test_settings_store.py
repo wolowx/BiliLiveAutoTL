@@ -440,30 +440,27 @@ def test_parse_settings_rejects_waiting_and_shutdown_together():
 def test_parse_settings_skip_line_defaults():
     parsed = parse_settings(valid_raw())
     assert parsed["skip_enabled"] is True
-    assert parsed["skip_auto"] is True
+    assert parsed["skip_session_only"] is False
     assert parsed["skip_repeat_threshold"] == 3
     assert parsed["skip_min_length"] == 6
     assert parsed["skip_similarity"] == pytest.approx(0.9)
-    assert parsed["skip_log"] is True
 
 
 def test_parse_settings_skip_line_custom_values():
     parsed = parse_settings(
         valid_raw(
             skip_enabled=False,
-            skip_auto=False,
+            skip_session_only=True,
             skip_repeat_threshold="5",
             skip_min_length="0",
             skip_similarity="0.85",
-            skip_log=False,
         )
     )
     assert parsed["skip_enabled"] is False
-    assert parsed["skip_auto"] is False
+    assert parsed["skip_session_only"] is True
     assert parsed["skip_repeat_threshold"] == 5
     assert parsed["skip_min_length"] == 0
     assert parsed["skip_similarity"] == pytest.approx(0.85)
-    assert parsed["skip_log"] is False
 
 
 @pytest.mark.parametrize(
@@ -487,11 +484,10 @@ def test_write_skip_lines_updates_section_only(tmp_path):
     write_skip_lines(
         path,
         enabled=False,
-        auto_detect=False,
         repeat_threshold=4,
         min_length=3,
         similarity_threshold=0.8,
-        log_skipped=False,
+        session_only=True,
     )
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data["danmaku"]["prefix"] == "【"
@@ -501,7 +497,8 @@ def test_write_skip_lines_updates_section_only(tmp_path):
         "repeat_threshold": 4,
         "min_length": 3,
         "similarity_threshold": 0.8,
-        "log_skipped": False,
+        "log_skipped": True,
+        "session_only": True,
     }
 
 

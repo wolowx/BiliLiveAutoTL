@@ -1006,14 +1006,16 @@ def test_pipeline_apply_hot_skip_lines_updates_filter():
             "min_length": 5,
             "similarity_threshold": 0.85,
             "log_skipped": False,
+            "session_only": True,
         }
     )
     assert pipeline.skip_filter.enabled is False
-    assert pipeline.skip_filter.auto_detect is False
+    assert pipeline.skip_filter.auto_detect is True
     assert pipeline.skip_filter.repeat_threshold == 4
     assert pipeline.skip_filter.min_length == 5
     assert pipeline.skip_filter.similarity_threshold == 0.85
-    assert pipeline.skip_filter.log_skipped is False
+    assert pipeline.skip_filter.log_skipped is True
+    assert pipeline.skip_filter.session_only is True
     assert pipeline.config["skip_lines"]["repeat_threshold"] == 4
 
 

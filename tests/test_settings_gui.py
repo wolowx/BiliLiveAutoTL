@@ -1318,11 +1318,16 @@ def test_settings_app_loads_skip_defaults_and_manual_list(tmp_path):
         ]
         assert "过滤" in titles
         assert app.var_skip_enabled.get() is True
-        assert app.var_skip_auto.get() is True
+        assert app.var_skip_session_only.get() is False
         assert app.var_skip_threshold.get() == "3"
         assert app.var_skip_min_len.get() == "6"
         assert app.var_skip_similarity.get() == "0.9"
-        assert app.var_skip_log.get() is True
+        assert not hasattr(app, "var_skip_auto")
+        assert not hasattr(app, "var_skip_log")
+        texts = _widget_texts(app)
+        assert any("按本次直播累计" in text for text in texts)
+        assert all("自动跳过重复台词" != text.strip() for text in texts)
+        assert all("记录跳过日志" not in text for text in texts)
         assert app.skip_room_id == 24481463
         assert app.skip_text.get("1.0", "end-1c") == (
             "1回じゃ終わらないよ\n含:石火\n"
@@ -1388,11 +1393,10 @@ def test_settings_app_saves_skip_settings_and_manual_list(
     try:
         app = SettingsApp(root, base_dir=tmp_path)
         app.var_skip_enabled.set(False)
-        app.var_skip_auto.set(True)
+        app.var_skip_session_only.set(True)
         app.var_skip_threshold.set("5")
         app.var_skip_min_len.set("4")
         app.var_skip_similarity.set("0.85")
-        app.var_skip_log.set(False)
         app.skip_text.delete("1.0", "end")
         app.skip_text.insert("1.0", "含:石火\n!ありがとう\n")
         app.save(quiet=True)
@@ -1404,32 +1408,34 @@ def test_settings_app_saves_skip_settings_and_manual_list(
 
     ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
     assert "启用台词过滤 = 否" in ini_text
-    assert "自动跳过重复台词 = 是" in ini_text
+    assert "按本次直播累计 = 是" in ini_text
     assert "重复台词阈值 = 5" in ini_text
     assert "跳过最短字数 = 4" in ini_text
     assert "跳过相似度阈值 = 0.85" in ini_text
-    assert "记录跳过日志 = 否" in ini_text
+    assert "记录跳过日志" not in ini_text
     data = json.loads(
         (tmp_path / "config.json").read_text(encoding="utf-8")
     )
     assert data["skip_lines"] == {
         "enabled": False,
-        "auto_detect": True,
+        "auto_detect": False,
         "repeat_threshold": 5,
         "min_length": 4,
         "similarity_threshold": 0.85,
-        "log_skipped": False,
+        "log_skipped": True,
+        "session_only": True,
     }
     assert (tmp_path / "24481463不翻译台词.txt").read_text(
         encoding="utf-8"
     ) == "含:石火\n!ありがとう\n"
     assert hot["values"]["skip_lines"] == {
         "enabled": False,
-        "auto_detect": True,
+        "auto_detect": False,
         "repeat_threshold": 5,
         "min_length": 4,
         "similarity_threshold": 0.85,
-        "log_skipped": False,
+        "log_skipped": True,
+        "session_only": True,
     }
 
 

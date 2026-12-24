@@ -225,6 +225,76 @@ def test_auto_skip_records_are_isolated_per_room_and_switchable(tmp_path):
     assert repeat_state_path(tmp_path, 222).exists()
 
 
+def test_session_only_accumulates_per_instance_and_does_not_persist(tmp_path):
+    line = "1回じゃ終わらないよ"
+    config = {
+        "repeat_threshold": 3,
+        "min_length": 6,
+        "session_only": True,
+    }
+    first = SkipLineFilter(tmp_path, 24481463, config)
+    assert first.evaluate(line) is None
+    first.remember_translation(line, "不会一次就结束的")
+    assert first.evaluate(line) is None
+    decision = first.evaluate(line)
+    assert decision is not None
+    assert decision.count == 3
+    first.flush()
+    assert not repeat_state_path(tmp_path, 24481463).exists()
+
+    second = SkipLineFilter(tmp_path, 24481463, config)
+    assert second.evaluate(line) is None
+    assert second.evaluate(line) is None
+    again = second.evaluate(line)
+    assert again is not None
+    assert again.count == 3
+
+
+def test_session_only_ignores_existing_cross_session_counts(tmp_path):
+    line = "1回じゃ終わらないよ"
+    cross = SkipLineFilter(
+        tmp_path,
+        24481463,
+        {"repeat_threshold": 3, "min_length": 6},
+    )
+    for _ in range(3):
+        cross.evaluate(line)
+    cross.flush()
+    assert repeat_state_path(tmp_path, 24481463).exists()
+
+    session = SkipLineFilter(
+        tmp_path,
+        24481463,
+        {"repeat_threshold": 3, "min_length": 6, "session_only": True},
+    )
+    assert session.evaluate(line) is None
+    assert session.evaluate(line) is None
+    decision = session.evaluate(line)
+    assert decision is not None
+    assert decision.count == 3
+
+
+def test_auto_skip_and_skip_log_are_fixed_enabled(tmp_path):
+    line = "1回じゃ終わらないよ"
+    skip = SkipLineFilter(
+        tmp_path,
+        1,
+        {
+            "enabled": True,
+            "auto_detect": False,
+            "log_skipped": False,
+            "repeat_threshold": 2,
+            "min_length": 6,
+        },
+    )
+    assert skip.evaluate(line) is None
+    decision = skip.evaluate(line)
+    assert decision is not None
+    assert decision.kind == "auto"
+    assert skip.auto_detect is True
+    assert skip.log_skipped is True
+
+
 def test_delete_repeat_state_removes_only_target_room(tmp_path):
     config = {"repeat_threshold": 3, "min_length": 6}
     for room_id in (111, 222):

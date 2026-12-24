@@ -35,7 +35,8 @@
     "repeat_threshold": 3,
     "min_length": 6,
     "similarity_threshold": 0.9,
-    "log_skipped": true
+    "log_skipped": true,
+    "session_only": false
   },
   "vad": {
     "frame_ms": 30,

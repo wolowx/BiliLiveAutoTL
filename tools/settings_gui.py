@@ -382,8 +382,8 @@ class SettingsApp(ttk.Frame):
         self.var_skip_enabled = tk.BooleanVar(
             value=bool(skip.get("enabled", True))
         )
-        self.var_skip_auto = tk.BooleanVar(
-            value=bool(skip.get("auto_detect", True))
+        self.var_skip_session_only = tk.BooleanVar(
+            value=bool(skip.get("session_only", False))
         )
         self.var_skip_threshold = tk.StringVar(
             value=str(skip.get("repeat_threshold", 3))
@@ -393,9 +393,6 @@ class SettingsApp(ttk.Frame):
         )
         self.var_skip_similarity = tk.StringVar(
             value=_fmt_number(skip.get("similarity_threshold", 0.9))
-        )
-        self.var_skip_log = tk.BooleanVar(
-            value=bool(skip.get("log_skipped", True))
         )
         self.var_energy = tk.StringVar(
             value=str(
@@ -2379,20 +2376,30 @@ class SettingsApp(ttk.Frame):
             variable=self.var_skip_enabled,
         ).pack(side="left")
         _inline_hint(
-            skip_enabled_row, "命中后不调用翻译 API"
+            skip_enabled_row, "命中后不调用翻译 API，自动跳过重复台词随过滤一起开启"
         ).pack(side="left", padx=(8, 0))
-        skip_auto_row = ttk.Frame(option_frame)
-        skip_auto_row.grid(
+        skip_scope_row = ttk.Frame(option_frame)
+        skip_scope_row.grid(
             row=1, column=0, columnspan=2, sticky="w", pady=(4, 0)
         )
-        ttk.Checkbutton(
-            skip_auto_row,
-            text="自动跳过重复台词",
-            variable=self.var_skip_auto,
-        ).pack(side="left")
-        _inline_hint(
-            skip_auto_row, "按当前房间跨场次累计"
-        ).pack(side="left", padx=(8, 0))
+        skip_scope_check = ttk.Checkbutton(
+            skip_scope_row,
+            text="按本次直播累计",
+            variable=self.var_skip_session_only,
+        )
+        skip_scope_check.pack(side="left")
+        skip_scope_hint = _inline_hint(
+            skip_scope_row,
+            "不勾选按当前房间跨场次累计，勾选按本次直播累计",
+        )
+        skip_scope_hint.pack(side="left", padx=(8, 0))
+        _bind_adaptive_wrap(
+            skip_scope_hint,
+            skip_scope_row,
+            (skip_scope_check,),
+            minimum=140,
+            padding=18,
+        )
 
         ttk.Label(option_frame, text="重复台词阈值").grid(
             row=2, column=0, sticky="w", pady=(8, 0)
@@ -2483,24 +2490,13 @@ class SettingsApp(ttk.Frame):
             padding=18,
         )
 
-        skip_log_row = ttk.Frame(option_frame)
-        skip_log_row.grid(
-            row=5, column=0, columnspan=2, sticky="w", pady=(8, 0)
-        )
-        ttk.Checkbutton(
-            skip_log_row,
-            text="记录跳过日志",
-            variable=self.var_skip_log,
-        ).pack(side="left")
-        _inline_hint(
-            skip_log_row, "在日志里显示原文和译文"
-        ).pack(side="left", padx=(8, 0))
         _hint_label(
             option_frame,
             "过滤在识别完成后、翻译请求前执行：命中后不扣翻译 token，"
-            "不写翻译上下文。自动跳过按当前房间累计出现过的识别原文，"
-            "跨场次保留，切换直播间时使用对应房间自己的记录。",
-        ).grid(row=6, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+            "不写翻译上下文。启用后会同时自动跳过重复台词。"
+            "勾选“按本次直播累计”时只统计本次直播，不勾选时按当前房间跨场次累计。"
+            "跳过记录固定写入日志（原文和译文）。",
+        ).grid(row=5, column=0, columnspan=2, sticky="ew", pady=(4, 0))
 
         manual_frame = ttk.LabelFrame(
             tab, text="手动不翻译清单（当前房间）", padding=8
@@ -2639,10 +2635,10 @@ class SettingsApp(ttk.Frame):
                 skip_ini.get("启用台词过滤"), skip_defaults["enabled"]
             )
         )
-        self.var_skip_auto.set(
+        self.var_skip_session_only.set(
             _parse_bool(
-                skip_ini.get("自动跳过重复台词"),
-                skip_defaults["auto_detect"],
+                skip_ini.get("按本次直播累计"),
+                skip_defaults["session_only"],
             )
         )
         skip_threshold = _safe_float(
@@ -2660,11 +2656,6 @@ class SettingsApp(ttk.Frame):
                     skip_ini.get("跳过相似度阈值"),
                     skip_defaults["similarity_threshold"],
                 )
-            )
-        )
-        self.var_skip_log.set(
-            _parse_bool(
-                skip_ini.get("记录跳过日志"), skip_defaults["log_skipped"]
             )
         )
         energy_value = _safe_float(
@@ -3015,11 +3006,10 @@ class SettingsApp(ttk.Frame):
             "repeat_guard_max_consecutive": self.var_repeat_max.get().strip(),
             "repeat_guard_reset_after": self.var_repeat_reset.get().strip(),
             "skip_enabled": bool(self.var_skip_enabled.get()),
-            "skip_auto": bool(self.var_skip_auto.get()),
+            "skip_session_only": bool(self.var_skip_session_only.get()),
             "skip_repeat_threshold": self.var_skip_threshold.get().strip(),
             "skip_min_length": self.var_skip_min_len.get().strip(),
             "skip_similarity": self.var_skip_similarity.get().strip(),
-            "skip_log": bool(self.var_skip_log.get()),
             "skip_manual": self.skip_text.get("1.0", "end-1c"),
             "skip_room_id": self.skip_room_id,
             "energy_percent": self._energy_text(),
@@ -4318,11 +4308,12 @@ class SettingsApp(ttk.Frame):
             },
             "skip_lines": {
                 "enabled": parsed["skip_enabled"],
-                "auto_detect": parsed["skip_auto"],
+                "auto_detect": bool(parsed["skip_enabled"]),
                 "repeat_threshold": parsed["skip_repeat_threshold"],
                 "min_length": parsed["skip_min_length"],
                 "similarity_threshold": parsed["skip_similarity"],
-                "log_skipped": parsed["skip_log"],
+                "log_skipped": True,
+                "session_only": parsed["skip_session_only"],
             },
             "translation": translation,
         }
@@ -4357,11 +4348,10 @@ class SettingsApp(ttk.Frame):
         "repeat_guard_max_consecutive",
         "repeat_guard_reset_after",
         "skip_enabled",
-        "skip_auto",
+        "skip_session_only",
         "skip_repeat_threshold",
         "skip_min_length",
         "skip_similarity",
-        "skip_log",
         "skip_manual",
         "energy_percent",
         "vad_mode",
@@ -4415,11 +4405,10 @@ class SettingsApp(ttk.Frame):
             self.var_repeat_max,
             self.var_repeat_reset,
             self.var_skip_enabled,
-            self.var_skip_auto,
+            self.var_skip_session_only,
             self.var_skip_threshold,
             self.var_skip_min_len,
             self.var_skip_similarity,
-            self.var_skip_log,
             self.var_energy,
             self.var_gain_db,
             self.var_vad_mode,
@@ -4588,11 +4577,10 @@ class SettingsApp(ttk.Frame):
             "repeat_guard_max_consecutive": self.var_repeat_max.get(),
             "repeat_guard_reset_after": self.var_repeat_reset.get(),
             "skip_enabled": self.var_skip_enabled.get(),
-            "skip_auto": self.var_skip_auto.get(),
+            "skip_session_only": self.var_skip_session_only.get(),
             "skip_repeat_threshold": self.var_skip_threshold.get(),
             "skip_min_length": self.var_skip_min_len.get(),
             "skip_similarity": self.var_skip_similarity.get(),
-            "skip_log": self.var_skip_log.get(),
             "energy_percent": self._energy_text(),
             "gain_db": self.var_gain_db.get(),
             "vad_mode": self._vad_mode_value(),
@@ -4733,8 +4721,8 @@ class SettingsApp(ttk.Frame):
             ("跳过台词", "启用台词过滤"): (
                 "是" if parsed["skip_enabled"] else "否"
             ),
-            ("跳过台词", "自动跳过重复台词"): (
-                "是" if parsed["skip_auto"] else "否"
+            ("跳过台词", "按本次直播累计"): (
+                "是" if parsed["skip_session_only"] else "否"
             ),
             ("跳过台词", "重复台词阈值"): str(
                 parsed["skip_repeat_threshold"]
@@ -4742,9 +4730,6 @@ class SettingsApp(ttk.Frame):
             ("跳过台词", "跳过最短字数"): str(parsed["skip_min_length"]),
             ("跳过台词", "跳过相似度阈值"): _fmt_number(
                 parsed["skip_similarity"]
-            ),
-            ("跳过台词", "记录跳过日志"): (
-                "是" if parsed["skip_log"] else "否"
             ),
             ("识别", "能量阈值百分比"): _fmt_number(parsed["energy_percent"]),
             ("识别", "阈值模式"): (
@@ -4798,11 +4783,10 @@ class SettingsApp(ttk.Frame):
             write_skip_lines(
                 self.config_path,
                 enabled=parsed["skip_enabled"],
-                auto_detect=parsed["skip_auto"],
                 repeat_threshold=parsed["skip_repeat_threshold"],
                 min_length=parsed["skip_min_length"],
                 similarity_threshold=parsed["skip_similarity"],
-                log_skipped=parsed["skip_log"],
+                session_only=parsed["skip_session_only"],
             )
             write_api_key(self.config_path, "")
             current_ids = {item["id"] for item in normalized}

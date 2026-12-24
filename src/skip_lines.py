@@ -27,11 +27,10 @@ SAVE_INTERVAL_SECONDS = 1.0
 
 SKIP_DEFAULTS = {
     "enabled": True,
-    "auto_detect": True,
     "repeat_threshold": 3,
     "min_length": 6,
     "similarity_threshold": 0.9,
-    "log_skipped": True,
+    "session_only": False,
 }
 
 _PUNCT_RE = re.compile(
@@ -169,13 +168,14 @@ class SkipLineFilter:
         self._manual_sig = object()
         self._rules: list[ManualRule] = []
         self.enabled = bool(SKIP_DEFAULTS["enabled"])
-        self.auto_detect = bool(SKIP_DEFAULTS["auto_detect"])
+        self.auto_detect = True
         self.repeat_threshold = int(SKIP_DEFAULTS["repeat_threshold"])
         self.min_length = int(SKIP_DEFAULTS["min_length"])
         self.similarity_threshold = float(
             SKIP_DEFAULTS["similarity_threshold"]
         )
-        self.log_skipped = bool(SKIP_DEFAULTS["log_skipped"])
+        self.log_skipped = True
+        self.session_only = bool(SKIP_DEFAULTS["session_only"])
         self.apply_config(config or {})
         self._refresh_manual(force=True)
 
@@ -195,10 +195,18 @@ class SkipLineFilter:
     def apply_config(self, values: dict) -> None:
         if not isinstance(values, dict):
             return
-        for key in ("enabled", "auto_detect", "log_skipped"):
-            value = values.get(key)
-            if isinstance(value, bool):
-                setattr(self, key, value)
+        value = values.get("enabled")
+        if isinstance(value, bool):
+            self.enabled = value
+        # 自动跳过重复台词跟随台词过滤自动启用，跳过日志固定开启。
+        self.auto_detect = True
+        self.log_skipped = True
+        session_only = values.get("session_only")
+        if isinstance(session_only, bool):
+            if hasattr(self, "_entries"):
+                self._set_session_only(session_only)
+            else:
+                self.session_only = session_only
         if "repeat_threshold" in values:
             self.repeat_threshold = _bounded_int(
                 values.get("repeat_threshold"),
@@ -221,6 +229,20 @@ class SkipLineFilter:
                 1.0,
             )
         self._refresh_manual()
+
+    def _set_session_only(self, value: bool) -> None:
+        if value == self.session_only:
+            return
+        if value:
+            self.flush()
+            self.session_only = True
+            self._entries.clear()
+            self._by_norm.clear()
+            self._dirty = False
+        else:
+            self.session_only = False
+            self._dirty = False
+            self._load_entries()
 
     def set_room(self, room_id: int) -> None:
         room = int(room_id or 0)
@@ -245,7 +267,7 @@ class SkipLineFilter:
     def _load_entries(self) -> None:
         self._entries = []
         self._by_norm = {}
-        if self.room_id <= 0:
+        if self.session_only or self.room_id <= 0:
             return
         path = repeat_state_path(self.base_dir, self.room_id)
         try:
@@ -315,7 +337,7 @@ class SkipLineFilter:
         self._by_norm = {entry.norm: entry for entry in self._entries}
 
     def _save_entries(self) -> None:
-        if self.room_id <= 0:
+        if self.session_only or self.room_id <= 0:
             self._dirty = False
             return
         path = repeat_state_path(self.base_dir, self.room_id)
@@ -348,6 +370,9 @@ class SkipLineFilter:
         self._last_save = time.monotonic()
 
     def _maybe_save(self) -> None:
+        if self.session_only:
+            self._dirty = False
+            return
         if not self._dirty:
             return
         now = time.monotonic()
@@ -355,7 +380,10 @@ class SkipLineFilter:
             self._save_entries()
 
     def flush(self) -> None:
-        """立即把当前房间的自动跳过计数写入磁盘。"""
+        """跨场次模式下把当前房间的自动跳过计数写入磁盘。"""
+        if self.session_only:
+            self._dirty = False
+            return
         if self._dirty:
             self._save_entries()
 
@@ -568,8 +596,6 @@ class SkipLineFilter:
                 translation=self._lookup_translation(norm),
             )
 
-        if not self.auto_detect:
-            return None
         if self.min_length > 0 and len(norm) < self.min_length:
             return None
 

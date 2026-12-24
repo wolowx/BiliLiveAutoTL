@@ -127,6 +127,7 @@ DEFAULTS: dict = {
         "min_length": 6,
         "similarity_threshold": 0.9,
         "log_skipped": True,
+        "session_only": False,
     },
     "danmaku": {
         "prefix": "【",
@@ -188,6 +189,7 @@ USER_SETTING_MAP: dict[str, tuple[str, str, type]] = {
     "跳过最短字数": ("skip_lines", "min_length", int),
     "跳过相似度阈值": ("skip_lines", "similarity_threshold", float),
     "记录跳过日志": ("skip_lines", "log_skipped", bool),
+    "按本次直播累计": ("skip_lines", "session_only", bool),
     "发送间隔最小": ("danmaku", "send_interval_min_seconds", float),
     "发送间隔最大": ("danmaku", "send_interval_max_seconds", float),
     "前缀": ("danmaku", "prefix", str),
@@ -753,6 +755,7 @@ def validate_config(cfg: dict) -> None:
         ("enabled", "启用台词过滤"),
         ("auto_detect", "自动跳过重复台词"),
         ("log_skipped", "记录跳过日志"),
+        ("session_only", "按本次直播累计"),
     ):
         if not isinstance(skip_lines.get(key), bool):
             raise ConfigError(
@@ -904,6 +907,13 @@ def load_config(base_dir: Path) -> dict:
                 pre_dry,
                 cfg.get("dry_run"),
             )
+    skip_lines_cfg = cfg.get("skip_lines")
+    if isinstance(skip_lines_cfg, dict):
+        # 自动跳过重复台词跟随台词过滤自动开启；跳过日志固定保持开启。
+        skip_lines_cfg["auto_detect"] = bool(
+            skip_lines_cfg.get("enabled", True)
+        )
+        skip_lines_cfg["log_skipped"] = True
 
     try:
         scheme_applied = _apply_scheme_profile(cfg, base_dir)
