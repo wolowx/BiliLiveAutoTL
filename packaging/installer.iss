@@ -69,10 +69,125 @@ Type: files; Name: "{app}\update_in_progress.json"
 [Code]
 var
   InstallFailed: Boolean;
+  UninstallDeleteAll: Boolean;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
   Result := (PageID = wpFinished) and InstallFailed;
+end;
+
+function CmdLineParamExists(const Param: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+  begin
+    if CompareText(ParamStr(I), Param) = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
+procedure UpdateUninstallRegistryEntry();
+var
+  Key: String;
+  RootKey: Integer;
+  Exe: String;
+begin
+  Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\' +
+    '{B7F1C0F4-8E3A-4C9A-9F5D-2B6E1A7C3D90}_is1';
+  if RegKeyExists(HKLM, Key) then
+    RootKey := HKLM
+  else
+    RootKey := HKCU;
+  if not RegKeyExists(RootKey, Key) then
+    Exit;
+  Exe := ExpandConstant('"{app}\unins000.exe"');
+  RegWriteStringValue(
+    RootKey, Key, 'UninstallString',
+    Exe + ' /SILENT /UNINSTALLPROMPT');
+  RegWriteStringValue(
+    RootKey, Key, 'QuietUninstallString', Exe + ' /VERYSILENT');
+end;
+
+function InitializeUninstall(): Boolean;
+var
+  Form: TSetupForm;
+  Info: TNewStaticText;
+  KeepBox: TNewCheckBox;
+  OkButton, CancelButton: TNewButton;
+  ButtonWidth: Integer;
+begin
+  UninstallDeleteAll := CmdLineParamExists('/DELETEALL');
+  Result := True;
+  if not CmdLineParamExists('/UNINSTALLPROMPT') then
+    Exit;
+
+  Form := CreateCustomForm(ScaleX(460), ScaleY(230), False, True);
+  try
+    Form.Caption := '卸载 BiliLiveAutoTL';
+
+    Info := TNewStaticText.Create(Form);
+    Info.Parent := Form;
+    Info.Left := ScaleX(18);
+    Info.Top := ScaleY(16);
+    Info.Width := Form.ClientWidth - ScaleX(36);
+    Info.Height := ScaleY(72);
+    Info.WordWrap := True;
+    Info.Caption :=
+      '请选择卸载时是否保留相关组件和配置：' + #13#10 +
+      '勾选：保留 ASR 运行时/模型、ffmpeg、Ollama、配置、术语表、日志等。' + #13#10 +
+      '取消勾选：删除所有文件、组件和配置。';
+
+    KeepBox := TNewCheckBox.Create(Form);
+    KeepBox.Parent := Form;
+    KeepBox.Left := ScaleX(18);
+    KeepBox.Top := ScaleY(104);
+    KeepBox.Width := Form.ClientWidth - ScaleX(36);
+    KeepBox.Height := ScaleY(20);
+    KeepBox.Caption := '保留相关组件和配置';
+    KeepBox.Checked := True;
+
+    OkButton := TNewButton.Create(Form);
+    OkButton.Parent := Form;
+    OkButton.Caption := '卸载';
+    OkButton.ModalResult := mrOk;
+    OkButton.Top := Form.ClientHeight - ScaleY(23 + 12);
+    OkButton.Height := ScaleY(23);
+
+    CancelButton := TNewButton.Create(Form);
+    CancelButton.Parent := Form;
+    CancelButton.Caption := '取消';
+    CancelButton.ModalResult := mrCancel;
+    CancelButton.Cancel := True;
+    CancelButton.Top := OkButton.Top;
+    CancelButton.Height := ScaleY(23);
+
+    ButtonWidth := Form.CalculateButtonWidth([OkButton.Caption, CancelButton.Caption]);
+    OkButton.Width := ButtonWidth;
+    CancelButton.Width := ButtonWidth;
+    CancelButton.Left := Form.ClientWidth - ScaleX(12) - ButtonWidth;
+    OkButton.Left := CancelButton.Left - ScaleX(8) - ButtonWidth;
+
+    Form.ActiveControl := KeepBox;
+    if Form.ShowModal() <> mrOk then
+    begin
+      Result := False;
+      Exit;
+    end;
+    UninstallDeleteAll := not KeepBox.Checked;
+  finally
+    Form.Free();
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if (CurUninstallStep = usPostUninstall) and UninstallDeleteAll then
+    DelTree(ExpandConstant('{app}'), True, True, True);
 end;
 
 function HasEntries(const Dir: String): Boolean;
@@ -159,5 +274,6 @@ begin
       MsgBox('安装没有完成，请重新运行安装包。', mbError, MB_OK);
       Abort;
     end;
+    UpdateUninstallRegistryEntry();
   end;
 end;

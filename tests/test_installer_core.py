@@ -223,3 +223,17 @@ def test_cleanup_failed_install_removes_code_keeps_inno_and_data(tmp_path):
     assert (target / "unins000.exe").exists()
     assert (target / "_install").exists()
     assert (target / "data" / "log.txt").exists()
+
+
+def test_installer_script_has_keep_components_uninstall_choice():
+    script = (
+        Path(__file__).resolve().parents[1]
+        / "packaging"
+        / "installer.iss"
+    ).read_text(encoding="utf-8")
+    assert "保留相关组件和配置" in script
+    assert "KeepBox.Checked := True" in script
+    assert "UninstallDeleteAll := not KeepBox.Checked" in script
+    assert "/UNINSTALLPROMPT" in script
+    assert "UpdateUninstallRegistryEntry" in script
+    assert "DelTree(ExpandConstant('{app}'), True, True, True)" in script
