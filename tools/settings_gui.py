@@ -2380,7 +2380,7 @@ class SettingsApp(ttk.Frame):
         ).pack(side="left", padx=(8, 0))
         skip_scope_row = ttk.Frame(option_frame)
         skip_scope_row.grid(
-            row=1, column=0, columnspan=2, sticky="w", pady=(4, 0)
+            row=1, column=0, columnspan=2, sticky="ew", pady=(4, 0)
         )
         skip_scope_check = ttk.Checkbutton(
             skip_scope_row,
@@ -2392,7 +2392,7 @@ class SettingsApp(ttk.Frame):
             skip_scope_row,
             "不勾选按当前房间跨场次累计，勾选按本次直播累计",
         )
-        skip_scope_hint.pack(side="left", padx=(8, 0))
+        skip_scope_hint.pack(side="left", padx=(8, 0), fill="x", expand=True)
         _bind_adaptive_wrap(
             skip_scope_hint,
             skip_scope_row,
