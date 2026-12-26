@@ -28,7 +28,7 @@ log = logging.getLogger(__name__)
 SCHEMES_RELATIVE = Path("data") / "翻译方案.json"
 SCHEME_STORE_VERSION = 2
 LOCAL_API_BASE = "http://127.0.0.1:11434/v1"
-DEFAULT_LOCAL_MODEL = "hunyuan-mt-7b:q5_k_m"
+DEFAULT_LOCAL_MODEL = "qwen3:8b"
 SCHEME_TYPES = ("openai", "ollama")
 THINKING_STYLES = ("auto", "off", "deepseek", "qwen", "vllm", "openai")
 _SCHEME_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -326,10 +326,6 @@ def _legacy_active(ini: dict, config: dict) -> str:
         "custom": "custom",
         "openai": "custom",
         "自定义": "custom",
-        "hunyuan": "hunyuan",
-        "local": "hunyuan",
-        "本地": "hunyuan",
-        "hunyuan-mt-7b": "hunyuan",
     }
     return aliases.get(raw, "deepseek")
 
@@ -353,12 +349,6 @@ def build_legacy_store(
     )
     custom_temperature = _safe_float(
         ini_value("自定义温度", "custom_temperature", 0.3), 0.3
-    )
-    local_context = _safe_int(
-        ini_value("本地上下文轮数", "local_context_turns", 3), 3
-    )
-    local_temperature = _safe_float(
-        ini_value("温度", "local_temperature", 0.3), 0.3
     )
     deepseek_temperature = _safe_float(
         tr_cfg.get("temperature", 0.3), 0.3
@@ -443,20 +433,6 @@ def build_legacy_store(
                 30.0, _safe_float(tr_cfg.get("timeout_seconds"), 30.0)
             ),
         },
-        {
-            "id": "hunyuan",
-            "name": "本地 Hunyuan",
-            "type": "ollama",
-            "api_base": LOCAL_API_BASE,
-            "model": DEFAULT_LOCAL_MODEL,
-            "proxy": "",
-            "temperature": local_temperature,
-            "context_turns": local_context,
-            "thinking_style": "off",
-            "timeout_seconds": max(
-                20.0, _safe_float(tr_cfg.get("timeout_seconds"), 20.0)
-            ),
-        },
     ]
     schemes: list[dict] = []
     for raw in raw_schemes:
@@ -476,7 +452,6 @@ def build_legacy_store(
         "deepseek": _safe_text(tr_cfg.get("api_key"), ""),
         "gemini": read_gemini_key(base_dir),
         "custom": read_custom_key(base_dir),
-        "hunyuan": "",
     }
     return {
         "version": SCHEME_STORE_VERSION,

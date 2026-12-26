@@ -331,9 +331,9 @@ def test_parse_settings_rejects_bad_api_base():
         parse_settings(valid_raw(gemini_api_base="ftp://example.com"))
 
 
-def test_parse_settings_accepts_hunyuan_profile():
+def test_parse_settings_accepts_ollama_profile():
     parsed = parse_settings(valid_raw(model_profile="本地"))
-    assert parsed["model_profile"] == "hunyuan"
+    assert parsed["model_profile"] == "ollama"
 
 
 def test_parse_settings_accepts_gemini_profile():
@@ -361,9 +361,14 @@ def test_parse_settings_rejects_unknown_profile():
         parse_settings(valid_raw(model_profile="foo"))
 
 
-def test_parse_settings_allows_empty_model_for_hunyuan():
-    parsed = parse_settings(valid_raw(model_profile="hunyuan", model=""))
-    assert parsed["model"] == ""
+def test_parse_settings_rejects_removed_hunyuan_profile():
+    with pytest.raises(SettingsError, match="翻译模型"):
+        parse_settings(valid_raw(model_profile="hunyuan"))
+
+
+def test_parse_settings_requires_model_for_local_profile():
+    with pytest.raises(SettingsError, match="模型"):
+        parse_settings(valid_raw(model_profile="ollama", model=""))
 
 
 @pytest.mark.parametrize(

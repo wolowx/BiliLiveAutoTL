@@ -409,25 +409,14 @@ def test_gemini_profile_requires_key(tmp_path):
     assert exc.value.field == "translation.api_key"
 
 
-def test_user_ini_selects_hunyuan_profile(tmp_path):
+def test_user_ini_rejects_removed_hunyuan_profile(tmp_path):
     ini = """
 [翻译]
 翻译模型 = hunyuan
-上下文轮数 = 5
-本地上下文轮数 = 4
-温度 = 0.2
 """
-    cfg = load_config(prepare(tmp_path, ini))
-    t = cfg["translation"]
-    assert t["model_profile"] == "hunyuan"
-    assert t["api_base"] == "http://127.0.0.1:11434/v1"
-    assert t["api_key"] == "ollama"
-    assert t["model"] == "hunyuan-mt-7b:q5_k_m"
-    assert t["thinking_style"] == "off"
-    assert t["context_turns"] == 4
-    assert t["local_context_turns"] == 4
-    assert t["temperature"] == pytest.approx(0.2)
-    assert t["timeout_seconds"] >= 20
+    with pytest.raises(ConfigError) as exc:
+        load_config(prepare(tmp_path, ini))
+    assert exc.value.field == "翻译模型"
 
 
 def test_user_ini_deepseek_profile_keeps_custom_values(tmp_path):
@@ -769,10 +758,10 @@ def test_local_scheme_is_ollama_type_without_key(tmp_path):
         [
             scheme(
                 id="local",
-                name="本地 Hunyuan",
+                name="本地 Qwen3 8B",
                 type="ollama",
                 api_base="http://127.0.0.1:11434/v1",
-                model="hunyuan-mt-7b:q5_k_m",
+                model="qwen3:8b",
                 temperature=0.1,
                 context_turns=2,
             )
@@ -782,10 +771,10 @@ def test_local_scheme_is_ollama_type_without_key(tmp_path):
     cfg = load_config(base)
     t = cfg["translation"]
     assert t["scheme_type"] == "ollama"
-    assert t["model_profile"] == "hunyuan"
+    assert t["model_profile"] == "ollama"
     assert t["api_key"] == "ollama"
     assert t["api_base"] == "http://127.0.0.1:11434/v1"
-    assert t["model"] == "hunyuan-mt-7b:q5_k_m"
+    assert t["model"] == "qwen3:8b"
     assert t["temperature"] == pytest.approx(0.1)
     assert t["context_turns"] == 2
     assert t["proxy"] == ""

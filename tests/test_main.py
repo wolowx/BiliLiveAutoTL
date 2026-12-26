@@ -834,22 +834,55 @@ async def test_repeat_guard_can_be_disabled():
     assert deps.sender.enqueued == [REPEATED] * 4
 
 
-async def test_local_model_service_starts_hunyuan(monkeypatch):
+async def test_local_model_service_starts_qwen_strata(monkeypatch):
     events = []
 
-    class FakeManager:
+    class FakeStrata:
         def __init__(self, cfg):
             events.append(("init", cfg))
 
         async def ensure_running(self):
             events.append("ensure")
 
-    monkeypatch.setattr("src.main.OllamaManager", FakeManager)
-    cfg = {"translation": {"model_profile": "hunyuan"}}
+    import src.strata_manager as strata_mod
+
+    monkeypatch.setattr(strata_mod, "StrataManager", FakeStrata)
+    cfg = {
+        "translation": {
+            "scheme_id": "qwen4-local",
+            "api_base": "http://127.0.0.1:18080/v1",
+        },
+        "strata": {"enabled": True, "port": 18080},
+    }
     manager = await start_local_model_service(cfg)
-    assert isinstance(manager, FakeManager)
-    assert [event for event in events if event == "ensure"] == ["ensure"]
+    assert isinstance(manager, FakeStrata)
     assert events[0][0] == "init"
+    assert events[1] == "ensure"
+
+
+async def test_local_model_service_skips_qwen_when_other_scheme(monkeypatch):
+    events = []
+
+    class FakeStrata:
+        def __init__(self, cfg):
+            events.append("init")
+
+        async def ensure_running(self):
+            events.append("ensure")
+
+    import src.strata_manager as strata_mod
+
+    monkeypatch.setattr(strata_mod, "StrataManager", FakeStrata)
+    cfg = {
+        "translation": {
+            "scheme_id": "deepseek",
+            "api_base": "https://api.deepseek.com",
+        },
+        "strata": {"enabled": True, "port": 18080},
+    }
+    manager = await start_local_model_service(cfg)
+    assert manager is None
+    assert events == []
 
 
 async def test_local_model_service_starts_ollama_scheme(monkeypatch):

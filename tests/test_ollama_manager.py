@@ -51,24 +51,18 @@ def test_auto_detects_ollama_when_path_blank(monkeypatch, tmp_path):
     monkeypatch.setattr(
         "src.ollama_setup.find_ollama", lambda cfg: str(exe)
     )
-    monkeypatch.setattr(
-        "src.ollama_manager.LEGACY_MODELS_DIR", tmp_path / "missing"
-    )
     manager = OllamaManager({"translation": {}})
     assert manager.exe == str(exe)
     assert manager.models_dir.endswith("data\\ollama\\models")
 
 
-def test_uses_legacy_models_dir_when_default_missing(monkeypatch, tmp_path):
+def test_uses_default_data_models_dir_when_blank(tmp_path):
     exe = tmp_path / "ollama.exe"
     exe.write_bytes(b"")
-    legacy = tmp_path / "legacy-models"
-    legacy.mkdir()
-    monkeypatch.setattr("src.ollama_manager.LEGACY_MODELS_DIR", legacy)
     manager = OllamaManager(
         {"translation": {"ollama_exe": str(exe)}}
     )
-    assert manager.models_dir == str(legacy)
+    assert manager.models_dir.endswith("data\\ollama\\models")
 
 
 async def test_reuses_running_ollama():

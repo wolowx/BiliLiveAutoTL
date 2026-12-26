@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import AsyncIterator, Awaitable, Callable
+from urllib.parse import urlparse
 
 CODE_DIR = Path(__file__).resolve().parents[1]
 if str(CODE_DIR) not in sys.path:
@@ -1006,18 +1007,66 @@ def _classify_send_error(exc: Exception) -> Exception:
     return SendTransientError(text)
 
 
-async def start_local_model_service(cfg: dict) -> OllamaManager | None:
-    """本地 Ollama 方案：机器人负责启动；云端方案不启动。"""
+class _CompositeLocalServices:
+    """多个本地模型服务（例如 Ollama + 本机测试模型）的组合。"""
+
+    def __init__(self, managers):
+        self.managers = list(managers)
+
+    async def stop(self) -> None:
+        for manager in reversed(self.managers):
+            with contextlib.suppress(Exception):
+                await manager.stop()
+
+
+def _uses_qwen_local_model(translation: dict, strata_cfg) -> bool:
+    """只有当前翻译方案指向本机千问模型时才自动启动 Strata。"""
+    if not isinstance(strata_cfg, dict):
+        return False
+    if not bool(strata_cfg.get("enabled", False)):
+        return False
+    scheme_id = str(translation.get("scheme_id") or "")
+    if scheme_id in ("qwen4-local", "qwen4-local-test"):
+        return True
+    api = str(translation.get("api_base") or "")
+    try:
+        parsed = urlparse(api)
+    except ValueError:
+        return False
+    host = (parsed.hostname or "").lower()
+    if host not in ("127.0.0.1", "localhost"):
+        return False
+    try:
+        port = int(parsed.port or 0)
+        target = int(strata_cfg.get("port") or 18080)
+    except (TypeError, ValueError):
+        return False
+    return port == target
+
+
+async def start_local_model_service(cfg: dict):
+    """本地 Ollama / 千问模型：机器人负责启动；云端方案不启动。"""
     translation = cfg.get("translation") or {}
-    local = (
-        translation.get("scheme_type") == "ollama"
-        or translation.get("model_profile") == "hunyuan"
-    )
-    if not local:
+    managers = []
+    if translation.get("scheme_type") == "ollama":
+        manager = OllamaManager(cfg)
+        await manager.ensure_running()
+        managers.append(manager)
+    strata_cfg = cfg.get("strata")
+    if _uses_qwen_local_model(translation, strata_cfg):
+        from src.strata_manager import StrataManager, StrataStartError
+
+        strata = StrataManager(strata_cfg)
+        try:
+            await strata.ensure_running()
+        except StrataStartError as exc:
+            raise OllamaStartError(str(exc)) from exc
+        managers.append(strata)
+    if not managers:
         return None
-    manager = OllamaManager(cfg)
-    await manager.ensure_running()
-    return manager
+    if len(managers) == 1:
+        return managers[0]
+    return _CompositeLocalServices(managers)
 
 
 _RUNNING_DANMAKU_KEYS = (

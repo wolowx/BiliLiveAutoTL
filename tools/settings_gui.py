@@ -59,10 +59,27 @@ from src.ollama_setup import (  # noqa: E402
     hardware_info,
     installed_models,
     load_model_catalog,
+    ollama_models_dirs,
     ollama_running,
     ollama_version,
     recommend_models,
+    remove_managed_ollama,
+    remove_ollama_models,
+    runtime_dir,
     update_config_ollama,
+)
+from src.qwen_setup import (  # noqa: E402
+    QWEN4_API_BASE,
+    QWEN4_MODEL_ID,
+    QWEN4_REQUIRED_FREE_BYTES,
+    QWEN4_SCHEME_ID,
+    QWEN4_SCHEME_NAME,
+    check_qwen4_hardware,
+    choose_qwen4_install_dir,
+    configure_qwen4,
+    directory_size,
+    qwen4_status,
+    remove_qwen4,
 )
 from src.python_runtime import find_python312, python_status  # noqa: E402
 from src.stream_source import ffmpeg_version, resolve_ffmpeg  # noqa: E402
@@ -84,6 +101,7 @@ from src.model_schemes import (  # noqa: E402
     SchemeError,
     add_local_scheme,
     ensure_scheme_store,
+    load_scheme_store,
     new_scheme_id,
     normalize_scheme,
     save_scheme_store,
@@ -1403,7 +1421,7 @@ class SettingsApp(ttk.Frame):
         ).grid(row=0, column=0, sticky="w")
         _hint_label(
             tab,
-            "ffmpeg、Python、ASR 运行时/模型、Ollama 本体和模型都可以在这里查看和安装。"
+            "ffmpeg、Python、ASR 运行时/模型、Ollama 本体和模型、千问本地模型都可以在这里查看和安装。"
             "安装或下载会在新窗口显示进度。",
         ).grid(row=1, column=0, sticky="ew", pady=(4, 8))
 
@@ -1509,7 +1527,12 @@ class SettingsApp(ttk.Frame):
         )
         self.comp_ollama.grid(row=0, column=0, sticky="w")
         ollama_buttons = ttk.Frame(ollama_frame)
-        ollama_buttons.grid(row=1, column=0, sticky="w", pady=(6, 0))
+        ollama_buttons.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        ttk.Button(
+            ollama_buttons,
+            text="删除Ollama",
+            command=self._delete_ollama,
+        ).pack(side="right")
         ttk.Button(
             ollama_buttons,
             text="安装 Ollama 本体",
@@ -1541,7 +1564,12 @@ class SettingsApp(ttk.Frame):
         )
         self.comp_model_box.grid(row=0, column=1, sticky="ew")
         model_buttons = ttk.Frame(ollama_frame)
-        model_buttons.grid(row=4, column=0, sticky="w", pady=(6, 0))
+        model_buttons.grid(row=4, column=0, sticky="ew", pady=(6, 0))
+        ttk.Button(
+            model_buttons,
+            text="删除下载的模型",
+            command=self._delete_ollama_models,
+        ).pack(side="right")
         ttk.Button(
             model_buttons,
             text="刷新推荐模型",
@@ -1557,6 +1585,33 @@ class SettingsApp(ttk.Frame):
             "按本机显存和内存推荐。模型下载到 data/ollama/models。"
             "下载完成后会自动在“翻译”页新增对应方案。",
         ).grid(row=5, column=0, sticky="ew", pady=(6, 0))
+
+        qwen_frame = ttk.LabelFrame(
+            tab, text="千问本地模型 Qwen4-35B-A3B（可选）", padding=8
+        )
+        qwen_frame.grid(row=7, column=0, sticky="ew", pady=(8, 0))
+        qwen_frame.columnconfigure(0, weight=1)
+        self.comp_qwen = ttk.Label(
+            qwen_frame, text="千问模型：点击“刷新状态”查看"
+        )
+        self.comp_qwen.grid(row=0, column=0, sticky="w")
+        qwen_buttons = ttk.Frame(qwen_frame)
+        qwen_buttons.grid(row=1, column=0, sticky="w", pady=(6, 0))
+        ttk.Button(
+            qwen_buttons,
+            text="下载并配置千问模型",
+            command=self._download_qwen_model,
+        ).pack(side="left")
+        ttk.Button(
+            qwen_buttons,
+            text="删除千问模型",
+            command=self._delete_qwen_model,
+        ).pack(side="left", padx=(8, 0))
+        _hint_label(
+            qwen_frame,
+            "大小约52G，需32G内存+8G显存及以上。"
+            "下载完成后自动配置为当前翻译方案，无需再点保存，启动机器人时自动启动模型。",
+        ).grid(row=2, column=0, sticky="ew", pady=(6, 0))
 
     def _component_cfg(self) -> dict:
         try:
@@ -1646,6 +1701,53 @@ class SettingsApp(ttk.Frame):
 
         try:
             self.comp_ollama.configure(text=body)
+        except Exception:
+            pass
+
+        try:
+            qstatus = qwen4_status(self.base_dir, cfg)
+        except Exception as exc:
+            qstatus = None
+            lines.append("")
+            lines.append(f"千问本地模型：检测失败（{exc}）")
+            qlabel = "千问模型：检测失败"
+        else:
+            scheme = qstatus.get("scheme")
+            lines.append("")
+            if qstatus["installed"]:
+                size_gb = qstatus["size_bytes"] / (1024 ** 3)
+                lines.append(f"千问本地模型：已安装（{size_gb:.1f}GB）")
+                lines.append(f"  路径：{qstatus['install_dir']}")
+                lines.append(
+                    "  自动启动："
+                    + (
+                        "已配置"
+                        if qstatus["configured"]
+                        else "未配置（点击“下载并配置千问模型”可修复）"
+                    )
+                )
+                if scheme:
+                    suffix = (
+                        "（当前方案）"
+                        if qstatus["scheme_active"]
+                        else "（未选中）"
+                    )
+                    lines.append(
+                        f"  翻译方案：{scheme.get('name')}{suffix}"
+                    )
+                if qstatus["configured"]:
+                    qlabel = "千问模型：已安装，已配置自动启动"
+                else:
+                    qlabel = "千问模型：已安装，自动启动未配置"
+            elif qstatus["exists"]:
+                lines.append("千问本地模型：未安装完整")
+                lines.append(f"  路径：{qstatus['install_dir']}")
+                qlabel = "千问模型：文件不完整"
+            else:
+                lines.append("千问本地模型：未安装（可选，约52G）")
+                qlabel = "千问模型：未安装"
+        try:
+            self.comp_qwen.configure(text=qlabel)
         except Exception:
             pass
         self._set_component_text("\n".join(lines))
@@ -2180,6 +2282,404 @@ class SettingsApp(ttk.Frame):
             return
         self._refresh_components()
         messagebox.showinfo("已切换", "已写入 config.json。", parent=self)
+
+    def _delete_ollama(self) -> None:
+        base = self.base_dir
+        managed = runtime_dir(base)
+        if not managed.exists():
+            exe = find_ollama(self._component_cfg(), base)
+            if exe:
+                messagebox.showwarning(
+                    "不会删除外部 Ollama",
+                    f"当前使用的是现有 Ollama：\n{exe}\n\n"
+                    "为避免误删系统或其他目录的 Ollama，本功能只删除"
+                    "本程序下载安装到 data/runtime/ollama 的绿色版。",
+                    parent=self,
+                )
+            else:
+                messagebox.showinfo(
+                    "未安装 Ollama",
+                    "没有找到由本程序安装的 Ollama 本体。",
+                    parent=self,
+                )
+            return
+        if self._bot_running():
+            messagebox.showwarning(
+                "请先关闭机器人",
+                "机器人正在运行，请先关闭机器人后再删除 Ollama 本体。",
+                parent=self,
+            )
+            return
+        size_gb = directory_size(managed) / (1024 ** 3)
+        if not messagebox.askyesno(
+            "删除 Ollama",
+            f"将删除本程序安装的 Ollama 本体（约 {size_gb:.1f}GB）：\n"
+            f"{managed}\n\n不会删除已下载的模型。确定删除吗？",
+            parent=self,
+            default=messagebox.NO,
+        ):
+            return
+        try:
+            result = remove_managed_ollama(base, self.config_path)
+        except OSError as exc:
+            messagebox.showerror(
+                "删除失败",
+                "Ollama 本体删除失败，可能文件正在使用。\n"
+                "请先关闭机器人并退出 Ollama 后重试。\n\n"
+                f"{exc}",
+                parent=self,
+            )
+            return
+        except Exception as exc:
+            messagebox.showerror("删除失败", str(exc), parent=self)
+            return
+        self._refresh_components()
+        if not result["removed"]:
+            messagebox.showwarning(
+                "删除失败",
+                "没有删除任何 Ollama 文件，请稍后重试。",
+                parent=self,
+            )
+            return
+        extra = ""
+        remaining = find_ollama(self._component_cfg(), base)
+        if remaining:
+            extra = f"\n\n仍检测到其他 Ollama：\n{remaining}"
+        self.status.configure(text="Ollama 本体已删除")
+        messagebox.showinfo(
+            "删除完成",
+            "Ollama 本体已删除"
+            f"（释放 {result['bytes_freed'] / (1024 ** 3):.1f}GB）。"
+            f"{extra}",
+            parent=self,
+        )
+
+    def _delete_ollama_models(self) -> None:
+        base = self.base_dir
+        cfg = self._component_cfg()
+        dirs = [item for item in ollama_models_dirs(base, cfg) if item.exists()]
+        if not dirs:
+            messagebox.showinfo(
+                "没有下载的模型",
+                "没有找到本程序下载的 Ollama 模型文件。",
+                parent=self,
+            )
+            return
+        total = sum(directory_size(item) for item in dirs)
+        if total <= 0:
+            messagebox.showinfo(
+                "没有下载的模型",
+                "模型目录为空，没有可删除的模型文件。",
+                parent=self,
+            )
+            return
+        if self._bot_running() or ollama_running():
+            messagebox.showwarning(
+                "Ollama 正在运行",
+                "请先关闭机器人并退出 Ollama 后再删除模型，"
+                "避免模型文件被占用。",
+                parent=self,
+            )
+            return
+        listing = "\n".join(f"  {item}" for item in dirs)
+        if not messagebox.askyesno(
+            "删除下载的模型",
+            f"将删除以下本地模型文件（共约 {total / (1024 ** 3):.1f}GB）：\n"
+            f"{listing}\n\n"
+            "不会删除 Ollama 本体和翻译方案。确定删除吗？",
+            parent=self,
+            default=messagebox.NO,
+        ):
+            return
+        try:
+            result = remove_ollama_models(base, cfg)
+        except OSError as exc:
+            messagebox.showerror(
+                "删除失败",
+                "模型文件删除失败，可能正在被 Ollama 使用。\n"
+                "请先关闭机器人和 Ollama 后重试。\n\n"
+                f"{exc}",
+                parent=self,
+            )
+            return
+        except Exception as exc:
+            messagebox.showerror("删除失败", str(exc), parent=self)
+            return
+        self._refresh_components()
+        if not result["removed"]:
+            messagebox.showwarning(
+                "删除失败",
+                "没有删除任何模型文件，请稍后重试。",
+                parent=self,
+            )
+            return
+        self.status.configure(text="已删除下载的 Ollama 模型")
+        messagebox.showinfo(
+            "删除完成",
+            "已删除下载的本地模型"
+            f"（释放 {result['bytes_freed'] / (1024 ** 3):.1f}GB）。\n"
+            "Ollama 本体和翻译方案没有删除。",
+            parent=self,
+        )
+
+    @staticmethod
+    def _is_qwen_scheme(item: dict) -> bool:
+        scheme_id = str(item.get("id") or "")
+        if scheme_id in (QWEN4_SCHEME_ID, "qwen4-local-test"):
+            return True
+        return (
+            str(item.get("api_base") or "").rstrip("/")
+            == QWEN4_API_BASE.rstrip("/")
+            and str(item.get("model") or "").strip() == QWEN4_MODEL_ID
+        )
+
+    def _sync_after_qwen_change(
+        self, *, clean: bool, removing: bool = False
+    ) -> None:
+        if not self.load_ok:
+            return
+        if clean:
+            self.load(apply_running=False)
+            return
+        self._sync_current_scheme()
+        try:
+            disk = load_scheme_store(self.base_dir)
+        except Exception:
+            disk = None
+        if not disk:
+            return
+        disk_qwen = next(
+            (
+                dict(item)
+                for item in disk["schemes"]
+                if self._is_qwen_scheme(item)
+            ),
+            None,
+        )
+        kept = [
+            item for item in self.schemes if not self._is_qwen_scheme(item)
+        ]
+        if not removing and disk_qwen is not None:
+            ui_item = self._scheme_for_ui(disk_qwen)
+            disk_id = str(ui_item.get("id") or "")
+            kept = [
+                item
+                for item in kept
+                if str(item.get("id") or "") != disk_id
+            ]
+            kept.append(ui_item)
+            self.scheme_keys[disk_id] = scheme_key(self.base_dir, disk_qwen)
+        self.schemes = kept
+        if not self.schemes:
+            self.schemes = [
+                self._scheme_for_ui(dict(item)) for item in disk["schemes"]
+            ]
+            for item in disk["schemes"]:
+                if self._is_qwen_scheme(item):
+                    self.scheme_keys[str(item["id"])] = scheme_key(
+                        self.base_dir, item
+                    )
+        active = str(disk.get("active") or "")
+        if not any(
+            str(item.get("id") or "") == active for item in self.schemes
+        ):
+            active = (
+                str(self.schemes[0].get("id") or "") if self.schemes else ""
+            )
+        if active:
+            self._refresh_scheme_choices()
+            self._active_scheme_id = active
+            self._load_scheme_into_ui(active)
+
+    def _download_qwen_model(self) -> None:
+        try:
+            check = check_qwen4_hardware(self.base_dir)
+        except Exception as exc:
+            messagebox.showerror("硬件检测失败", str(exc), parent=self)
+            return
+        if not check["ok"]:
+            messagebox.showwarning(
+                "配置不符合要求",
+                "本机配置不满足千问模型运行要求：\n"
+                + "\n".join(f"  - {item}" for item in check["problems"])
+                + "\n\n需要 32GB 内存 + 8GB 显存及以上。",
+                parent=self,
+            )
+            return
+        status = qwen4_status(self.base_dir, self._component_cfg())
+        if status["installed"] and status["install_dir"]:
+            install_dir = Path(status["install_dir"])
+            detail = (
+                f"检测到千问模型已安装：\n{install_dir}\n\n"
+                "仍要重新下载/修复并重新配置吗？"
+            )
+        else:
+            choice = choose_qwen4_install_dir(self.base_dir)
+            if not choice["ok"]:
+                messagebox.showwarning(
+                    "磁盘空间不足",
+                    "当前所有磁盘的剩余空间都不够下载千问模型。\n"
+                    "大小约52G，至少需要约 "
+                    f"{QWEN4_REQUIRED_FREE_BYTES / (1024 ** 3):.0f}GB 可用空间。\n\n"
+                    "请清理磁盘或准备空间足够的磁盘后重试。",
+                    parent=self,
+                )
+                return
+            install_dir = Path(choice["path"])
+            detail = (
+                "将下载并配置千问本地模型 Qwen4-35B-A3B（约52G）。\n\n"
+                f"安装目录：\n{install_dir}\n"
+            )
+            if choice["fallback"]:
+                detail += (
+                    "（项目所在磁盘空间不足，已自动选择空间足够的磁盘，"
+                    f"剩余 {choice['free_bytes'] / (1024 ** 3):.1f}GB）\n"
+                )
+            detail += (
+                "\n下载完成后会自动写入配置并切换为当前翻译方案，"
+                "无需再点保存。继续吗？"
+            )
+        if not messagebox.askyesno(
+            "下载并配置千问模型",
+            detail,
+            parent=self,
+            default=messagebox.NO,
+        ):
+            return
+        self._run_component_cli(
+            "qwen_setup.py",
+            "install",
+            "--base-dir",
+            str(self.base_dir),
+            "--install-dir",
+            str(install_dir),
+            "--skip-hardware-check",
+            on_done=lambda code: self._qwen_download_done(install_dir, code),
+            message=(
+                "已在新窗口开始下载千问模型，窗口里会显示进度，"
+                "完成后会自动配置并提示。"
+            ),
+        )
+
+    def _qwen_download_done(self, install_dir: Path, code: int) -> None:
+        try:
+            self._refresh_components()
+        except Exception:
+            pass
+        if code != 0:
+            self.status.configure(text="千问模型下载或配置失败")
+            messagebox.showwarning(
+                "下载或配置失败",
+                "千问模型下载或配置失败，请查看下载窗口中的错误信息。\n"
+                "已下载的文件会保留，再次点击“下载并配置千问模型”可继续。",
+                parent=self,
+            )
+            return
+        was_dirty = bool(self.load_ok and self._collect() != self.original)
+        try:
+            scheme = configure_qwen4(
+                self.base_dir, install_dir, activate=True
+            )
+        except Exception as exc:
+            self.status.configure(text="千问模型已下载，但写入配置失败")
+            messagebox.showwarning(
+                "配置失败",
+                f"模型已下载，但写入机器人配置失败：\n{exc}",
+                parent=self,
+            )
+            try:
+                self._refresh_components()
+            except Exception:
+                pass
+            return
+        try:
+            self._sync_after_qwen_change(clean=not was_dirty, removing=False)
+        except Exception:
+            pass
+        try:
+            self._refresh_components()
+        except Exception:
+            pass
+        self.status.configure(text="千问模型已下载并配置，可直接启动机器人")
+        messagebox.showinfo(
+            "下载并配置完成",
+            f"千问本地模型已下载并配置为当前翻译方案“{scheme['name']}”。\n\n"
+            "无需再点击保存，直接点击“启动机器人”即可，"
+            "机器人会自动启动该模型。",
+            parent=self,
+        )
+
+    def _delete_qwen_model(self) -> None:
+        cfg = self._component_cfg()
+        status = qwen4_status(self.base_dir, cfg)
+        has_config = isinstance(cfg.get("strata"), dict) or bool(
+            status.get("scheme")
+        )
+        if not status["exists"] and not has_config:
+            messagebox.showinfo(
+                "未安装千问模型",
+                "没有找到已下载的千问模型或相关配置。",
+                parent=self,
+            )
+            return
+        if self._bot_running():
+            messagebox.showwarning(
+                "请先关闭机器人",
+                "机器人正在运行，请先关闭机器人后再删除千问模型。",
+                parent=self,
+            )
+            return
+        size_text = (
+            f"（约 {status['size_bytes'] / (1024 ** 3):.1f}GB）"
+            if status["size_bytes"]
+            else ""
+        )
+        target = status["install_dir"] or "未找到安装目录"
+        if not messagebox.askyesno(
+            "删除千问模型",
+            f"将删除千问本地模型文件{size_text}以及自动配置"
+            f"（翻译方案和自动启动配置）：\n{target}\n\n"
+            "删除后无法恢复，确定删除吗？",
+            parent=self,
+            default=messagebox.NO,
+        ):
+            return
+        was_dirty = bool(self.load_ok and self._collect() != self.original)
+        try:
+            result = remove_qwen4(self.base_dir)
+        except Exception as exc:
+            messagebox.showerror("删除失败", str(exc), parent=self)
+            return
+        try:
+            self._sync_after_qwen_change(clean=not was_dirty, removing=True)
+        except Exception:
+            pass
+        try:
+            self._refresh_components()
+        except Exception:
+            pass
+        if result.get("delete_error"):
+            self.status.configure(text="千问配置已删除，但模型文件未删完")
+            messagebox.showwarning(
+                "模型文件未完全删除",
+                "已删除翻译方案和自动启动配置，但模型文件删除失败：\n"
+                f"{result['delete_error']}\n\n"
+                "请先关闭占用文件的程序后手动删除：\n"
+                f"{result['install_dir']}",
+                parent=self,
+            )
+            return
+        if result["deleted"]:
+            detail = (
+                f"已删除千问模型文件{size_text}及自动配置"
+                f"（释放 {result['bytes_freed'] / (1024 ** 3):.1f}GB）。"
+            )
+        elif result["removed_schemes"] or has_config:
+            detail = "已删除千问模型的翻译方案和自动启动配置。"
+        else:
+            detail = "没有找到可删除的千问模型文件或配置。"
+        self.status.configure(text="千问模型及配置已删除")
+        messagebox.showinfo("删除完成", detail, parent=self)
 
     def _console_python(self) -> str:
         exe = Path(sys.executable)
@@ -4589,7 +5089,7 @@ class SettingsApp(ttk.Frame):
             "max_speech_seconds": self.var_max_speech.get(),
             "silence_seconds": self.var_silence.get(),
             "model": self.var_model.get(),
-            "model_profile": "hunyuan" if kind == "ollama" else "custom",
+            "model_profile": "ollama" if kind == "ollama" else "custom",
             "api_base": api_base or "https://api.openai.com/v1",
             "gemini_api_base": (
                 "https://generativelanguage.googleapis.com/v1beta/openai/"

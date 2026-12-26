@@ -15,6 +15,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from src.asr_setup import detect_nvidia_gpus
+from src.win_process import terminate_processes_under
 
 log = logging.getLogger("autotl.ollama_setup")
 
@@ -465,4 +466,140 @@ def hardware_info(root: Path | None = None, runner=subprocess.run) -> dict:
         "vram_gb": vram,
         "ram_gb": _total_ram_gb(),
         "disk_free_gb": round(free, 1),
+    }
+
+def _directory_size(path: Path) -> int:
+    total = 0
+    target = Path(path)
+    if target.is_file():
+        try:
+            return target.stat().st_size
+        except OSError:
+            return 0
+    if not target.exists():
+        return 0
+    for item in target.rglob("*"):
+        try:
+            if item.is_file():
+                total += item.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
+def ollama_models_dirs(
+    root: Path | None = None, cfg: dict | None = None
+) -> list[Path]:
+    """返回本程序管理的 Ollama 模型目录（存在或配置过的）。"""
+    base = Path(root or ROOT)
+    candidates: list[Path] = []
+    configured = str(
+        ((cfg or {}).get("translation") or {}).get("ollama_models_dir") or ""
+    ).strip()
+    if configured:
+        candidates.append(Path(configured))
+    candidates.append(base / "data" / "ollama" / "models")
+    result: list[Path] = []
+    seen: set[str] = set()
+    for item in candidates:
+        key = str(item.resolve()) if item.exists() else str(item)
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(item)
+    return result
+
+
+def _safe_managed_dir(path: Path, base: Path) -> bool:
+    try:
+        resolved = Path(path).resolve()
+        base_resolved = base.resolve()
+    except OSError:
+        return False
+    if resolved == base_resolved:
+        return False
+    if len(resolved.parts) <= 2:
+        return False
+    return True
+
+
+def remove_managed_ollama(
+    root: Path | None = None, config_path: Path | None = None
+) -> dict:
+    """删除项目托管的 Ollama 绿色版及其下载包，清掉指向它的配置。"""
+    base = Path(root or ROOT)
+    runtime = runtime_dir(base)
+    bytes_freed = _directory_size(runtime)
+    removed_paths: list[str] = []
+    if runtime.exists() and _safe_managed_dir(runtime, base):
+        terminate_processes_under(runtime)
+        shutil.rmtree(runtime)
+        removed_paths.append(str(runtime))
+    downloads = base / "data" / "runtime" / "downloads"
+    if downloads.is_dir():
+        for archive in downloads.glob("ollama-*"):
+            try:
+                if archive.is_file():
+                    bytes_freed += archive.stat().st_size
+                    archive.unlink()
+                    removed_paths.append(str(archive))
+            except OSError:
+                continue
+    cfg_path = Path(config_path) if config_path else base / "config.json"
+    cleared = False
+    if removed_paths and cfg_path.is_file():
+        try:
+            data = json.loads(cfg_path.read_text(encoding="utf-8"))
+            translation = data.get("translation")
+            exe = (
+                str((translation or {}).get("ollama_exe") or "").strip()
+                if isinstance(translation, dict)
+                else ""
+            )
+            if exe:
+                try:
+                    inside = Path(exe).resolve().is_relative_to(
+                        runtime.resolve()
+                    )
+                except (OSError, ValueError):
+                    inside = False
+                if inside:
+                    translation["ollama_exe"] = ""
+                    tmp = cfg_path.with_suffix(cfg_path.suffix + ".tmp")
+                    tmp.write_text(
+                        json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+                        encoding="utf-8",
+                    )
+                    tmp.replace(cfg_path)
+                    cleared = True
+        except (OSError, ValueError):
+            pass
+    return {
+        "removed": bool(removed_paths),
+        "paths": removed_paths,
+        "bytes_freed": bytes_freed,
+        "config_cleared": cleared,
+    }
+
+
+def remove_ollama_models(
+    root: Path | None = None, cfg: dict | None = None
+) -> dict:
+    """删除下载到本程序的 Ollama 模型文件。"""
+    base = Path(root or ROOT)
+    removed: list[str] = []
+    bytes_freed = 0
+    for directory in ollama_models_dirs(base, cfg):
+        if not directory.exists():
+            continue
+        if not _safe_managed_dir(directory, base):
+            continue
+        size = _directory_size(directory)
+        shutil.rmtree(directory)
+        bytes_freed += size
+        removed.append(str(directory))
+    return {
+        "removed": bool(removed),
+        "paths": removed,
+        "bytes_freed": bytes_freed,
     }

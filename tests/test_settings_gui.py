@@ -30,6 +30,29 @@ def prepare(tmp_path, *, room="24481463"):
         (tmp_path / "用户设置.ini").write_text(text, encoding="utf-8")
 
 
+def _seed_local_ollama(tmp_path, context_turns=13, temperature=0.3):
+    from src.model_schemes import add_local_scheme, ensure_scheme_store
+
+    shutil.copy(ROOT / "models.json", tmp_path / "models.json")
+    ensure_scheme_store(tmp_path)
+    scheme, _created = add_local_scheme(tmp_path, "qwen3:8b")
+    store = load_scheme_store(tmp_path)
+    schemes = []
+    for item in store["schemes"]:
+        if item["id"] == scheme["id"]:
+            item = dict(item)
+            item["context_turns"] = context_turns
+            item["temperature"] = temperature
+        schemes.append(item)
+    from src.model_schemes import save_scheme_store
+
+    save_scheme_store(
+        tmp_path,
+        {"version": 2, "active": store["active"], "schemes": schemes},
+    )
+    return scheme["name"]
+
+
 def _widget_texts(widget):
     texts = []
     try:
@@ -86,7 +109,7 @@ def test_settings_app_loads_example_files(tmp_path):
         assert app.var_scheme.get() == "DeepSeek"
         assert app.var_scheme_name.get() == "DeepSeek"
         assert app._scheme_type_value() == "openai"
-        assert len(app.schemes) == 4
+        assert len(app.schemes) == 3
         example = (tmp_path / "提示词.example.txt").read_text(
             encoding="utf-8"
         )
@@ -121,10 +144,18 @@ def test_components_tab_has_buttons(tmp_path):
             "下载 ASR 模型",
             "安装 Python 3.12",
             "安装 Ollama 本体",
+            "删除Ollama",
             "刷新推荐模型",
             "下载所选本地模型",
+            "删除下载的模型",
+            "下载并配置千问模型",
+            "删除千问模型",
         ):
             assert label in texts
+        assert any(
+            "大小约52G，需32G内存+8G显存及以上" in text
+            for text in texts
+        )
         for title in (
             "ffmpeg（必须）",
             "语音识别 ASR（必须）",
@@ -681,6 +712,7 @@ def test_download_ollama_model_registers_local_scheme(monkeypatch, tmp_path):
 
 def test_settings_app_switch_scheme_switches_all_fields(tmp_path):
     prepare(tmp_path)
+    local_name = _seed_local_ollama(tmp_path)
     try:
         root = tkinter.Tk()
     except tkinter.TclError:
@@ -692,12 +724,12 @@ def test_settings_app_switch_scheme_switches_all_fields(tmp_path):
         assert "disabled" not in app.temperature_spin.state()
         assert "disabled" not in app.show_key_check.state()
 
-        app.var_scheme.set("本地 Hunyuan")
+        app.var_scheme.set(local_name)
         app._on_scheme_selected()
-        assert app.var_scheme_name.get() == "本地 Hunyuan"
+        assert app.var_scheme_name.get() == local_name
         assert app._scheme_type_value() == "ollama"
         assert app.var_api_base.get() == "http://127.0.0.1:11434/v1"
-        assert app.var_model.get() == "hunyuan-mt-7b:q5_k_m"
+        assert app.var_model.get() == "qwen3:8b"
         assert app.var_context.get() == "13"
         assert "disabled" not in app.temperature_spin.state()
         assert "disabled" in app.show_key_check.state()
@@ -710,7 +742,7 @@ def test_settings_app_switch_scheme_switches_all_fields(tmp_path):
         app._on_scheme_selected()
         assert app.var_context.get() == "10"
         assert app.var_temperature.get() == "0.3"
-        app.var_scheme.set("本地 Hunyuan")
+        app.var_scheme.set(local_name)
         app._on_scheme_selected()
         assert app.var_context.get() == "6"
         assert app.var_temperature.get() == "0.2"
@@ -729,6 +761,7 @@ def test_settings_app_switch_scheme_switches_all_fields(tmp_path):
 
 def test_settings_app_exposes_model_behavior_options(tmp_path):
     prepare(tmp_path)
+    local_name = _seed_local_ollama(tmp_path)
     try:
         root = tkinter.Tk()
     except tkinter.TclError:
@@ -745,7 +778,7 @@ def test_settings_app_exposes_model_behavior_options(tmp_path):
         app._on_scheme_selected()
         assert app.var_thinking.get() == gui_mod._THINKING_LABELS["auto"]
 
-        app.var_scheme.set("本地 Hunyuan")
+        app.var_scheme.set(local_name)
         app._on_scheme_selected()
         assert app.var_thinking.get() == gui_mod._THINKING_LABELS["off"]
         assert "disabled" in app.thinking_combo.state()
@@ -838,6 +871,7 @@ def test_scroll_wheel_over_value_widgets_does_not_change_them(tmp_path):
 
 def test_settings_app_switch_back_without_edits_is_not_dirty(tmp_path):
     prepare(tmp_path)
+    local_name = _seed_local_ollama(tmp_path)
     try:
         root = tkinter.Tk()
     except tkinter.TclError:
@@ -846,7 +880,7 @@ def test_settings_app_switch_back_without_edits_is_not_dirty(tmp_path):
     try:
         app = SettingsApp(root, base_dir=tmp_path)
         original = app._collect()
-        app.var_scheme.set("本地 Hunyuan")
+        app.var_scheme.set(local_name)
         app._on_scheme_selected()
         app.var_scheme.set("DeepSeek")
         app._on_scheme_selected()
@@ -859,6 +893,7 @@ def test_settings_app_local_scheme_can_set_temperature_without_key(
     tmp_path, monkeypatch
 ):
     prepare(tmp_path)
+    local_name = _seed_local_ollama(tmp_path)
     monkeypatch.setattr(
         "tools.settings_gui.messagebox.askyesno",
         lambda *args, **kwargs: True,
@@ -870,7 +905,7 @@ def test_settings_app_local_scheme_can_set_temperature_without_key(
     root.withdraw()
     try:
         app = SettingsApp(root, base_dir=tmp_path)
-        app.var_scheme.set("本地 Hunyuan")
+        app.var_scheme.set(local_name)
         app._on_scheme_selected()
         app.var_context.set("5")
         app.var_temperature.set("0.15")
@@ -879,11 +914,15 @@ def test_settings_app_local_scheme_can_set_temperature_without_key(
     finally:
         root.destroy()
     store = load_scheme_store(tmp_path)
-    local = next(item for item in store["schemes"] if item["id"] == "hunyuan")
+    local = next(
+        item
+        for item in store["schemes"]
+        if item["type"] == "ollama" and item["model"] == "qwen3:8b"
+    )
     assert local["context_turns"] == 5
     assert local["temperature"] == pytest.approx(0.15)
     ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
-    assert "翻译方案 = 本地 Hunyuan" in ini_text
+    assert f"翻译方案 = {local_name}" in ini_text
 
 
 def test_settings_app_custom_scheme_saves_key_encrypted(
@@ -2896,3 +2935,301 @@ def test_settings_app_shutdown_after_live_is_exclusive_and_saves(
     )
     assert hot["values"]["shutdown_after_live"] is True
     assert hot["values"]["keep_waiting"] is False
+
+
+def test_qwen_download_blocks_when_hardware_insufficient(
+    tmp_path, monkeypatch
+):
+    prepare(tmp_path)
+    warnings = []
+    monkeypatch.setattr(
+        gui_mod,
+        "check_qwen4_hardware",
+        lambda *_a, **_k: {
+            "ok": False,
+            "problems": ["内存不足：需要 32GB 及以上，当前约 16.0GB"],
+        },
+    )
+    monkeypatch.setattr(
+        gui_mod.messagebox,
+        "showwarning",
+        lambda title, message, **kwargs: warnings.append((title, message)),
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        calls = []
+        app._run_component_cli = lambda *a, **k: calls.append((a, k))
+        app._download_qwen_model()
+        assert calls == []
+        assert warnings
+        assert warnings[0][0] == "配置不符合要求"
+        assert "内存不足" in warnings[0][1]
+    finally:
+        root.destroy()
+
+
+def test_qwen_download_blocks_when_no_disk_enough(tmp_path, monkeypatch):
+    prepare(tmp_path)
+    warnings = []
+    monkeypatch.setattr(
+        gui_mod,
+        "check_qwen4_hardware",
+        lambda *_a, **_k: {"ok": True, "problems": []},
+    )
+    monkeypatch.setattr(
+        gui_mod,
+        "qwen4_status",
+        lambda *_a, **_k: {"installed": False, "install_dir": ""},
+    )
+    monkeypatch.setattr(
+        gui_mod,
+        "choose_qwen4_install_dir",
+        lambda *_a, **_k: {
+            "ok": False,
+            "path": tmp_path / "data" / "qwen4",
+            "free_bytes": 0,
+            "fallback": False,
+        },
+    )
+    monkeypatch.setattr(
+        gui_mod.messagebox,
+        "showwarning",
+        lambda title, message, **kwargs: warnings.append((title, message)),
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        calls = []
+        app._run_component_cli = lambda *a, **k: calls.append((a, k))
+        app._download_qwen_model()
+        assert calls == []
+        assert warnings and warnings[0][0] == "磁盘空间不足"
+    finally:
+        root.destroy()
+
+
+def test_qwen_download_configures_without_save(tmp_path, monkeypatch):
+    prepare(tmp_path)
+    install_dir = tmp_path / "data" / "qwen4"
+    infos = []
+    warnings = []
+    monkeypatch.setattr(
+        gui_mod,
+        "check_qwen4_hardware",
+        lambda *_a, **_k: {"ok": True, "problems": []},
+    )
+    monkeypatch.setattr(
+        gui_mod,
+        "qwen4_status",
+        lambda *_a, **_k: {
+            "installed": False,
+            "exists": False,
+            "install_dir": str(install_dir),
+            "configured": False,
+            "size_bytes": 0,
+            "scheme": None,
+            "scheme_active": False,
+        },
+    )
+    monkeypatch.setattr(
+        gui_mod,
+        "choose_qwen4_install_dir",
+        lambda *_a, **_k: {
+            "ok": True,
+            "path": install_dir,
+            "free_bytes": 200 * 1024 ** 3,
+            "fallback": False,
+        },
+    )
+    monkeypatch.setattr(
+        gui_mod.messagebox, "askyesno", lambda *a, **k: True
+    )
+    monkeypatch.setattr(
+        gui_mod.messagebox,
+        "showinfo",
+        lambda title, message, **kwargs: infos.append((title, message)),
+    )
+    monkeypatch.setattr(
+        gui_mod.messagebox,
+        "showwarning",
+        lambda title, message, **kwargs: warnings.append((title, message)),
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        calls = []
+
+        def fake_cli(script, *args, **kwargs):
+            calls.append((script, args, kwargs))
+            return None
+
+        app._run_component_cli = fake_cli
+        app._download_qwen_model()
+        assert len(calls) == 1
+        script, args, kwargs = calls[0]
+        assert script == "qwen_setup.py"
+        assert args[:2] == (
+            "install",
+            "--base-dir",
+        )
+        assert "--install-dir" in args
+        assert str(install_dir) in args
+        assert "进度" in kwargs["message"]
+        kwargs["on_done"](0)
+
+        assert not warnings
+        assert any(title == "下载并配置完成" for title, _ in infos)
+        success = next(
+            message for title, message in infos if title == "下载并配置完成"
+        )
+        assert "无需再点击保存" in success
+        store = load_scheme_store(tmp_path)
+        assert store["active"] == gui_mod.QWEN4_SCHEME_ID
+        assert app.var_scheme.get() == gui_mod.QWEN4_SCHEME_NAME
+        assert app._collect() == app.original
+        cfg = json.loads(
+            (tmp_path / "config.json").read_text(encoding="utf-8")
+        )
+        assert cfg["strata"]["enabled"] is True
+        assert cfg["strata"]["install_dir"] == str(install_dir.resolve())
+    finally:
+        root.destroy()
+
+
+def test_delete_qwen_model_removes_files_scheme_and_config(
+    tmp_path, monkeypatch
+):
+    prepare(tmp_path)
+    install_dir = tmp_path / "data" / "qwen4"
+    install_dir.mkdir(parents=True)
+    (install_dir / "qwen4-install.json").write_text("{}", encoding="utf-8")
+    (install_dir / "model.bin").write_bytes(b"x" * 100)
+    gui_mod.configure_qwen4(tmp_path, install_dir)
+    infos = []
+    monkeypatch.setattr(
+        gui_mod.messagebox, "askyesno", lambda *a, **k: True
+    )
+    monkeypatch.setattr(
+        gui_mod.messagebox,
+        "showinfo",
+        lambda title, message, **kwargs: infos.append((title, message)),
+    )
+    monkeypatch.setattr(
+        gui_mod.messagebox,
+        "showwarning",
+        lambda *a, **kwargs: None,
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        assert app.var_scheme.get() == gui_mod.QWEN4_SCHEME_NAME
+        app._bot_running = lambda: False
+        app._refresh_components = lambda: None
+        app._delete_qwen_model()
+        assert not install_dir.exists()
+        store = load_scheme_store(tmp_path)
+        assert all(
+            item["id"] != gui_mod.QWEN4_SCHEME_ID
+            for item in store["schemes"]
+        )
+        assert app.var_scheme.get() != gui_mod.QWEN4_SCHEME_NAME
+        cfg = json.loads(
+            (tmp_path / "config.json").read_text(encoding="utf-8")
+        )
+        assert "strata" not in cfg
+        assert app._collect() == app.original
+        assert any(title == "删除完成" for title, _ in infos)
+    finally:
+        root.destroy()
+
+
+def test_delete_ollama_removes_managed_runtime(tmp_path, monkeypatch):
+    prepare(tmp_path)
+    runtime = tmp_path / "data" / "runtime" / "ollama"
+    exe = runtime / "0.40.21" / "ollama.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"x" * 100)
+    infos = []
+    monkeypatch.setattr(
+        gui_mod.messagebox, "askyesno", lambda *a, **k: True
+    )
+    monkeypatch.setattr(
+        gui_mod.messagebox,
+        "showinfo",
+        lambda title, message, **kwargs: infos.append((title, message)),
+    )
+    monkeypatch.setattr(gui_mod, "find_ollama", lambda *_a, **_k: None)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        cfg = json.loads(
+            (tmp_path / "config.json").read_text(encoding="utf-8")
+        )
+        cfg["translation"]["ollama_exe"] = str(exe)
+        (tmp_path / "config.json").write_text(
+            json.dumps(cfg, ensure_ascii=False), encoding="utf-8"
+        )
+        app._refresh_components = lambda: None
+        app._delete_ollama()
+        assert not runtime.exists()
+        updated = json.loads(
+            (tmp_path / "config.json").read_text(encoding="utf-8")
+        )
+        assert updated["translation"]["ollama_exe"] == ""
+        assert any(title == "删除完成" for title, _ in infos)
+    finally:
+        root.destroy()
+
+
+def test_delete_ollama_models_removes_downloaded_files(
+    tmp_path, monkeypatch
+):
+    prepare(tmp_path)
+    models = tmp_path / "data" / "ollama" / "models"
+    blob = models / "blobs" / "abc"
+    blob.parent.mkdir(parents=True)
+    blob.write_bytes(b"m" * 100)
+    infos = []
+    monkeypatch.setattr(
+        gui_mod.messagebox, "askyesno", lambda *a, **k: True
+    )
+    monkeypatch.setattr(
+        gui_mod.messagebox,
+        "showinfo",
+        lambda title, message, **kwargs: infos.append((title, message)),
+    )
+    monkeypatch.setattr(gui_mod, "ollama_running", lambda: False)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app._refresh_components = lambda: None
+        app._delete_ollama_models()
+        assert not models.exists()
+        assert any(title == "删除完成" for title, _ in infos)
+    finally:
+        root.destroy()

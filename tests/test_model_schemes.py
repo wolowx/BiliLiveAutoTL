@@ -127,7 +127,7 @@ def test_local_scheme_forces_fixed_api_base_and_model():
         }
     )
     assert scheme["api_base"] == LOCAL_API_BASE
-    assert scheme["model"] == "hunyuan-mt-7b:q5_k_m"
+    assert scheme["model"] == "qwen3:8b"
     assert scheme["proxy"] == ""
     assert scheme["thinking_style"] == "off"
 
@@ -193,7 +193,7 @@ def test_new_scheme_id_is_safe():
     assert "\\" not in scheme_id
 
 
-def test_build_legacy_store_keeps_all_four_profiles(tmp_path, monkeypatch):
+def test_build_legacy_store_keeps_cloud_profiles(tmp_path, monkeypatch):
     write_scheme_key(tmp_path, "gemini", "gemini-encrypted")
     # build_legacy_store reads the old encrypted Gemini/custom key files.
     monkeypatch.setattr(
@@ -206,7 +206,7 @@ def test_build_legacy_store_keeps_all_four_profiles(tmp_path, monkeypatch):
         tmp_path, legacy_ini(), legacy_config()
     )
     by_id = {scheme["id"]: scheme for scheme in store["schemes"]}
-    assert set(by_id) == {"deepseek", "gemini", "custom", "hunyuan"}
+    assert set(by_id) == {"deepseek", "gemini", "custom"}
     assert store["active"] == "custom"
     assert by_id["deepseek"]["model"] == "deepseek-chat"
     assert by_id["deepseek"]["context_turns"] == 8
@@ -214,13 +214,9 @@ def test_build_legacy_store_keeps_all_four_profiles(tmp_path, monkeypatch):
     assert by_id["gemini"]["proxy"] == "http://127.0.0.1:7897"
     assert by_id["custom"]["model"] == "silicon-model"
     assert by_id["custom"]["temperature"] == pytest.approx(0.2)
-    assert by_id["hunyuan"]["type"] == "ollama"
-    assert by_id["hunyuan"]["context_turns"] == 2
-    assert by_id["hunyuan"]["temperature"] == pytest.approx(0.1)
     assert keys["deepseek"] == "sk-plaintext-deepseek"
     assert keys["gemini"] == "gemini-key"
     assert keys["custom"] == "custom-key"
-    assert keys["hunyuan"] == ""
 
 
 def test_openai_scheme_defaults_to_auto_thinking_and_new_flags():
@@ -386,17 +382,21 @@ def test_add_local_scheme_creates_once_and_keeps_active(tmp_path):
     )
 
 
-def test_add_local_scheme_reuses_default_hunyuan(tmp_path):
+def test_add_local_scheme_creates_when_no_builtin_local_scheme(tmp_path):
+    shutil.copy(ROOT / "models.json", tmp_path / "models.json")
     ensure_scheme_store(tmp_path, ini=legacy_ini(), config=legacy_config())
     before = load_scheme_store(tmp_path)
+    assert not any(
+        item["type"] == "ollama" for item in before["schemes"]
+    )
 
-    scheme, added = add_local_scheme(tmp_path, "hunyuan-mt-7b:q5_k_m")
+    scheme, added = add_local_scheme(tmp_path, "qwen3:8b")
 
-    assert added is False
-    assert scheme["name"] == "本地 Hunyuan"
+    assert added is True
+    assert scheme["name"] == "本地 Qwen3 8B"
     assert len(load_scheme_store(tmp_path)["schemes"]) == len(
         before["schemes"]
-    )
+    ) + 1
 
 
 def test_add_local_scheme_avoids_duplicate_name(tmp_path):

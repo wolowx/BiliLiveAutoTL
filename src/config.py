@@ -164,13 +164,6 @@ DEFAULTS: dict = {
 
 # 本地模型固定走 Ollama 的 OpenAI 兼容接口；DeepSeek 继续用 config.json 里的字段。
 TRANSLATION_PROFILES: dict[str, dict] = {
-    "hunyuan": {
-        "api_base": "http://127.0.0.1:11434/v1",
-        "api_key": "ollama",
-        "model": "hunyuan-mt-7b:q5_k_m",
-        "thinking_style": "off",
-        "timeout_seconds": 20,
-    },
     "gemini": {
         "api_base": (
             "https://generativelanguage.googleapis.com/v1beta/openai/"
@@ -362,10 +355,6 @@ _PROFILE_ALIASES = {
     "deepseek": "deepseek",
     "云端": "deepseek",
     "deepseek-flash": "deepseek",
-    "hunyuan": "hunyuan",
-    "local": "hunyuan",
-    "本地": "hunyuan",
-    "hunyuan-mt-7b": "hunyuan",
     "gemini": "gemini",
     "谷歌": "gemini",
     "google": "gemini",
@@ -383,7 +372,7 @@ def _apply_translation_profile(cfg: dict, base_dir: Path) -> None:
     if profile is None:
         raise ConfigError(
             "翻译模型",
-            "只能填 deepseek、gemini、custom 或 hunyuan（本地）",
+            "只能填 deepseek、gemini 或 custom",
         )
     translation["model_profile"] = profile
 
@@ -424,17 +413,6 @@ def _apply_translation_profile(cfg: dict, base_dir: Path) -> None:
         translation["timeout_seconds"] = max(30.0, timeout)
         return
 
-    if profile != "hunyuan":
-        return
-
-    translation.update(TRANSLATION_PROFILES["hunyuan"])
-    translation["context_turns"] = translation.get("local_context_turns", 3)
-    translation["temperature"] = translation.get("local_temperature", 0.3)
-    try:
-        timeout = float(translation.get("timeout_seconds", 20))
-    except (TypeError, ValueError):
-        timeout = 20.0
-    translation["timeout_seconds"] = max(20.0, timeout)
 
 
 def _apply_scheme_profile(cfg: dict, base_dir: Path) -> bool:
@@ -468,7 +446,7 @@ def _apply_scheme_profile(cfg: dict, base_dir: Path) -> bool:
     translation["scheme_id"] = str(scheme.get("id") or "")
     translation["scheme_name"] = str(scheme.get("name") or "")
     translation["scheme_type"] = kind
-    translation["model_profile"] = "hunyuan" if kind == "ollama" else "openai"
+    translation["model_profile"] = "ollama" if kind == "ollama" else "openai"
     translation["api_base"] = str(scheme.get("api_base") or "")
     translation["model"] = str(scheme.get("model") or "")
     translation["proxy"] = (

@@ -361,7 +361,7 @@ def _mode_value(
 
 
 _DEEPSEEK_PROFILES = {"", "deepseek", "云端", "deepseek-flash"}
-_HUNYUAN_PROFILES = {"hunyuan", "local", "本地", "hunyuan-mt-7b"}
+_LOCAL_PROFILES = {"ollama", "local", "本地"}
 _GEMINI_PROFILES = {"gemini", "google", "谷歌"}
 _CUSTOM_PROFILES = {"custom", "openai", "自定义"}
 
@@ -374,14 +374,14 @@ def _model_profile_value(
         return default
     if text in _DEEPSEEK_PROFILES:
         return "deepseek"
-    if text in _HUNYUAN_PROFILES:
-        return "hunyuan"
+    if text in _LOCAL_PROFILES:
+        return "ollama"
     if text in _GEMINI_PROFILES:
         return "gemini"
     if text in _CUSTOM_PROFILES:
         return "custom"
     raise SettingsError(
-        f"{label} 只能填 deepseek、gemini、custom 或 hunyuan（本地）"
+        f"{label} 只能填 deepseek、gemini、custom 或 ollama（本地）"
     )
 
 
@@ -516,7 +516,7 @@ def parse_settings(raw: dict) -> dict:
 
     model_profile = _model_profile_value(raw, "model_profile", "翻译模型")
     model = _text(raw, "model")
-    if not model and model_profile != "hunyuan":
+    if not model:
         raise SettingsError("模型 不能为空")
 
     api_base = _text(raw, "api_base") or "https://api.deepseek.com"

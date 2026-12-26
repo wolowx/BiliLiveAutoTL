@@ -20,6 +20,9 @@ from src.ollama_setup import (
     parse_vram_gb,
     pull_model,
     recommend_models,
+    remove_managed_ollama,
+    remove_ollama_models,
+    runtime_dir,
 )
 
 
@@ -111,8 +114,11 @@ def test_ollama_version_reads_output():
 
 def test_load_model_catalog():
     catalog = load_model_catalog(ROOT / "models.json")
-    assert len(catalog) >= 20
-    assert any(model["id"] == "hunyuan-mt-7b:q5_k_m" for model in catalog)
+    assert len(catalog) >= 19
+    assert any(model["id"] == "qwen3:8b" for model in catalog)
+    assert not any(
+        str(model["id"]).startswith("hunyuan-mt-7b:") for model in catalog
+    )
 
 
 def test_recommend_models_8gb_vram():
@@ -120,8 +126,8 @@ def test_recommend_models_8gb_vram():
     hardware = {"vram_gb": 8.0, "ram_gb": 32.0, "disk_free_gb": 100.0}
     result = {item["id"]: item for item in recommend_models(catalog, hardware)}
 
-    assert result["hunyuan-mt-7b:q5_k_m"]["level"] == "推荐"
-    assert result["hunyuan-mt-7b:q8_0"]["level"] != "推荐"
+    assert result["qwen3:8b"]["level"] == "推荐"
+    assert result["qwen3:14b"]["level"] != "推荐"
     assert result["llama3.3:70b"]["level"] == "不适合"
     assert result["qwen3:4b"]["level"] == "推荐"
 
@@ -130,8 +136,8 @@ def test_recommend_models_low_disk():
     catalog = load_model_catalog(ROOT / "models.json")
     hardware = {"vram_gb": 8.0, "ram_gb": 32.0, "disk_free_gb": 3.0}
     result = {item["id"]: item for item in recommend_models(catalog, hardware)}
-    assert result["hunyuan-mt-7b:q5_k_m"]["level"] == "不适合"
-    assert "磁盘" in result["hunyuan-mt-7b:q5_k_m"]["reason"]
+    assert result["qwen3:8b"]["level"] == "不适合"
+    assert "磁盘" in result["qwen3:8b"]["reason"]
 
 
 def test_ollama_running_true_and_false():
@@ -158,16 +164,16 @@ def test_installed_models_reads_local_api():
                 200,
                 json={
                     "models": [
-                        {"name": "hunyuan-mt-7b:q5_k_m"},
                         {"name": "qwen3:8b"},
+                        {"name": "gemma3:4b"},
                     ]
                 },
             )
         )
     )
     assert installed_models(client=client) == [
-        "hunyuan-mt-7b:q5_k_m",
         "qwen3:8b",
+        "gemma3:4b",
     ]
 
 
@@ -190,7 +196,7 @@ def test_pull_model_sets_models_dir(tmp_path):
 
     pull_model(
         "ollama.exe",
-        "hunyuan-mt-7b:q5_k_m",
+        "qwen3:8b",
         tmp_path / "ollama-models",
         runner,
     )
@@ -198,7 +204,7 @@ def test_pull_model_sets_models_dir(tmp_path):
     assert calls[0][0] == [
         "ollama.exe",
         "pull",
-        "hunyuan-mt-7b:q5_k_m",
+        "qwen3:8b",
     ]
     assert calls[0][1]["env"]["OLLAMA_MODELS"] == str(
         tmp_path / "ollama-models"
@@ -234,13 +240,13 @@ def test_model_download_url_encodes_file():
     entry = {
         "download": {
             "kind": "modelscope",
-            "repo": "DevQuasar/tencent.Hunyuan-MT-7B-GGUF",
+            "repo": "unsloth/Qwen4-35B-A3B-GGUF",
             "file": "sub dir/model.gguf",
             "revision": "master",
         }
     }
     url = model_download_url(entry)
-    assert "DevQuasar/tencent.Hunyuan-MT-7B-GGUF" in url
+    assert "unsloth/Qwen4-35B-A3B-GGUF" in url
     assert "FilePath=sub%20dir/model.gguf" in url
     assert "Revision=master" in url
 
@@ -261,11 +267,11 @@ def test_ensure_model_uses_modelscope_and_ollama_create(tmp_path):
 
     catalog = [
         {
-            "id": "hunyuan-mt-7b:q5_k_m",
+            "id": "qwen3:8b",
             "download": {
                 "kind": "modelscope",
-                "repo": "DevQuasar/tencent.Hunyuan-MT-7B-GGUF",
-                "file": "tencent.Hunyuan-MT-7B.Q5_K_M.gguf",
+                "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+                "file": "model.gguf",
                 "revision": "master",
             },
         }
@@ -273,7 +279,7 @@ def test_ensure_model_uses_modelscope_and_ollama_create(tmp_path):
     models_dir = tmp_path / "models"
 
     model = ensure_model(
-        "hunyuan-mt-7b:q5_k_m",
+        "qwen3:8b",
         ollama_exe="ollama.exe",
         models_dir=models_dir,
         catalog=catalog,
@@ -282,14 +288,14 @@ def test_ensure_model_uses_modelscope_and_ollama_create(tmp_path):
         on_stats=lambda done, total, speed, eta: None,
     )
 
-    assert model == "hunyuan-mt-7b:q5_k_m"
+    assert model == "qwen3:8b"
     assert "modelscope.cn" in downloads[0][0]
     assert downloads[0][1]["connections"] == 4
     assert callable(downloads[0][1]["on_stats"])
     assert calls[0][0][:3] == [
         "ollama.exe",
         "create",
-        "hunyuan-mt-7b:q5_k_m",
+        "qwen3:8b",
     ]
     assert "-f" in calls[0][0]
     modelfile = Path(calls[0][0][calls[0][0].index("-f") + 1])
@@ -316,16 +322,69 @@ def test_ensure_model_falls_back_to_pull_without_download(tmp_path):
     assert calls[0][1]["env"]["OLLAMA_MODELS"] == str(tmp_path / "models")
 
 
-def test_hunyuan_models_have_modelscope_download():
+def test_catalog_has_no_hunyuan_models():
     data = json.loads((ROOT / "models.json").read_text(encoding="utf-8"))
-    hunyuan = [
+    assert not [
         model
         for model in data["models"]
         if str(model.get("id", "")).startswith("hunyuan-mt-7b:")
     ]
-    assert len(hunyuan) == 5
-    for model in hunyuan:
-        download = model.get("download") or {}
-        assert download.get("kind") == "modelscope"
-        assert download.get("repo") == "DevQuasar/tencent.Hunyuan-MT-7B-GGUF"
-        assert str(download.get("file", "")).endswith(".gguf")
+
+
+def test_remove_managed_ollama_deletes_runtime_and_clears_config(tmp_path):
+    base = tmp_path / "app"
+    runtime = runtime_dir(base)
+    exe = runtime / "0.40.21" / "ollama.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"x" * 100)
+    downloads = base / "data" / "runtime" / "downloads"
+    downloads.mkdir(parents=True)
+    archive = downloads / "ollama-0.40.21-windows-amd64.zip"
+    archive.write_bytes(b"z" * 50)
+    config_path = base / "config.json"
+    config_path.write_text(
+        json.dumps(
+            {"translation": {"ollama_exe": str(exe), "model": "deepseek"}}
+        ),
+        encoding="utf-8",
+    )
+
+    result = remove_managed_ollama(base, config_path)
+
+    assert result["removed"] is True
+    assert result["bytes_freed"] >= 150
+    assert not runtime.exists()
+    assert not archive.exists()
+    data = json.loads(config_path.read_text(encoding="utf-8"))
+    assert data["translation"]["ollama_exe"] == ""
+    assert data["translation"]["model"] == "deepseek"
+
+
+def test_remove_managed_ollama_keeps_external_path(tmp_path):
+    base = tmp_path / "app"
+    base.mkdir()
+    external = tmp_path / "external" / "ollama.exe"
+    external.parent.mkdir()
+    external.write_bytes(b"x")
+    config_path = base / "config.json"
+    config_path.write_text(
+        json.dumps({"translation": {"ollama_exe": str(external)}}),
+        encoding="utf-8",
+    )
+    result = remove_managed_ollama(base, config_path)
+    assert result["removed"] is False
+    data = json.loads(config_path.read_text(encoding="utf-8"))
+    assert data["translation"]["ollama_exe"] == str(external)
+
+
+def test_remove_ollama_models_deletes_downloaded_files(tmp_path):
+    base = tmp_path / "app"
+    models = base / "data" / "ollama" / "models"
+    blob = models / "blobs" / "abc"
+    blob.parent.mkdir(parents=True)
+    blob.write_bytes(b"m" * 200)
+    cfg = {"translation": {"ollama_models_dir": str(models)}}
+    result = remove_ollama_models(base, cfg)
+    assert result["removed"] is True
+    assert result["bytes_freed"] == 200
+    assert not models.exists()

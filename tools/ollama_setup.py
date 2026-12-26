@@ -5,7 +5,7 @@
   python tools/ollama_setup.py status
   python tools/ollama_setup.py models
   python tools/ollama_setup.py install
-  python tools/ollama_setup.py pull --model hunyuan-mt-7b:q5_k_m
+  python tools/ollama_setup.py pull --model qwen3:8b
   python tools/ollama_setup.py use-existing --exe E:\\Ollama\\ollama.exe
 """
 
