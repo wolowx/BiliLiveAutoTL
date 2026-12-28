@@ -117,6 +117,12 @@ _SKIP_LINE_LABELS = {
     "log_skipped": "记录跳过日志",
     "session_only": "按本次直播累计",
 }
+_VOICE_FILTER_LABELS = {
+    "enable_vocal_separation": "启用人声分离",
+    "feed_denoised_to_asr": "降噪音频送入识别",
+    "enable_voiceprint": "启用声纹过滤",
+    "similarity_threshold": "声纹相似度阈值",
+}
 
 
 def _format_value(value) -> str:
@@ -362,6 +368,21 @@ class HotReloader:
                 state_updates["skip_lines"] = dict(skip_lines)
                 applied += self._diff(
                     "skip_lines", _SKIP_LINE_LABELS, skip_lines, old
+                )
+
+            voice_filter = values.get("voice_filter")
+            if isinstance(voice_filter, dict):
+                apply_vf = getattr(
+                    self.pipeline, "apply_hot_voice_filter", None
+                )
+                if callable(apply_vf):
+                    apply_vf(voice_filter)
+                state_updates["voice_filter"] = dict(voice_filter)
+                applied += self._diff(
+                    "voice_filter",
+                    _VOICE_FILTER_LABELS,
+                    voice_filter,
+                    old,
                 )
 
             translation = values.get("translation")

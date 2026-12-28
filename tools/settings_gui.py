@@ -84,6 +84,7 @@ from src.qwen_setup import (  # noqa: E402
 from src.python_runtime import find_python312, python_status  # noqa: E402
 from src.stream_source import ffmpeg_version, resolve_ffmpeg  # noqa: E402
 from src.window_placement import (  # noqa: E402
+    SYSTEM_AUDIO_CONSOLE_KEY,
     enumerate_monitors,
     hidden_console_startup_info,
     load_window_rect,
@@ -136,10 +137,20 @@ from src.settings_store import (  # noqa: E402
     write_skip_lines,
     write_text,
     write_timeouts,
+    write_voice_filter,
 )
 from src.skip_lines import (  # noqa: E402
     delete_repeat_state,
     repeat_state_path,
+)
+from src.system_audio import (  # noqa: E402
+    list_output_devices,
+    system_audio_ready,
+)
+from src.voice_filter import voice_filter_ready  # noqa: E402
+from src.voiceprint_enroll import (  # noqa: E402
+    delete_voiceprint,
+    voiceprint_info,
 )
 
 _TRUE = {"是", "true", "1", "yes", "on", "开"}
@@ -321,6 +332,11 @@ class SettingsApp(ttk.Frame):
         self.probe_job = None
         self.probe_started = 0.0
         self.probe_seconds = 0
+        self.enroll_process = None
+        self.enroll_queue: queue.Queue = queue.Queue()
+        self.enroll_job = None
+        self.audio_test_process = None
+        self._test_audio_device_map: dict[str, str] = {}
         self._change_hint_job = None
         self._change_hint_active = False
         self._placement_path = placement_path(self.base_dir)
@@ -411,6 +427,27 @@ class SettingsApp(ttk.Frame):
         )
         self.var_skip_similarity = tk.StringVar(
             value=_fmt_number(skip.get("similarity_threshold", 0.9))
+        )
+        vf = DEFAULTS["voice_filter"]
+        self.var_vocal_sep = tk.BooleanVar(
+            value=bool(vf.get("enable_vocal_separation", False))
+        )
+        self.var_feed_denoised = tk.BooleanVar(
+            value=bool(vf.get("feed_denoised_to_asr", False))
+        )
+        self.var_voiceprint = tk.BooleanVar(
+            value=bool(vf.get("enable_voiceprint", False))
+        )
+        self.var_vp_threshold = tk.StringVar(
+            value=_fmt_number(vf.get("similarity_threshold", 0.48))
+        )
+        self.var_enroll_seconds = tk.StringVar(value="15")
+        self.var_vp_status = tk.StringVar(value="声纹档案：读取中...")
+        self.var_test_audio_device = tk.StringVar(
+            value="系统默认输出（自动跟随）"
+        )
+        self.var_test_audio_status = tk.StringVar(
+            value="未启动（试译会在独立控制台窗口显示实时日志）"
         )
         self.var_energy = tk.StringVar(
             value=str(
@@ -658,9 +695,62 @@ class SettingsApp(ttk.Frame):
         ).pack(side="left")
         _inline_hint(dry_row, "只翻译，不发弹幕").pack(side="left", padx=(8, 0))
 
+        audio_test_frame = ttk.LabelFrame(
+            tab, text="系统声音试译（独立控制台窗口）", padding=8
+        )
+        audio_test_frame.grid(
+            row=2, column=0, columnspan=2, sticky="ew", pady=(6, 0)
+        )
+        audio_test_frame.columnconfigure(1, weight=1)
+        ttk.Label(audio_test_frame, text="输出设备").grid(
+            row=0, column=0, sticky="w"
+        )
+        audio_device_row = ttk.Frame(audio_test_frame)
+        audio_device_row.grid(row=0, column=1, sticky="ew", padx=(8, 0))
+        audio_device_row.columnconfigure(0, weight=1)
+        self.test_audio_device_combo = ttk.Combobox(
+            audio_device_row,
+            textvariable=self.var_test_audio_device,
+            state="readonly",
+            values=["系统默认输出（自动跟随）"],
+        )
+        self.test_audio_device_combo.grid(row=0, column=0, sticky="ew")
+        ttk.Button(
+            audio_device_row,
+            text="刷新设备",
+            command=self._refresh_system_audio_devices,
+        ).grid(row=0, column=1, padx=(6, 0))
+        audio_test_buttons = ttk.Frame(audio_test_frame)
+        audio_test_buttons.grid(
+            row=1, column=0, columnspan=2, sticky="w", pady=(6, 0)
+        )
+        self.btn_audio_test_start = ttk.Button(
+            audio_test_buttons,
+            text="开始系统声音试译",
+            command=self._start_system_audio_test,
+        )
+        self.btn_audio_test_start.pack(side="left")
+        self.test_audio_status_label = ttk.Label(
+            audio_test_frame,
+            textvariable=self.var_test_audio_status,
+            foreground=ui_theme.MUTED,
+            font=_HINT_FONT,
+            wraplength=520,
+            justify="left",
+        )
+        self.test_audio_status_label.grid(
+            row=2, column=0, columnspan=2, sticky="ew", pady=(6, 0)
+        )
+        _hint_label(
+            audio_test_frame,
+            "不用开播、不登录账号、不发送弹幕。点击开始后会在一个新的控制台窗口实时显示原文和译文，"
+            "播放直播录播、切片或网页声音即可测试，关闭该窗口或按 Ctrl+C 停止。",
+        ).grid(row=3, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+        self.after(200, self._refresh_system_audio_devices)
+
         wait_frame = ttk.LabelFrame(tab, text="等待开播", padding=8)
         wait_frame.grid(
-            row=2, column=0, columnspan=2, sticky="ew", pady=(12, 0)
+            row=3, column=0, columnspan=2, sticky="ew", pady=(12, 0)
         )
         wait_frame.columnconfigure(3, weight=1)
         ttk.Label(wait_frame, text="最长等待").grid(
@@ -736,7 +826,7 @@ class SettingsApp(ttk.Frame):
         ).grid(row=5, column=0, columnspan=4, sticky="ew", pady=(4, 0))
 
         account = ttk.LabelFrame(tab, text="发送账号", padding=8)
-        account.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        account.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(12, 0))
         account.columnconfigure(0, weight=1)
         ttk.Label(account, textvariable=self.account_text).grid(
             row=0, column=0, sticky="w"
@@ -763,7 +853,7 @@ class SettingsApp(ttk.Frame):
             tab,
             "真实发送前建议先用试运行确认译文。"
             "保存后点击底部“启动机器人”即可运行。",
-        ).grid(row=4, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        ).grid(row=5, column=0, columnspan=2, sticky="ew", pady=(12, 0))
 
     def _build_danmaku_tab(self) -> None:
         tab = self._new_tab("弹幕", scrollable=True)
@@ -2861,7 +2951,7 @@ class SettingsApp(ttk.Frame):
     def _build_skip_tab(self) -> None:
         tab = self._new_tab("过滤", scrollable=True)
         tab.columnconfigure(0, weight=1)
-        tab.rowconfigure(1, weight=1)
+        tab.rowconfigure(2, weight=1)
 
         option_frame = ttk.LabelFrame(
             tab, text="翻译前过滤（省 token）", padding=8
@@ -2998,10 +3088,11 @@ class SettingsApp(ttk.Frame):
             "跳过记录固定写入日志（原文和译文）。",
         ).grid(row=5, column=0, columnspan=2, sticky="ew", pady=(4, 0))
 
-        manual_frame = ttk.LabelFrame(
+        self.manual_frame = ttk.LabelFrame(
             tab, text="手动不翻译清单（当前房间）", padding=8
         )
-        manual_frame.grid(row=1, column=0, sticky="nsew", pady=(0, 8))
+        manual_frame = self.manual_frame
+        manual_frame.grid(row=2, column=0, sticky="nsew", pady=(0, 8))
         manual_frame.columnconfigure(0, weight=1)
         manual_frame.rowconfigure(2, weight=1)
         self.skip_label = ttk.Label(manual_frame, text="")
@@ -3028,6 +3119,589 @@ class SettingsApp(ttk.Frame):
         )
         skip_scroll.grid(row=0, column=1, sticky="ns")
         self.skip_text.configure(yscrollcommand=skip_scroll.set)
+
+        self.vp_frame = ttk.LabelFrame(
+            tab, text="主播音色与人声过滤（防 BGM / 游戏 NPC / 唱歌）", padding=8
+        )
+        vp_frame = self.vp_frame
+        vp_frame.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        vp_frame.columnconfigure(1, weight=1)
+        sep_row = ttk.Frame(vp_frame)
+        sep_row.grid(row=0, column=0, columnspan=2, sticky="ew")
+        sep_chk = ttk.Checkbutton(
+            sep_row, text="启用人声分离", variable=self.var_vocal_sep
+        )
+        sep_chk.pack(side="left")
+        sep_hint = _inline_hint(
+            sep_row, "断句前压低游戏 BGM 与音效，防止背景音把句子粘连拉长"
+        )
+        sep_hint.pack(side="left", padx=(8, 0), fill="x", expand=True)
+        _bind_adaptive_wrap(sep_hint, sep_row, (sep_chk,), minimum=140)
+        den_row = ttk.Frame(vp_frame)
+        den_row.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+        den_chk = ttk.Checkbutton(
+            den_row, text="降噪音频送入识别", variable=self.var_feed_denoised
+        )
+        den_chk.pack(side="left")
+        den_hint = _inline_hint(
+            den_row,
+            "仅在枪声或电音极吵导致识别乱码时勾选，日常杂谈建议关闭以保留自然原声",
+        )
+        den_hint.pack(side="left", padx=(8, 0), fill="x", expand=True)
+        _bind_adaptive_wrap(den_hint, den_row, (den_chk,), minimum=140)
+        vp_row = ttk.Frame(vp_frame)
+        vp_row.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        vp_chk = ttk.Checkbutton(
+            vp_row, text="启用主播声纹过滤", variable=self.var_voiceprint
+        )
+        vp_chk.pack(side="left")
+        vp_hint = _inline_hint(
+            vp_row, "只翻译音色匹配当前主播的语句，未采集声纹时自动放行"
+        )
+        vp_hint.pack(side="left", padx=(8, 0), fill="x", expand=True)
+        _bind_adaptive_wrap(vp_hint, vp_row, (vp_chk,), minimum=140)
+        ttk.Label(vp_frame, text="声纹相似度阈值").grid(
+            row=3, column=0, sticky="w", pady=(8, 0)
+        )
+        vp_th_row = ttk.Frame(vp_frame)
+        vp_th_row.grid(row=3, column=1, sticky="ew", pady=(8, 0))
+        vp_th_spin = ttk.Spinbox(
+            vp_th_row,
+            from_=0.20,
+            to=0.90,
+            increment=0.02,
+            textvariable=self.var_vp_threshold,
+            width=6,
+        )
+        vp_th_spin.pack(side="left")
+        vp_th_hint = _inline_hint(
+            vp_th_row,
+            "0.20~0.90，默认 0.48，越高越严，越低越不易误杀激动喊话",
+        )
+        vp_th_hint.pack(side="left", padx=(8, 0), fill="x", expand=True)
+        _bind_adaptive_wrap(
+            vp_th_hint, vp_th_row, (vp_th_spin,), minimum=120
+        )
+        self.vp_status_label = ttk.Label(
+            vp_frame,
+            textvariable=self.var_vp_status,
+            font=("Microsoft YaHei UI", 9, "bold"),
+            justify="left",
+            anchor="w",
+        )
+        self.vp_status_label.grid(
+            row=4, column=0, columnspan=2, sticky="ew", pady=(10, 4)
+        )
+        enroll_time_row = ttk.Frame(vp_frame)
+        enroll_time_row.grid(
+            row=5, column=0, columnspan=2, sticky="w", pady=(2, 4)
+        )
+        ttk.Label(enroll_time_row, text="有效人声时长").pack(side="left")
+        ttk.Spinbox(
+            enroll_time_row,
+            from_=10,
+            to=45,
+            increment=5,
+            textvariable=self.var_enroll_seconds,
+            width=5,
+        ).pack(side="left", padx=(6, 4))
+        ttk.Label(enroll_time_row, text="秒").pack(side="left", padx=(0, 10))
+        self.enroll_btns = ttk.Frame(vp_frame)
+        self.enroll_btns.grid(
+            row=6, column=0, columnspan=2, sticky="ew", pady=(2, 4)
+        )
+        self.btn_enroll_live = ttk.Button(
+            self.enroll_btns,
+            text="从当前直播间采集",
+            command=lambda: self._start_voiceprint_enroll("live"),
+        )
+        self.btn_enroll_live.grid(
+            row=0, column=0, sticky="w", padx=(0, 8)
+        )
+        self.btn_enroll_sys = ttk.Button(
+            self.enroll_btns,
+            text="录制电脑声音（录播/切片）",
+            command=lambda: self._start_voiceprint_enroll("system"),
+        )
+        self.btn_enroll_sys.grid(
+            row=0, column=1, sticky="w", padx=(0, 8)
+        )
+        self.btn_clear_vp = ttk.Button(
+            self.enroll_btns,
+            text="清除声纹",
+            command=self._clear_current_voiceprint,
+        )
+        self.btn_clear_vp.grid(row=0, column=2, sticky="w")
+        self.enroll_btns.bind(
+            "<Configure>", self._layout_enroll_buttons, add="+"
+        )
+        enroll_prog_row = ttk.Frame(vp_frame)
+        enroll_prog_row.grid(
+            row=7, column=0, columnspan=2, sticky="ew", pady=(4, 0)
+        )
+        enroll_prog_row.columnconfigure(0, weight=1)
+        self.enroll_progress = ttk.Progressbar(
+            enroll_prog_row, mode="determinate", maximum=100
+        )
+        self.enroll_progress.grid(row=0, column=0, sticky="ew")
+        self.btn_enroll_cancel = ttk.Button(
+            enroll_prog_row,
+            text="取消采集",
+            command=self._cancel_voiceprint_enroll,
+            state="disabled",
+        )
+        self.btn_enroll_cancel.grid(row=0, column=1, padx=(8, 0))
+        self.enroll_hint = ttk.Label(
+            vp_frame,
+            text="尚未开始采集（主播未开播或背景太吵时，推荐打开杂谈录播或切片用“录制电脑声音”采集）",
+            foreground=ui_theme.MUTED,
+            font=_HINT_FONT,
+            justify="left",
+            anchor="w",
+        )
+        self.enroll_hint.grid(
+            row=8, column=0, columnspan=2, sticky="ew", pady=(4, 0)
+        )
+        _bind_adaptive_wrap(
+            self.vp_status_label,
+            vp_frame,
+            (),
+            minimum=200,
+            padding=20,
+        )
+        _bind_adaptive_wrap(
+            self.enroll_hint,
+            vp_frame,
+            (),
+            minimum=200,
+            padding=20,
+        )
+
+    def _layout_enroll_buttons(self, _event=None) -> None:
+        """窄窗口下把声纹采集按钮换行，避免“清除声纹”被裁切。"""
+        frame = getattr(self, "enroll_btns", None)
+        if frame is None:
+            return
+        buttons = (
+            self.btn_enroll_live,
+            self.btn_enroll_sys,
+            self.btn_clear_vp,
+        )
+        width = int(frame.winfo_width())
+        if width <= 1:
+            width = int(frame.winfo_reqwidth())
+        gap = 8
+        needed = sum(int(b.winfo_reqwidth()) for b in buttons) + gap * 2
+        stacked = width < needed
+        for button in buttons:
+            button.grid_forget()
+        if stacked:
+            self.btn_enroll_live.grid(
+                row=0, column=0, sticky="w", padx=(0, gap)
+            )
+            self.btn_enroll_sys.grid(
+                row=0, column=1, sticky="w"
+            )
+            self.btn_clear_vp.grid(
+                row=1, column=0, sticky="w", pady=(6, 0)
+            )
+        else:
+            self.btn_enroll_live.grid(
+                row=0, column=0, sticky="w", padx=(0, gap)
+            )
+            self.btn_enroll_sys.grid(
+                row=0, column=1, sticky="w", padx=(0, gap)
+            )
+            self.btn_clear_vp.grid(row=0, column=2, sticky="w")
+
+    # ---------------------------------------------------------------- 声纹采集
+    def _refresh_voiceprint_status(
+        self, room_id: int | None = None
+    ) -> None:
+        if room_id is None:
+            try:
+                room_id = int(self.var_room.get().strip())
+            except (TypeError, ValueError):
+                room_id = 0
+        info = voiceprint_info(self.base_dir, room_id)
+        if not info["exists"]:
+            self.var_vp_status.set(
+                f"当前房间 {room_id or '-'} 声纹档案：未采集（开启声纹过滤时自动放行）"
+            )
+            return
+        sec = info["collected_seconds"]
+        sec_text = f"，有效人声 {sec:.1f} 秒" if sec > 0 else ""
+        src_text = f"，来源：{info['source']}" if info["source"] else ""
+        self.var_vp_status.set(
+            f"当前房间 {room_id} 声纹档案：已建库（更新于 {info['updated_at']}{sec_text}{src_text}）"
+        )
+
+    def _start_voiceprint_enroll(self, source: str) -> None:
+        if (
+            self.enroll_process is not None
+            and self.enroll_process.poll() is None
+        ):
+            messagebox.showinfo(
+                "正在采集",
+                "声纹采集正在进行中，请稍候或点“取消采集”。",
+                parent=self,
+            )
+            return
+        try:
+            room = int(self.var_room.get().strip())
+            if room <= 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            messagebox.showerror(
+                "直播间号", "请先填写有效的正整数直播间号。", parent=self
+            )
+            return
+        ready, reason = voice_filter_ready(
+            self.base_dir, require_loopback=(source == "system")
+        )
+        if not ready:
+            messagebox.showerror("运行环境未就绪", reason, parent=self)
+            return
+        seconds = int(
+            max(
+                10,
+                min(45, _safe_float(self.var_enroll_seconds.get(), 15)),
+            )
+        )
+        self.var_enroll_seconds.set(str(seconds))
+        gain_db = _safe_float(self.var_gain_db.get(), 0.0)
+        script = self.base_dir / "tools" / "voiceprint_enroll.py"
+        if not script.is_file():
+            script = ROOT / "tools" / "voiceprint_enroll.py"
+        if not script.is_file():
+            messagebox.showerror(
+                "找不到脚本", f"缺少 {script.name}", parent=self
+            )
+            return
+        if source == "system":
+            tip = (
+                f"即将录制电脑扬声器或耳机正在播放的声音，为直播间 {room} 建立主播声纹档案"
+                f"（攒够 {seconds} 秒有效人声自动完成）。\n\n"
+                "建议：\n"
+                "1. 先打开该主播无强烈 BGM、无他人连麦的杂谈录播或切片并开始播放。\n"
+                "2. 采集期间暂停其他音乐或视频，避免系统提示音混入。\n\n"
+                "现在开始采集吗？"
+            )
+        else:
+            tip = (
+                f"即将连接直播间 {room} 实时采集 {seconds} 秒主播有效人声。\n"
+                "请确认主播当前正在开播且处于杂谈时段（若未开播请改用“录制电脑声音”）。\n\n"
+                "现在开始采集吗？"
+            )
+        if not messagebox.askyesno("采集主播声纹", tip, parent=self):
+            return
+        cmd = [
+            str(self._probe_python()),
+            str(script),
+            "--source",
+            source,
+            "--room",
+            str(room),
+            "--seconds",
+            str(seconds),
+            "--gain-db",
+            _fmt_number(gain_db),
+            "--base-dir",
+            str(self.base_dir),
+            "--json",
+        ]
+        while not self.enroll_queue.empty():
+            try:
+                self.enroll_queue.get_nowait()
+            except queue.Empty:
+                break
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=str(self.base_dir),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except OSError as exc:
+            messagebox.showerror("启动采集失败", str(exc), parent=self)
+            return
+        self.enroll_process = proc
+        self.enroll_progress.configure(value=0)
+        self.btn_enroll_live.state(["disabled"])
+        self.btn_enroll_sys.state(["disabled"])
+        self.btn_clear_vp.state(["disabled"])
+        self.btn_enroll_cancel.state(["!disabled"])
+        self.enroll_hint.configure(
+            text="正在初始化采集器...", foreground=ui_theme.MUTED
+        )
+
+        def reader() -> None:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                text = line.strip()
+                if text.startswith("{"):
+                    try:
+                        self.enroll_queue.put(json.loads(text))
+                    except ValueError:
+                        pass
+            proc.wait()
+            self.enroll_queue.put({"type": "_eof", "rc": proc.returncode})
+
+        threading.Thread(
+            target=reader, daemon=True, name="vp-enroll"
+        ).start()
+        self.enroll_job = self.after(150, self._poll_voiceprint_enroll)
+
+    def _poll_voiceprint_enroll(self) -> None:
+        self.enroll_job = None
+        finished = False
+        while True:
+            try:
+                msg = self.enroll_queue.get_nowait()
+            except queue.Empty:
+                break
+            kind = msg.get("type")
+            if kind == "progress":
+                col = float(msg.get("collected_sec") or 0.0)
+                tgt = max(1.0, float(msg.get("target_sec") or 15.0))
+                dbfs = float(msg.get("dbfs") or -60.0)
+                hint = str(msg.get("hint") or "")
+                self.enroll_progress.configure(
+                    value=min(99.0, col / tgt * 100.0)
+                )
+                extra = f" | {hint}" if hint else ""
+                self.enroll_hint.configure(
+                    text=(
+                        f"已采集有效人声：{col:.1f} / {tgt:.0f} 秒"
+                        f"（当前电平 {dbfs:.1f} dBFS）{extra}"
+                    ),
+                    foreground=ui_theme.MUTED,
+                )
+            elif kind == "result":
+                finished = True
+                self._finish_voiceprint_enroll(msg)
+            elif kind == "_eof" and not finished:
+                finished = True
+                self._finish_voiceprint_enroll(
+                    {"ok": False, "error": "采集进程意外退出"}
+                )
+        if not finished and self.enroll_process is not None:
+            self.enroll_job = self.after(
+                150, self._poll_voiceprint_enroll
+            )
+
+    def _finish_voiceprint_enroll(self, msg: dict) -> None:
+        self._stop_enroll()
+        self.btn_enroll_live.state(["!disabled"])
+        self.btn_enroll_sys.state(["!disabled"])
+        self.btn_clear_vp.state(["!disabled"])
+        self.btn_enroll_cancel.state(["disabled"])
+        if msg.get("ok"):
+            self.enroll_progress.configure(value=100)
+            room = int(msg.get("room_id") or 0)
+            sec = msg.get("collected_seconds")
+            used = msg.get("used_segments")
+            dropped = msg.get("dropped_outliers")
+            self._refresh_voiceprint_status()
+            self.enroll_hint.configure(
+                text=(
+                    f"采集完成：有效人声 {sec} 秒"
+                    f"（保留 {used} 段，自动剔除杂音 {dropped} 段）"
+                ),
+                foreground="#1b5e20",
+            )
+            self.status.configure(text=f"直播间 {room} 主播声纹采集完成")
+        else:
+            self.enroll_progress.configure(value=0)
+            err = str(msg.get("error") or "未知错误")
+            self.enroll_hint.configure(
+                text=f"采集未完成：{err}", foreground="#b71c1c"
+            )
+            messagebox.showwarning(
+                "声纹采集未完成", err, parent=self
+            )
+
+    def _stop_enroll(self) -> None:
+        if self.enroll_job is not None:
+            try:
+                self.after_cancel(self.enroll_job)
+            except tk.TclError:
+                pass
+            self.enroll_job = None
+        proc = self.enroll_process
+        self.enroll_process = None
+        if proc is None or proc.poll() is not None:
+            return
+        if os.name == "nt":
+            try:
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=5,
+                    check=False,
+                )
+            except Exception:
+                pass
+        if proc.poll() is None:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+
+    def _cancel_voiceprint_enroll(self) -> None:
+        if self.enroll_process is None:
+            return
+        self._stop_enroll()
+        self.btn_enroll_live.state(["!disabled"])
+        self.btn_enroll_sys.state(["!disabled"])
+        self.btn_clear_vp.state(["!disabled"])
+        self.btn_enroll_cancel.state(["disabled"])
+        self.enroll_progress.configure(value=0)
+        self.enroll_hint.configure(
+            text="已取消声纹采集", foreground=ui_theme.MUTED
+        )
+
+    def _clear_current_voiceprint(self) -> None:
+        try:
+            room = int(self.var_room.get().strip())
+        except (TypeError, ValueError):
+            return
+        info = voiceprint_info(self.base_dir, room)
+        if not info["exists"]:
+            messagebox.showinfo(
+                "清除声纹",
+                f"当前房间 {room} 还没有采集过声纹档案。",
+                parent=self,
+            )
+            return
+        if not messagebox.askyesno(
+            "清除声纹档案",
+            f"确定删除直播间 {room} 的主播声纹档案吗？\n"
+            "删除后在重新采集前，声纹过滤会自动放行所有语句。",
+            parent=self,
+        ):
+            return
+        delete_voiceprint(self.base_dir, room)
+        self._refresh_voiceprint_status(room)
+        self.status.configure(
+            text=f"已清除房间 {room} 的主播声纹档案"
+        )
+
+    def _refresh_system_audio_devices(self) -> None:
+        default_label = "系统默认输出（自动跟随）"
+        current = self.var_test_audio_device.get().strip() or default_label
+        values = [default_label]
+        try:
+            devices = list_output_devices()
+        except Exception:
+            devices = []
+        for name in devices:
+            if name and name not in values:
+                values.append(name)
+        mapping = {default_label: ""}
+        for name in values[1:]:
+            mapping[name] = name
+        self._test_audio_device_map = mapping
+        combo = getattr(self, "test_audio_device_combo", None)
+        if combo is not None:
+            combo.configure(values=values)
+        self.var_test_audio_device.set(
+            current if current in values else default_label
+        )
+
+    def _start_system_audio_test(self) -> None:
+        if (
+            self.audio_test_process is not None
+            and self.audio_test_process.poll() is None
+        ):
+            messagebox.showinfo(
+                "试译窗口已打开",
+                "系统声音试译已在独立控制台窗口运行，请直接查看该窗口。",
+                parent=self,
+            )
+            return
+        if self._bot_running():
+            messagebox.showinfo(
+                "机器人运行中",
+                "请先关闭当前机器人，再启动系统声音试译，避免同时加载两个 ASR 模型。",
+                parent=self,
+            )
+            return
+        if self.load_ok and self._collect() != self.original:
+            answer = messagebox.askyesnocancel(
+                "启动前保存",
+                "有未保存的修改。\n\n"
+                "是：保存后启动\n"
+                "否：不保存，使用上次保存的设置启动\n"
+                "取消：不启动",
+                parent=self,
+            )
+            if answer is None:
+                return
+            if answer:
+                self.save(quiet=True)
+                if self._collect() != self.original:
+                    return
+        ready, reason = system_audio_ready()
+        if not ready:
+            messagebox.showerror("运行环境未就绪", reason, parent=self)
+            return
+        bat = self.base_dir / "系统声音试译.bat"
+        if not bat.is_file():
+            bat = ROOT / "系统声音试译.bat"
+        if not bat.is_file():
+            messagebox.showerror(
+                "找不到启动脚本", f"缺少 {bat.name}", parent=self
+            )
+            return
+        default_label = "系统默认输出（自动跟随）"
+        label = (
+            self.var_test_audio_device.get().strip() or default_label
+        )
+        device = self._test_audio_device_map.get(label, "")
+        if label == default_label:
+            device = ""
+        cmd = [
+            "cmd.exe",
+            "/c",
+            bat.name,
+            "--base-dir",
+            str(self.base_dir),
+        ]
+        if device:
+            cmd += ["--device", device]
+        env = os.environ.copy()
+        env.pop("DANMAKUBOT_WINDOW", None)
+        try:
+            kwargs = {
+                "cwd": str(bat.parent),
+                "creationflags": getattr(
+                    subprocess, "CREATE_NEW_CONSOLE", 0
+                ),
+                "env": env,
+            }
+            startup = hidden_console_startup_info(
+                self.base_dir, key=SYSTEM_AUDIO_CONSOLE_KEY
+            )
+            if startup is not None:
+                kwargs["startupinfo"] = startup
+            proc = subprocess.Popen(cmd, **kwargs)
+        except OSError as exc:
+            messagebox.showerror("启动试译失败", str(exc), parent=self)
+            return
+        self.audio_test_process = proc
+        self.var_test_audio_status.set(
+            f"已在独立控制台窗口启动（输出设备：{label}），"
+            "实时日志请看新打开的黑窗口，关闭窗口或按 Ctrl+C 停止"
+        )
+        self.status.configure(
+            text="系统声音试译已在新控制台窗口启动（只写日志，不发弹幕）"
+        )
 
     # ---------------------------------------------------------------- 读取
     def load(self, *, apply_running: bool = True) -> None:
@@ -3070,6 +3744,8 @@ class SettingsApp(ttk.Frame):
         translation = ini.get("翻译", {})
         skip_ini = ini.get("跳过台词", {})
         skip_defaults = DEFAULTS["skip_lines"]
+        vf_ini = ini.get("音色过滤", {})
+        vf_defaults = DEFAULTS["voice_filter"]
 
         self.var_room.set(str(run.get("直播间号", DEFAULTS["room_id"])))
         self.var_dry.set(_parse_bool(run.get("试运行"), True))
@@ -3155,6 +3831,32 @@ class SettingsApp(ttk.Frame):
                 _safe_float(
                     skip_ini.get("跳过相似度阈值"),
                     skip_defaults["similarity_threshold"],
+                )
+            )
+        )
+        self.var_vocal_sep.set(
+            _parse_bool(
+                vf_ini.get("启用人声分离"),
+                vf_defaults["enable_vocal_separation"],
+            )
+        )
+        self.var_feed_denoised.set(
+            _parse_bool(
+                vf_ini.get("降噪音频送入识别"),
+                vf_defaults["feed_denoised_to_asr"],
+            )
+        )
+        self.var_voiceprint.set(
+            _parse_bool(
+                vf_ini.get("启用声纹过滤"),
+                vf_defaults["enable_voiceprint"],
+            )
+        )
+        self.var_vp_threshold.set(
+            _fmt_number(
+                _safe_float(
+                    vf_ini.get("声纹相似度阈值"),
+                    vf_defaults["similarity_threshold"],
                 )
             )
         )
@@ -3305,6 +4007,7 @@ class SettingsApp(ttk.Frame):
         self.skip_text.delete("1.0", "end")
         self.skip_text.insert("1.0", skip_content)
         self._update_skip_label()
+        self._refresh_voiceprint_status(room_id)
         if apply_running:
             self._apply_running_settings(room_id)
 
@@ -3512,6 +4215,10 @@ class SettingsApp(ttk.Frame):
             "skip_similarity": self.var_skip_similarity.get().strip(),
             "skip_manual": self.skip_text.get("1.0", "end-1c"),
             "skip_room_id": self.skip_room_id,
+            "vocal_separation_enabled": bool(self.var_vocal_sep.get()),
+            "feed_denoised_to_asr": bool(self.var_feed_denoised.get()),
+            "voiceprint_enabled": bool(self.var_voiceprint.get()),
+            "voiceprint_threshold": self.var_vp_threshold.get().strip(),
             "energy_percent": self._energy_text(),
             "gain_db": self.var_gain_db.get().strip(),
             "vad_mode": self._vad_mode_value(),
@@ -3692,6 +4399,8 @@ class SettingsApp(ttk.Frame):
             details.append(f"不翻译台词文件 {skip_path.name}")
         if repeat_path.exists():
             details.append("该房间的自动跳过记录")
+        if voiceprint_info(self.base_dir, room)["exists"]:
+            details.append("该房间的主播声纹档案")
         if not messagebox.askyesno(
             "删除历史直播间",
             f"确定删除历史直播间 {room} 吗？\n\n将同时删除：\n- "
@@ -3726,6 +4435,10 @@ class SettingsApp(ttk.Frame):
             delete_repeat_state(self.base_dir, room)
         except OSError:
             errors.append("自动跳过记录")
+        try:
+            delete_voiceprint(self.base_dir, room)
+        except OSError:
+            errors.append("主播声纹档案")
 
         # 已删除房间在内存里的草稿也要清掉，避免下次保存把文件写回来。
         self.glossary_drafts.pop(room, None)
@@ -3751,6 +4464,7 @@ class SettingsApp(ttk.Frame):
             self._load_skip_room(next_room)
             self._apply_audio_profile(next_room)
             self._apply_running_settings(next_room)
+            self._refresh_voiceprint_status(next_room)
         else:
             self.var_room.set("")
             self.glossary_room_id = 0
@@ -3759,6 +4473,7 @@ class SettingsApp(ttk.Frame):
             self.skip_room_id = 0
             self.skip_path = self.base_dir / "0不翻译台词.txt"
             self._update_skip_label()
+            self._refresh_voiceprint_status(0)
         self._update_glossary_hint()
         if errors:
             messagebox.showwarning(
@@ -3812,6 +4527,7 @@ class SettingsApp(ttk.Frame):
             self.status.configure(text=f"已载入 {room} 的音频配置")
         self._apply_running_settings(room)
         self._update_glossary_hint()
+        self._refresh_voiceprint_status(room)
 
     def _load_glossary_room(self, room: int) -> None:
         self.glossary_room_id = room
@@ -4815,6 +5531,14 @@ class SettingsApp(ttk.Frame):
                 "log_skipped": True,
                 "session_only": parsed["skip_session_only"],
             },
+            "voice_filter": {
+                "enable_vocal_separation": parsed[
+                    "vocal_separation_enabled"
+                ],
+                "feed_denoised_to_asr": parsed["feed_denoised_to_asr"],
+                "enable_voiceprint": parsed["voiceprint_enabled"],
+                "similarity_threshold": parsed["voiceprint_threshold"],
+            },
             "translation": translation,
         }
 
@@ -4853,6 +5577,10 @@ class SettingsApp(ttk.Frame):
         "skip_min_length",
         "skip_similarity",
         "skip_manual",
+        "vocal_separation_enabled",
+        "feed_denoised_to_asr",
+        "voiceprint_enabled",
+        "voiceprint_threshold",
         "energy_percent",
         "vad_mode",
         "noise_margin_db",
@@ -4909,6 +5637,10 @@ class SettingsApp(ttk.Frame):
             self.var_skip_threshold,
             self.var_skip_min_len,
             self.var_skip_similarity,
+            self.var_vocal_sep,
+            self.var_feed_denoised,
+            self.var_voiceprint,
+            self.var_vp_threshold,
             self.var_energy,
             self.var_gain_db,
             self.var_vad_mode,
@@ -5081,6 +5813,10 @@ class SettingsApp(ttk.Frame):
             "skip_repeat_threshold": self.var_skip_threshold.get(),
             "skip_min_length": self.var_skip_min_len.get(),
             "skip_similarity": self.var_skip_similarity.get(),
+            "vocal_separation_enabled": self.var_vocal_sep.get(),
+            "feed_denoised_to_asr": self.var_feed_denoised.get(),
+            "voiceprint_enabled": self.var_voiceprint.get(),
+            "voiceprint_threshold": self.var_vp_threshold.get(),
             "energy_percent": self._energy_text(),
             "gain_db": self.var_gain_db.get(),
             "vad_mode": self._vad_mode_value(),
@@ -5231,6 +5967,18 @@ class SettingsApp(ttk.Frame):
             ("跳过台词", "跳过相似度阈值"): _fmt_number(
                 parsed["skip_similarity"]
             ),
+            ("音色过滤", "启用人声分离"): (
+                "是" if parsed["vocal_separation_enabled"] else "否"
+            ),
+            ("音色过滤", "降噪音频送入识别"): (
+                "是" if parsed["feed_denoised_to_asr"] else "否"
+            ),
+            ("音色过滤", "启用声纹过滤"): (
+                "是" if parsed["voiceprint_enabled"] else "否"
+            ),
+            ("音色过滤", "声纹相似度阈值"): _fmt_number(
+                parsed["voiceprint_threshold"]
+            ),
             ("识别", "能量阈值百分比"): _fmt_number(parsed["energy_percent"]),
             ("识别", "阈值模式"): (
                 "自适应" if parsed["vad_mode"] == "adaptive" else "固定"
@@ -5287,6 +6035,15 @@ class SettingsApp(ttk.Frame):
                 min_length=parsed["skip_min_length"],
                 similarity_threshold=parsed["skip_similarity"],
                 session_only=parsed["skip_session_only"],
+            )
+            write_voice_filter(
+                self.config_path,
+                enable_vocal_separation=parsed[
+                    "vocal_separation_enabled"
+                ],
+                feed_denoised_to_asr=parsed["feed_denoised_to_asr"],
+                enable_voiceprint=parsed["voiceprint_enabled"],
+                similarity_threshold=parsed["voiceprint_threshold"],
             )
             write_api_key(self.config_path, "")
             current_ids = {item["id"] for item in normalized}
@@ -5517,6 +6274,7 @@ class SettingsApp(ttk.Frame):
         self._save_window_placement()
         self._cancel_room_switch()
         self._stop_probe()
+        self._stop_enroll()
         self.winfo_toplevel().destroy()
 
 

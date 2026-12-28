@@ -1333,3 +1333,64 @@ async def test_shutdown_audio_exhaustion_uses_hot_values():
     code = await run(cfg, deps)
     assert code == 0
     assert deps.offline_confirmed is True
+
+
+def test_pipeline_apply_hot_voice_filter_updates_filter_and_config():
+    deps = make_deps(audio_factory=lambda: None)
+    pipeline = Pipeline(make_cfg(), deps)
+    received = {}
+    pipeline.voice_filter = SimpleNamespace(
+        apply_hot=lambda values: received.update(values)
+    )
+    pipeline.apply_hot_voice_filter(
+        {
+            "enable_vocal_separation": True,
+            "feed_denoised_to_asr": True,
+            "enable_voiceprint": True,
+            "similarity_threshold": 0.55,
+        }
+    )
+    assert received["enable_voiceprint"] is True
+    assert pipeline.config["voice_filter"]["enable_vocal_separation"] is True
+    assert pipeline.config["voice_filter"]["similarity_threshold"] == 0.55
+
+
+def test_running_state_values_includes_voice_filter():
+    values = running_state_values(
+        {
+            "room_id": 1,
+            "voice_filter": {
+                "enable_vocal_separation": True,
+                "feed_denoised_to_asr": False,
+                "enable_voiceprint": True,
+                "similarity_threshold": 0.52,
+            },
+        }
+    )
+    assert values["voice_filter"] == {
+        "enable_vocal_separation": True,
+        "feed_denoised_to_asr": False,
+        "enable_voiceprint": True,
+        "similarity_threshold": 0.52,
+    }
+
+
+async def test_pipeline_handle_skips_voiceprint_rejected_utterance():
+    deps = make_deps(audio_factory=lambda: None)
+    pipeline = Pipeline(make_cfg(), deps)
+    calls = []
+
+    async def fake_transcribe(pcm):
+        calls.append(pcm)
+        return "テスト"
+
+    deps.asr.transcribe = fake_transcribe
+
+    async def reject(_utterance):
+        return False
+
+    pipeline.voice_filter = SimpleNamespace(
+        verify_utterance_async=reject
+    )
+    await pipeline._handle(np.zeros(1600, dtype=np.float32))
+    assert calls == []

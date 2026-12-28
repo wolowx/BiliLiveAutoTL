@@ -10,3 +10,5 @@ winotify
 qrcode
 pillow
 qrcode-terminal
+sherpa-onnx>=1.12.26,<1.13
+PyAudioWPatch>=0.2.12.6; sys_platform == "win32"

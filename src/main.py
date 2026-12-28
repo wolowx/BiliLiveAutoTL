@@ -88,6 +88,7 @@ from src.translator import (  # noqa: E402
     Translator,
 )
 from src.vad import EnergyVad  # noqa: E402
+from src.voice_filter import VoiceFilter  # noqa: E402
 from src.watchdog import Watchdog  # noqa: E402
 
 log = logging.getLogger("autotl.main")
@@ -193,6 +194,13 @@ class Pipeline:
         self.audio_stall_seconds = float(audio_cfg.get("stall_seconds", 5.0))
         self.sample_rate = int(audio_cfg.get("sample_rate", 16000))
         self.channels = int(audio_cfg.get("channels", 1))
+        vf_cfg = config.get("voice_filter")
+        self.voice_filter = VoiceFilter(
+            Path(deps.base_dir) if deps.base_dir is not None else ROOT,
+            int(config.get("room_id") or 0),
+            vf_cfg if isinstance(vf_cfg, dict) else {},
+            sample_rate=self.sample_rate,
+        )
         self.max_reconnect_attempts = max(
             1, int(config.get("max_audio_reconnect_attempts", 8))
         )
@@ -213,6 +221,21 @@ class Pipeline:
                 "similarity_threshold",
                 "log_skipped",
                 "session_only",
+            ):
+                if key in values:
+                    section[key] = values[key]
+
+    def apply_hot_voice_filter(self, values: dict) -> None:
+        if not isinstance(values, dict):
+            return
+        self.voice_filter.apply_hot(values)
+        section = self.config.setdefault("voice_filter", {})
+        if isinstance(section, dict):
+            for key in (
+                "enable_vocal_separation",
+                "feed_denoised_to_asr",
+                "enable_voiceprint",
+                "similarity_threshold",
             ):
                 if key in values:
                     section[key] = values[key]
@@ -246,7 +269,7 @@ class Pipeline:
                 setattr(self, attr, max(1, value))
 
     async def run(self) -> None:
-        queue: asyncio.Queue = asyncio.Queue(maxsize=8)
+        queue: asyncio.Queue = asyncio.Queue(maxsize=50)
         producer = asyncio.create_task(self._produce(queue))
         try:
             while True:
@@ -257,7 +280,13 @@ class Pipeline:
                     return
                 if isinstance(item, BaseException):
                     raise item
-                for utterance in self.vad.feed(item):
+                main_pcm, detect_pcm = self.voice_filter.process_chunk(item)
+                utterances = (
+                    self.vad.feed(main_pcm)
+                    if detect_pcm is None
+                    else self.vad.feed(main_pcm, detect_pcm)
+                )
+                for utterance in utterances:
                     await self._handle(utterance)
                 self._write_status_if_due()
         finally:
@@ -272,6 +301,7 @@ class Pipeline:
         while True:
             delivered = 0.0
             try:
+                self.voice_filter.reset_stream()
                 async for chunk in self._iter_audio():
                     delivered += self._chunk_seconds(chunk)
                     if delivered >= 10.0:
@@ -454,6 +484,8 @@ class Pipeline:
         self._put_terminal(queue, PipelineStopped("已确认下播"))
 
     async def _handle(self, utterance) -> None:
+        if not await self.voice_filter.verify_utterance_async(utterance):
+            return
         pcm = (utterance * 32767.0).clip(-32768, 32767).astype("<i2").tobytes()
         try:
             text = await self.deps.asr.transcribe(pcm)
@@ -1146,6 +1178,15 @@ def running_state_values(cfg: dict) -> dict:
                 "similarity_threshold",
                 "log_skipped",
                 "session_only",
+            )
+        },
+        "voice_filter": {
+            key: (cfg.get("voice_filter") or {}).get(key)
+            for key in (
+                "enable_vocal_separation",
+                "feed_denoised_to_asr",
+                "enable_voiceprint",
+                "similarity_threshold",
             )
         },
         "prompt": str(translation.get("raw_prompt") or ""),

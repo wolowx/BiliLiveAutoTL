@@ -38,6 +38,12 @@
     "log_skipped": true,
     "session_only": false
   },
+  "voice_filter": {
+    "enable_vocal_separation": false,
+    "feed_denoised_to_asr": false,
+    "enable_voiceprint": false,
+    "similarity_threshold": 0.48
+  },
   "vad": {
     "frame_ms": 30,
     "mode": "adaptive",

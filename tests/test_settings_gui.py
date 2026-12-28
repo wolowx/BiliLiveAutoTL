@@ -3233,3 +3233,186 @@ def test_delete_ollama_models_removes_downloaded_files(
         assert any(title == "删除完成" for title, _ in infos)
     finally:
         root.destroy()
+
+
+def test_settings_app_saves_voice_filter_and_clears_room_voiceprint(
+    tmp_path, monkeypatch
+):
+    import numpy as np
+
+    prepare(tmp_path)
+    vp_dir = tmp_path / "data" / "voiceprints"
+    vp_dir.mkdir(parents=True)
+    np.savez(
+        vp_dir / "24481463.npz",
+        raw=np.ones(4, dtype=np.float32),
+        denoised=np.ones(4, dtype=np.float32),
+    )
+    monkeypatch.setattr(gui_mod.messagebox, "askyesno", lambda *a, **k: True)
+    monkeypatch.setattr(gui_mod.messagebox, "showinfo", lambda *a, **k: None)
+    monkeypatch.setattr(gui_mod.messagebox, "showerror", lambda *a, **k: None)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        assert "已建库" in app.var_vp_status.get()
+        app.var_vocal_sep.set(True)
+        app.var_voiceprint.set(True)
+        app.var_vp_threshold.set("0.52")
+        app.save(quiet=True)
+        assert app._collect() == app.original
+        app._clear_current_voiceprint()
+        assert "未采集" in app.var_vp_status.get()
+    finally:
+        root.destroy()
+    ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
+    assert "启用人声分离 = 是" in ini_text
+    assert "启用声纹过滤 = 是" in ini_text
+    assert "声纹相似度阈值 = 0.52" in ini_text
+    cfg = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    assert cfg["voice_filter"]["enable_vocal_separation"] is True
+    assert cfg["voice_filter"]["enable_voiceprint"] is True
+    assert cfg["voice_filter"]["similarity_threshold"] == pytest.approx(0.52)
+    assert not (vp_dir / "24481463.npz").exists()
+
+
+def test_settings_app_has_voice_filter_controls(
+    tmp_path, monkeypatch
+):
+    prepare(tmp_path)
+    monkeypatch.setattr(
+        gui_mod,
+        "voice_filter_ready",
+        lambda base_dir, require_loopback=False: (True, ""),
+    )
+    monkeypatch.setattr(
+        gui_mod, "system_audio_ready", lambda: (True, "")
+    )
+    monkeypatch.setattr(gui_mod, "list_output_devices", lambda: [])
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        root.update_idletasks()
+        texts = _widget_texts(app)
+        for label in (
+            "启用人声分离",
+            "降噪音频送入识别",
+            "启用主播声纹过滤",
+            "声纹相似度阈值",
+            "从当前直播间采集",
+            "录制电脑声音（录播/切片）",
+            "清除声纹",
+            "取消采集",
+            "系统声音试译（独立控制台窗口）",
+            "开始系统声音试译",
+            "刷新设备",
+        ):
+            assert label in texts
+        assert not any("；" in text for text in texts)
+    finally:
+        root.destroy()
+
+
+def test_filter_tab_voice_panel_above_manual_and_wraps_when_narrow(
+    tmp_path, monkeypatch
+):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        assert int(app.vp_frame.grid_info()["row"]) < int(
+            app.manual_frame.grid_info()["row"]
+        )
+        assert int(app.enroll_hint.cget("wraplength") or 0) > 0
+        assert int(app.vp_status_label.cget("wraplength") or 0) > 0
+        assert str(app.enroll_hint.cget("justify")) == "left"
+        assert str(app.vp_status_label.cget("justify")) == "left"
+        # 窄宽度下按钮排成两行，清除声纹按钮不会被裁切
+        monkeypatch.setattr(
+            app.enroll_btns, "winfo_width", lambda: 200
+        )
+        app._layout_enroll_buttons()
+        assert int(app.btn_enroll_live.grid_info()["row"]) == 0
+        assert int(app.btn_enroll_sys.grid_info()["row"]) == 0
+        assert int(app.btn_clear_vp.grid_info()["row"]) == 1
+    finally:
+        root.destroy()
+
+
+def test_start_system_audio_test_opens_new_console_window(
+    tmp_path, monkeypatch
+):
+    prepare(tmp_path)
+    (tmp_path / "系统声音试译.bat").write_text(
+        "@echo off\n", encoding="utf-8"
+    )
+    calls = []
+
+    class FakeProc:
+        def __init__(self, cmd, **kwargs):
+            self.cmd = cmd
+            self.kwargs = kwargs
+            self.pid = 4321
+            calls.append(self)
+
+        def poll(self):
+            return None
+
+    infos = []
+    monkeypatch.setattr(gui_mod, "system_audio_ready", lambda: (True, ""))
+    monkeypatch.setattr(gui_mod, "list_output_devices", lambda: [])
+    monkeypatch.setattr(gui_mod.subprocess, "Popen", FakeProc)
+    monkeypatch.setattr(
+        gui_mod.messagebox,
+        "showinfo",
+        lambda title, message, **kwargs: infos.append((title, message)),
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app._bot_running = lambda: False
+        app._test_audio_device_map = {
+            "系统默认输出（自动跟随）": "",
+            "耳机 (Y370 Stereo)": "耳机 (Y370 Stereo)",
+        }
+        app.var_test_audio_device.set("耳机 (Y370 Stereo)")
+        app._start_system_audio_test()
+        assert len(calls) == 1
+        proc = calls[0]
+        assert proc.cmd[:3] == [
+            "cmd.exe",
+            "/c",
+            "系统声音试译.bat",
+        ]
+        assert "--base-dir" in proc.cmd
+        assert str(tmp_path) in proc.cmd
+        assert "--device" in proc.cmd
+        assert "耳机 (Y370 Stereo)" in proc.cmd
+        assert proc.kwargs["cwd"] == str(tmp_path)
+        assert proc.kwargs["creationflags"] & getattr(
+            gui_mod.subprocess, "CREATE_NEW_CONSOLE", 0x10
+        )
+        assert "stdout" not in proc.kwargs
+        assert "控制台窗口" in app.var_test_audio_status.get()
+        assert "控制台窗口" in app.status.cget("text")
+        # 再次点击只提示窗口已打开，不重复启动
+        app._start_system_audio_test()
+        assert len(calls) == 1
+        assert any(title == "试译窗口已打开" for title, _ in infos)
+    finally:
+        root.destroy()

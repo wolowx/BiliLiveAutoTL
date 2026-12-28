@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """窗口位置记忆：多显示器枚举、位置校验、JSON 持久化。
 
-GUI 与 CMD 日志窗口分别保存到 data/窗口位置.json 的 gui / console 键。
+GUI、CMD 日志窗口、系统声音试译窗口分别保存到 data/窗口位置.json 的
+gui / console / console_test 键。
 显示器身份使用设备名 + 完整矩形 + 工作区；任一项变化就回退主显示器。
 """
 
@@ -23,6 +24,8 @@ from pathlib import Path
 log = logging.getLogger("autotl.window")
 
 PLACEMENT_FILE = "窗口位置.json"
+CONSOLE_KEY = "console"
+SYSTEM_AUDIO_CONSOLE_KEY = "console_test"
 DEFAULT_MIN_SIZE = (400, 300)
 _TK_GEOMETRY_RE = re.compile(r"^(\d+)x(\d+)([+-]\d+)([+-]\d+)$")
 _THREAD_LOCK = threading.Lock()
@@ -498,12 +501,14 @@ def show_window(hwnd: int, show: bool = True) -> bool:
         return False
 
 
-def hidden_console_startup_info(base_dir: Path):
-    """有已保存的 CMD 位置时，让新控制台先隐藏，等机器人摆好再显示。"""
+def hidden_console_startup_info(
+    base_dir: Path, *, key: str = CONSOLE_KEY
+):
+    """有已保存的 CMD 位置时，让新控制台先隐藏，等窗口跟踪器摆好再显示。"""
     if os.name != "nt":
         return None
     if base_dir is not None:
-        saved = load_placements(placement_path(base_dir)).get("console")
+        saved = load_placements(placement_path(base_dir)).get(key)
         if not isinstance(saved, dict):
             return None
     info = subprocess.STARTUPINFO()
@@ -600,9 +605,13 @@ def _console_save_state(hwnd: int):
 
 
 def start_console_tracker(
-    base_dir: Path, *, enabled: bool | None = None
+    base_dir: Path,
+    *,
+    enabled: bool | None = None,
+    key: str = CONSOLE_KEY,
+    default_size: tuple[int, int] = (900, 600),
 ):
-    """机器人进程内恢复并持续保存 CMD 日志窗口位置。"""
+    """进程内恢复并持续保存 CMD 窗口位置（按 key 区分机器人/试译窗口）。"""
     if os.name != "nt":
         return None
     if enabled is None:
@@ -615,12 +624,10 @@ def start_console_tracker(
         return None
     path = placement_path(base_dir)
     monitors = enumerate_monitors()
-    saved = load_placements(path).get("console")
+    saved = load_placements(path).get(key)
     current = get_window_rect(hwnd)
     if isinstance(saved, dict):
-        resolved = resolve_placement(
-            saved, monitors, (900, 600)
-        )
+        resolved = resolve_placement(saved, monitors, default_size)
         if resolved is not None:
             _monitor, rect = resolved
             if set_window_rect(hwnd, rect):
@@ -630,7 +637,7 @@ def start_console_tracker(
                 current = get_window_rect(hwnd)
                 _save_window(
                     path,
-                    "console",
+                    key,
                     rect,
                     monitors,
                     maximized=was_maximized,
@@ -640,7 +647,7 @@ def start_console_tracker(
         if save_rect is not None:
             _save_window(
                 path,
-                "console",
+                key,
                 save_rect,
                 monitors,
                 maximized=maximized,
@@ -659,7 +666,7 @@ def start_console_tracker(
             if state != last:
                 _save_window(
                     path,
-                    "console",
+                    key,
                     state[0],
                     maximized=state[1],
                 )
@@ -673,9 +680,7 @@ def start_console_tracker(
     def save_final() -> None:
         rect, maximized = _console_save_state(hwnd)
         if rect is not None:
-            _save_window(
-                path, "console", rect, maximized=maximized
-            )
+            _save_window(path, key, rect, maximized=maximized)
 
     atexit.register(save_final)
     return thread

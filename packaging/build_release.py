@@ -186,6 +186,16 @@ def build(
         version
         or (ROOT / "VERSION").read_text(encoding="utf-8-sig").strip()
     )
+    for model_name in (
+        "gtcrn_simple.onnx",
+        "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",
+    ):
+        model_file = ROOT / "assets" / "voice_filter" / model_name
+        if not model_file.is_file():
+            raise SystemExit(
+                f"缺少内置音色过滤模型：{model_file}\n"
+                "打包前请先运行一次：python tools/prepare_voice_models.py"
+            )
     payload = BUILD / "payload"
     if payload.exists():
         shutil.rmtree(payload)

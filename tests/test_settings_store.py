@@ -22,6 +22,7 @@ from src.settings_store import (
     write_skip_lines,
     write_text,
     write_timeouts,
+    write_voice_filter,
 )
 
 
@@ -519,3 +520,31 @@ def test_parse_settings_segmentation_defaults():
 def test_parse_settings_accepts_chinese_vad_mode():
     assert parse_settings(valid_raw(vad_mode="固定"))["vad_mode"] == "fixed"
     assert parse_settings(valid_raw(vad_mode="自适应"))["vad_mode"] == "adaptive"
+
+
+def test_write_and_parse_voice_filter_settings(tmp_path):
+    parsed = parse_settings(valid_raw())
+    assert parsed["vocal_separation_enabled"] is False
+    assert parsed["feed_denoised_to_asr"] is False
+    assert parsed["voiceprint_enabled"] is False
+    assert parsed["voiceprint_threshold"] == pytest.approx(0.48)
+    with pytest.raises(SettingsError, match="声纹相似度阈值"):
+        parse_settings(valid_raw(voiceprint_threshold="0.95"))
+    with pytest.raises(SettingsError, match="声纹相似度阈值"):
+        parse_settings(valid_raw(voiceprint_threshold="0.10"))
+    path = tmp_path / "config.json"
+    path.write_text("{}", encoding="utf-8")
+    write_voice_filter(
+        path,
+        enable_vocal_separation=True,
+        feed_denoised_to_asr=False,
+        enable_voiceprint=True,
+        similarity_threshold=0.52,
+    )
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["voice_filter"] == {
+        "enable_vocal_separation": True,
+        "feed_denoised_to_asr": False,
+        "enable_voiceprint": True,
+        "similarity_threshold": 0.52,
+    }

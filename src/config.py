@@ -129,6 +129,12 @@ DEFAULTS: dict = {
         "log_skipped": True,
         "session_only": False,
     },
+    "voice_filter": {
+        "enable_vocal_separation": False,
+        "feed_denoised_to_asr": False,
+        "enable_voiceprint": False,
+        "similarity_threshold": 0.48,
+    },
     "danmaku": {
         "prefix": "【",
         "suffix": "】",
@@ -183,6 +189,10 @@ USER_SETTING_MAP: dict[str, tuple[str, str, type]] = {
     "跳过相似度阈值": ("skip_lines", "similarity_threshold", float),
     "记录跳过日志": ("skip_lines", "log_skipped", bool),
     "按本次直播累计": ("skip_lines", "session_only", bool),
+    "启用人声分离": ("voice_filter", "enable_vocal_separation", bool),
+    "降噪音频送入识别": ("voice_filter", "feed_denoised_to_asr", bool),
+    "启用声纹过滤": ("voice_filter", "enable_voiceprint", bool),
+    "声纹相似度阈值": ("voice_filter", "similarity_threshold", float),
     "发送间隔最小": ("danmaku", "send_interval_min_seconds", float),
     "发送间隔最大": ("danmaku", "send_interval_max_seconds", float),
     "前缀": ("danmaku", "prefix", str),
@@ -767,6 +777,31 @@ def validate_config(cfg: dict) -> None:
     if not 0 <= float(skip_similarity) <= 1:
         raise ConfigError(
             "skip_lines.similarity_threshold", "跳过相似度阈值必须在 0~1 之间"
+        )
+
+    voice_filter = cfg.get("voice_filter", {})
+    if not isinstance(voice_filter, dict):
+        raise ConfigError("voice_filter", "必须是对象")
+    for key, label in (
+        ("enable_vocal_separation", "启用人声分离"),
+        ("feed_denoised_to_asr", "降噪音频送入识别"),
+        ("enable_voiceprint", "启用声纹过滤"),
+    ):
+        if not isinstance(voice_filter.get(key, False), bool):
+            raise ConfigError(
+                f"voice_filter.{key}", f"{label}必须是布尔值（true/false）"
+            )
+    vp_threshold = voice_filter.get("similarity_threshold", 0.48)
+    if isinstance(vp_threshold, bool) or not isinstance(
+        vp_threshold, (int, float)
+    ):
+        raise ConfigError(
+            "voice_filter.similarity_threshold", "声纹相似度阈值必须是数字"
+        )
+    if not 0.20 <= float(vp_threshold) <= 0.90:
+        raise ConfigError(
+            "voice_filter.similarity_threshold",
+            "声纹相似度阈值必须在 0.20~0.90 之间",
         )
 
     max_reconnects = cfg.get("max_audio_reconnect_attempts", 8)

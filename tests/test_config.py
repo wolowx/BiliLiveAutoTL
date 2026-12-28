@@ -849,3 +849,40 @@ def test_scheme_ignores_invalid_legacy_profile_fields(tmp_path):
     cfg = load_config(base)
     assert cfg["translation"]["temperature"] == pytest.approx(0.2)
     assert cfg["translation"]["context_turns"] == 7
+
+
+def test_voice_filter_defaults(tmp_path):
+    cfg = load_config(prepare(tmp_path))
+    assert cfg["voice_filter"] == {
+        "enable_vocal_separation": False,
+        "feed_denoised_to_asr": False,
+        "enable_voiceprint": False,
+        "similarity_threshold": 0.48,
+    }
+
+
+def test_user_ini_voice_filter_overrides(tmp_path):
+    ini = """
+[音色过滤]
+启用人声分离 = 是
+降噪音频送入识别 = 是
+启用声纹过滤 = 是
+声纹相似度阈值 = 0.56
+"""
+    cfg = load_config(prepare(tmp_path, ini))
+    assert cfg["voice_filter"] == {
+        "enable_vocal_separation": True,
+        "feed_denoised_to_asr": True,
+        "enable_voiceprint": True,
+        "similarity_threshold": pytest.approx(0.56),
+    }
+
+
+@pytest.mark.parametrize("threshold", ["0.19", "0.91", "abc"])
+def test_voice_filter_rejects_invalid_threshold(tmp_path, threshold):
+    ini = f"""
+[音色过滤]
+声纹相似度阈值 = {threshold}
+"""
+    with pytest.raises(ConfigError, match="声纹相似度阈值|需要填数字"):
+        load_config(prepare(tmp_path, ini))

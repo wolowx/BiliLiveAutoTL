@@ -301,3 +301,42 @@ def test_poll_applies_shutdown_after_live_and_clears_waiting(tmp_path):
     assert reloader.poll() is True
     assert reloader.keep_waiting is True
     assert reloader.shutdown_after_live is False
+
+
+def test_poll_applies_voice_filter_values(tmp_path, caplog):
+    reloader, _, _, _, pipeline = make_reloader(tmp_path)
+    received = {}
+    pipeline.apply_hot_voice_filter = lambda v: received.update(v)
+    write_hot(
+        reloader.path,
+        {
+            "voice_filter": {
+                "enable_vocal_separation": True,
+                "enable_voiceprint": True,
+                "similarity_threshold": 0.54,
+            }
+        },
+        scheme_id="scheme-1",
+        room_id=1,
+    )
+    with caplog.at_level(logging.INFO, logger="autotl.hot_reload"):
+        assert reloader.poll() is True
+    assert received["enable_vocal_separation"] is True
+    assert received["enable_voiceprint"] is True
+    assert received["similarity_threshold"] == 0.54
+    assert "启用声纹过滤=开" in caplog.text
+
+
+def test_poll_voice_filter_with_fake_pipeline_without_method(tmp_path):
+    reloader, _, _, _, pipeline = make_reloader(tmp_path)
+    write_hot(
+        reloader.path,
+        {"voice_filter": {"enable_voiceprint": True}},
+        scheme_id="scheme-1",
+        room_id=1,
+    )
+    assert reloader.poll() is True
+    from src.running_state import read_running_state
+
+    values = read_running_state(tmp_path)["values"]
+    assert values["voice_filter"]["enable_voiceprint"] is True

@@ -323,3 +323,76 @@ def test_console_tracker_saves_normal_rect_when_maximized(monkeypatch, tmp_path)
     assert saved_calls
     assert saved_calls[0][0] == (2544, 56, 1940, 1040)
     assert saved_calls[0][1].get("maximized") is True
+
+
+def test_hidden_console_startup_info_custom_key(tmp_path):
+    from src.window_placement import (
+        SYSTEM_AUDIO_CONSOLE_KEY,
+        hidden_console_startup_info,
+        placement_path,
+    )
+
+    save_placement(
+        placement_path(tmp_path),
+        SYSTEM_AUDIO_CONSOLE_KEY,
+        saved(monitor=PRIMARY, rect=(100, 100, 800, 600)),
+    )
+    assert hidden_console_startup_info(tmp_path) is None
+    info = hidden_console_startup_info(
+        tmp_path, key=SYSTEM_AUDIO_CONSOLE_KEY
+    )
+    if os.name != "nt":
+        assert info is None
+    else:
+        assert info is not None
+        assert info.dwFlags & 0x00000001
+        assert info.wShowWindow == 0
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows only")
+def test_console_tracker_custom_key_restores_and_saves(monkeypatch, tmp_path):
+    import src.window_placement as module
+
+    data = saved(monitor=SECOND, rect=(2000, 100, 930, 930))
+    data["maximized"] = False
+    save_placement(
+        module.placement_path(tmp_path),
+        module.SYSTEM_AUDIO_CONSOLE_KEY,
+        data,
+    )
+    monkeypatch.setattr(module, "get_console_window", lambda: 321)
+    monkeypatch.setattr(
+        module, "get_window_rect", lambda _hwnd: (100, 100, 800, 600)
+    )
+    monkeypatch.setattr(module, "is_window_minimized", lambda _hwnd: False)
+    monkeypatch.setattr(module, "is_window_maximized", lambda _hwnd: False)
+    monkeypatch.setattr(
+        module, "enumerate_monitors", lambda: [PRIMARY, SECOND]
+    )
+    calls = []
+    monkeypatch.setattr(
+        module,
+        "set_window_rect",
+        lambda hwnd, rect: calls.append(("move", hwnd, rect)) or True,
+    )
+    monkeypatch.setattr(
+        module,
+        "show_window",
+        lambda hwnd, show=True: calls.append(("show", hwnd, show)) or True,
+    )
+    save_calls = []
+    monkeypatch.setattr(
+        module,
+        "_save_window",
+        lambda path, key, rect, monitors=None, **kwargs: save_calls.append(
+            (key, rect, kwargs)
+        ),
+    )
+    module.start_console_tracker(
+        tmp_path,
+        enabled=True,
+        key=module.SYSTEM_AUDIO_CONSOLE_KEY,
+    )
+    assert ("move", 321, (2000, 100, 930, 930)) in calls
+    assert calls[-1] == ("show", 321, True)
+    assert save_calls and save_calls[0][0] == "console_test"

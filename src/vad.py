@@ -50,6 +50,7 @@ class EnergyVad:
         self.pre_roll_frames = max(1, int(round(pre_roll_ms / self.frame_ms)))
 
         self._byte_buf = b""
+        self._detect_byte_buf = b""
         self._pre_roll = collections.deque(maxlen=self.pre_roll_frames)
         self._speech: list[np.ndarray] = []
         self._speech_flags: list[bool] = []
@@ -214,15 +215,24 @@ class EnergyVad:
             return None
         return audio
 
-    def _process_frame(self, frame: bytes) -> np.ndarray | None:
+    def _process_frame(
+        self, frame: bytes, detect_frame: bytes | None = None
+    ) -> np.ndarray | None:
         audio = self._to_audio(frame)
-        rms = self._energy(audio)
-        frame_db = self._to_db(rms)
-        self.last_frame_dbfs = frame_db
-        self._recent_dbfs.append(frame_db)
+        raw_rms = self._energy(audio)
+        raw_db = self._to_db(raw_rms)
+        self._recent_dbfs.append(raw_db)
         self._recent_peaks.append(
             float(np.max(np.abs(audio))) if audio.size else 0.0
         )
+        if detect_frame is not None:
+            det_audio = self._to_audio(detect_frame)
+            rms = self._energy(det_audio)
+            frame_db = self._to_db(rms)
+        else:
+            rms = raw_rms
+            frame_db = raw_db
+        self.last_frame_dbfs = frame_db
         if self.mode == "adaptive":
             voiced = self._adaptive_voiced(frame_db)
             self._update_noise_floor(
@@ -268,13 +278,37 @@ class EnergyVad:
             return self._finalize()
         return None
 
-    def feed(self, pcm: bytes) -> list[np.ndarray]:
+    def feed(
+        self, pcm: bytes, detect_pcm: bytes | None = None
+    ) -> list[np.ndarray]:
+        if not pcm:
+            return []
         out: list[np.ndarray] = []
+        if detect_pcm is None:
+            self._detect_byte_buf = b""
+            self._byte_buf += pcm
+            while len(self._byte_buf) >= self.frame_bytes:
+                frame = self._byte_buf[: self.frame_bytes]
+                self._byte_buf = self._byte_buf[self.frame_bytes :]
+                item = self._process_frame(frame)
+                if item is not None:
+                    out.append(item)
+            return out
+        if len(self._detect_byte_buf) != len(self._byte_buf):
+            self._detect_byte_buf = self._byte_buf
         self._byte_buf += pcm
-        while len(self._byte_buf) >= self.frame_bytes:
+        self._detect_byte_buf += detect_pcm
+        while (
+            len(self._byte_buf) >= self.frame_bytes
+            and len(self._detect_byte_buf) >= self.frame_bytes
+        ):
             frame = self._byte_buf[: self.frame_bytes]
             self._byte_buf = self._byte_buf[self.frame_bytes :]
-            item = self._process_frame(frame)
+            det_frame = self._detect_byte_buf[: self.frame_bytes]
+            self._detect_byte_buf = self._detect_byte_buf[
+                self.frame_bytes :
+            ]
+            item = self._process_frame(frame, det_frame)
             if item is not None:
                 out.append(item)
         return out
@@ -282,11 +316,21 @@ class EnergyVad:
     def flush(self) -> list[np.ndarray]:
         out: list[np.ndarray] = []
         if self._byte_buf:
-            padded = self._byte_buf + b"\x00" * (self.frame_bytes - len(self._byte_buf))
+            pad_len = self.frame_bytes - len(self._byte_buf)
+            padded = self._byte_buf + b"\x00" * pad_len
+            det_padded = None
+            if self._detect_byte_buf:
+                det_raw = self._detect_byte_buf[: self.frame_bytes]
+                det_padded = det_raw + b"\x00" * (
+                    self.frame_bytes - len(det_raw)
+                )
             self._byte_buf = b""
-            item = self._process_frame(padded)
+            self._detect_byte_buf = b""
+            item = self._process_frame(padded, det_padded)
             if item is not None:
                 out.append(item)
+        else:
+            self._detect_byte_buf = b""
         if self._in_speech:
             item = self._finalize()
             if item is not None:

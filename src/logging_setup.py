@@ -7,6 +7,7 @@ import logging
 import queue
 import re
 import sys
+import contextlib
 import threading
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
@@ -109,7 +110,9 @@ class NonBlockingConsoleHandler(logging.Handler):
         super().close()
 
 
-def setup_logging(data_dir: Path, cfg: dict) -> logging.Logger:
+def setup_logging(
+    data_dir: Path, cfg: dict, *, console: bool = True
+) -> logging.Logger:
     log_cfg = cfg.get("logging", {}) if isinstance(cfg, dict) else {}
     level_name = str(log_cfg.get("level", "INFO")).upper()
     level = getattr(logging, level_name, logging.INFO)
@@ -149,12 +152,17 @@ def setup_logging(data_dir: Path, cfg: dict) -> logging.Logger:
     redact = RedactFilter()
     logger.addFilter(redact)
     file_handler.addFilter(redact)
-    console_handler.addFilter(redact)
     file_handler._autotl = True
-    console_handler._autotl = True
+    if console:
+        console_handler.addFilter(redact)
+        console_handler._autotl = True
+    else:
+        with contextlib.suppress(Exception):
+            console_handler.close()
 
     # 挂到 root，保证 src.* 模块的日志也进同一个文件；
     # 只移除/添加带 _autotl 标记的 handler，不碰 pytest/caplog 的 handler。
     root.addHandler(file_handler)
-    root.addHandler(console_handler)
+    if console:
+        root.addHandler(console_handler)
     return logger

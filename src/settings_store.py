@@ -307,6 +307,27 @@ def write_skip_lines(
     _write_json(path, data)
 
 
+def write_voice_filter(
+    path: Path,
+    *,
+    enable_vocal_separation: bool,
+    feed_denoised_to_asr: bool,
+    enable_voiceprint: bool,
+    similarity_threshold: float,
+) -> None:
+    path = Path(path)
+    data = _read_json(path)
+    section = data.get("voice_filter")
+    if not isinstance(section, dict):
+        section = {}
+        data["voice_filter"] = section
+    section["enable_vocal_separation"] = bool(enable_vocal_separation)
+    section["feed_denoised_to_asr"] = bool(feed_denoised_to_asr)
+    section["enable_voiceprint"] = bool(enable_voiceprint)
+    section["similarity_threshold"] = float(similarity_threshold)
+    _write_json(path, data)
+
+
 _TRUE = {"是", "true", "1", "yes", "on", "开"}
 _FALSE = {"否", "false", "0", "no", "off", "关"}
 _ADAPTIVE_MODES = {"自适应", "adaptive", "auto", "自动"}
@@ -508,6 +529,12 @@ def parse_settings(raw: dict) -> dict:
     if not 0 <= skip_similarity <= 1:
         raise SettingsError("跳过相似度阈值 必须在 0~1 之间")
 
+    voiceprint_threshold = _float_value(
+        raw, "voiceprint_threshold", "声纹相似度阈值", 0.48
+    )
+    if not 0.20 <= voiceprint_threshold <= 0.90:
+        raise SettingsError("声纹相似度阈值 必须在 0.20~0.90 之间")
+
     custom_temperature = _float_value(
         raw, "custom_temperature", "自定义温度", 0.3
     )
@@ -584,6 +611,16 @@ def parse_settings(raw: dict) -> dict:
         "skip_repeat_threshold": skip_repeat_threshold,
         "skip_min_length": skip_min_length,
         "skip_similarity": skip_similarity,
+        "vocal_separation_enabled": _bool_value(
+            raw, "vocal_separation_enabled", False
+        ),
+        "feed_denoised_to_asr": _bool_value(
+            raw, "feed_denoised_to_asr", False
+        ),
+        "voiceprint_enabled": _bool_value(
+            raw, "voiceprint_enabled", False
+        ),
+        "voiceprint_threshold": voiceprint_threshold,
     }
 
 
