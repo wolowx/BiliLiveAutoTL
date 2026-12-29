@@ -3416,3 +3416,165 @@ def test_start_system_audio_test_opens_new_console_window(
         assert any(title == "试译窗口已打开" for title, _ in infos)
     finally:
         root.destroy()
+
+
+def test_deferred_tabs_fast_startup_and_on_demand_realization(
+    tmp_path, monkeypatch
+):
+    prepare(tmp_path)
+    (tmp_path / "24481463术语表.txt").write_text("ミラ => Milu", encoding="utf-8")
+    (tmp_path / "24481463不翻译台词.txt").write_text("含:石火", encoding="utf-8")
+    monkeypatch.setattr(gui_mod.messagebox, "askyesno", lambda *a, **k: True)
+    monkeypatch.setattr(gui_mod.messagebox, "showinfo", lambda *a, **k: None)
+    monkeypatch.setattr(gui_mod.messagebox, "showerror", lambda *a, **k: None)
+
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path, defer_tabs=True)
+        # 1. 首屏启动时仅构建了“运行”页，后 6 个页签均处于待构建状态，但 7 个页签标题齐全
+        titles = [app.notebook.tab(t, "text") for t in app.notebook.tabs()]
+        assert titles == ["运行", "弹幕", "识别", "翻译", "组件", "术语表", "过滤"]
+        assert len(app._pending_tabs) == 6
+        assert app._defer_tab_job is None
+        assert not hasattr(app, "glossary_text")
+        # 未修改任何值时 _collect() 与 original 严格一致（不会误报“未保存”）
+        assert app._collect() == app.original
+
+        # 2. 用户立刻点击尚未构建的“术语表”页签时，按需即时构建并填入已加载文本
+        app.notebook.select(5)
+        app._on_notebook_tab_changed()
+        assert hasattr(app, "glossary_text")
+        assert app.glossary_text.get("1.0", "end-1c") == "ミラ => Milu"
+        assert len(app._pending_tabs) == 5
+        assert app._collect() == app.original
+
+        # 3. 即使仍有页签未构建完，直接点保存也能完整落盘不丢数据
+        app.var_interval_min.set("1.5")
+        app.save(quiet=True)
+        assert (tmp_path / "24481463不翻译台词.txt").read_text(
+            encoding="utf-8"
+        ) == "含:石火"
+
+        # 4. 手动补齐剩余页签后，状态依然保持干净无脏标记
+        while app._pending_tabs:
+            app._build_next_deferred_tab()
+        assert hasattr(app, "skip_text")
+        assert app.skip_text.get("1.0", "end-1c") == "含:石火"
+        assert app._collect() == app.original
+    finally:
+        root.destroy()
+
+
+def test_deferred_tabs_build_only_when_clicked(tmp_path):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path, defer_tabs=True)
+        assert app._defer_tab_job is None
+        assert len(app._pending_tabs) == 6
+        # 不点击页签时，不进行任何后台构建
+        root.update()
+        assert len(app._pending_tabs) == 6
+        assert not hasattr(app, "prompt_text")
+        # 真实点击“翻译”页后，由 NotebookTabChanged 事件即时构建
+        app.notebook.select(3)
+        root.update()
+        assert hasattr(app, "prompt_text")
+        assert len(app._pending_tabs) == 5
+        assert app._collect() == app.original
+    finally:
+        root.destroy()
+
+
+def test_update_change_hint_only_probes_bot_after_change(tmp_path, monkeypatch):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        calls = []
+
+        def fake_bot_running():
+            calls.append(1)
+            return False
+
+        monkeypatch.setattr(app, "_bot_running", fake_bot_running)
+        app._update_change_hint()
+        # 没有任何未保存改动时，不应去碰 data/bot.lock
+        assert calls == []
+    finally:
+        root.destroy()
+
+
+def test_settings_gui_top_level_import_stays_light():
+    import subprocess
+
+    code = (
+        "import sys; import tools.settings_gui; "
+        "print(int('src.asr_setup' in sys.modules), "
+        "int('src.components' in sys.modules), "
+        "int('src.system_audio' in sys.modules), "
+        "int('numpy' in sys.modules))"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip().split() == ["0", "0", "0", "0"]
+
+
+def test_system_audio_device_refresh_is_not_blocking_startup(
+    tmp_path, monkeypatch
+):
+    import threading
+
+    prepare(tmp_path)
+    called = []
+    release = threading.Event()
+
+    def slow_list():
+        called.append(threading.current_thread().name)
+        release.wait(2)
+        return ["耳机 (测试)"]
+
+    monkeypatch.setattr(gui_mod, "list_output_devices", slow_list)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        # 构建首屏不应同步枚举音频设备
+        assert called == []
+        started = time.perf_counter()
+        app._start_system_audio_devices_refresh()
+        # 枚举在后台线程执行，主线程不会被 2 秒的阻塞拖住
+        assert time.perf_counter() - started < 0.5
+        release.set()
+        deadline = time.time() + 3
+        while "耳机 (测试)" not in app.test_audio_device_combo.cget("values"):
+            root.update()
+            assert time.time() < deadline
+            time.sleep(0.02)
+        assert called
+        assert called[0] != threading.main_thread().name
+        assert app._test_audio_device_map["耳机 (测试)"] == "耳机 (测试)"
+    finally:
+        release.set()
+        root.destroy()

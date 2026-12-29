@@ -81,3 +81,26 @@ def test_hint_box_renders_and_updates_dynamically():
         assert box.cget("text") == "恢复显示"
     finally:
         root.destroy()
+
+
+def test_check_indicator_and_hint_icon_cache_reuse():
+    from src import ui_theme
+
+    ui_theme._check_indicator_data.cache_clear()
+    root = tkinter.Tk()
+    root.withdraw()
+    try:
+        ui_theme.apply_theme(root)
+        info1 = ui_theme._check_indicator_data.cache_info()
+        assert info1.currsize >= 2
+
+        _ = ui_theme.HintBox(root, text="第一条")
+        _ = ui_theme.HintBox(root, text="")
+        assert ui_theme._hint_icon_data.cache_info().currsize >= 1
+        box = ui_theme.HintBox(root, text="测试防抖")
+        assert int(box.cget("highlightthickness")) == 1
+        assert str(box.cget("image"))
+        empty = ui_theme.HintBox(root, text="")
+        assert not str(empty.cget("image"))
+    finally:
+        root.destroy()

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import functools
 import tkinter as tk
 from tkinter import ttk
 
@@ -76,7 +77,7 @@ def _blend_hex(
     )
 
 
-def _segment_distance(
+def _segment_distance_sq(
     px: float,
     py: float,
     ax: float,
@@ -87,16 +88,127 @@ def _segment_distance(
     dx = bx - ax
     dy = by - ay
     length_sq = dx * dx + dy * dy
-    if length_sq == 0:
-        return ((px - ax) ** 2 + (py - ay) ** 2) ** 0.5
+    if length_sq == 0.0:
+        ddx = px - ax
+        ddy = py - ay
+        return ddx * ddx + ddy * ddy
     t = ((px - ax) * dx + (py - ay) * dy) / length_sq
     if t < 0.0:
         t = 0.0
     elif t > 1.0:
         t = 1.0
-    cx = ax + t * dx
-    cy = ay + t * dy
-    return ((px - cx) ** 2 + (py - cy) ** 2) ** 0.5
+    ddx = px - (ax + t * dx)
+    ddy = py - (ay + t * dy)
+    return ddx * ddx + ddy * ddy
+
+
+@functools.lru_cache(maxsize=32)
+def _check_indicator_data(
+    box: int,
+    gap: int,
+    border_width: int,
+    fill: str,
+    border: str,
+    mark: str,
+) -> tuple[int, int, str]:
+    """预计算复选框 Tcl 像素块字符串并缓存，避免重复做超采样浮点运算。"""
+    width, height = box + gap, box
+    bg_hex = CONTENT_BG.lower()
+    fill_hex = fill.lower()
+    border_hex = border.lower()
+
+    if not mark:
+        border_line = "{" + " ".join([border_hex] * box + [bg_hex] * gap) + "}"
+        inner_width = max(0, box - 2 * border_width)
+        inner_tokens = (
+            [border_hex] * border_width
+            + [fill_hex] * inner_width
+            + [border_hex] * border_width
+            + [bg_hex] * gap
+        )
+        inner_line = "{" + " ".join(inner_tokens) + "}"
+        lines = (
+            [border_line] * border_width
+            + [inner_line] * inner_width
+            + [border_line] * border_width
+        )
+        return width, height, " ".join(lines)
+
+    fill_rgb = _hex_rgb(fill)
+    border_rgb = _hex_rgb(border)
+    mark_rgb = _hex_rgb(mark)
+    rows: list[list[str | tuple[int, int, int]]] = []
+    for y in range(height):
+        is_border_y = y < border_width or y >= box - border_width
+        row: list[str | tuple[int, int, int]] = []
+        for x in range(width):
+            if x >= box:
+                row.append(bg_hex)
+            elif is_border_y or x < border_width or x >= box - border_width:
+                row.append(border_rgb)
+            else:
+                row.append(fill_rgb)
+        rows.append(row)
+
+    thickness = max(2.0, box * 0.15)
+    p1x, p1y = box * 0.20, box * 0.52
+    p2x, p2y = box * 0.42, box * 0.74
+    p3x, p3y = box * 0.82, box * 0.26
+    radius = thickness / 2.0
+    radius_sq = radius * radius
+    # 像素中心离折线超过 radius + 0.72 时整格必不命中，跳过 16 次子采样
+    cull_sq = (radius + 0.72) ** 2
+    supersample = 4
+    inv_ss = 1.0 / supersample
+    inv_total = 1.0 / (supersample * supersample)
+    offsets = tuple((i + 0.5) * inv_ss for i in range(supersample))
+
+    min_x = max(0, int(p1x - radius) - 1)
+    max_x = min(box, int(p3x + radius) + 2)
+    min_y = max(0, int(p3y - radius) - 1)
+    max_y = min(box, int(p2y + radius) + 2)
+
+    for y in range(min_y, max_y):
+        row = rows[y]
+        cy = y + 0.5
+        for x in range(min_x, max_x):
+            cx = x + 0.5
+            if (
+                _segment_distance_sq(cx, cy, p1x, p1y, p2x, p2y) > cull_sq
+                and _segment_distance_sq(cx, cy, p2x, p2y, p3x, p3y) > cull_sq
+            ):
+                continue
+            hits = 0
+            for oy in offsets:
+                py = y + oy
+                for ox in offsets:
+                    px = x + ox
+                    if (
+                        _segment_distance_sq(px, py, p1x, p1y, p2x, p2y)
+                        <= radius_sq
+                        or _segment_distance_sq(px, py, p2x, p2y, p3x, p3y)
+                        <= radius_sq
+                    ):
+                        hits += 1
+            if hits:
+                base_cell = row[x]
+                base_rgb = (
+                    base_cell
+                    if isinstance(base_cell, tuple)
+                    else _hex_rgb(base_cell)
+                )
+                row[x] = _blend_hex(base_rgb, mark_rgb, hits * inv_total)
+
+    tcl_lines = [
+        "{"
+        + " ".join(
+            "#%02x%02x%02x" % cell if isinstance(cell, tuple) else cell
+            for cell in row
+        )
+        + "}"
+        for row in rows
+    ]
+    return width, height, " ".join(tcl_lines)
 
 
 def _make_check_indicator(
@@ -109,67 +221,12 @@ def _make_check_indicator(
     """按 DPI 绘制清晰的直角复选框指示器，对钩用超采样抗锯齿。"""
     box = max(15, int(round(15 * scale)))
     gap = max(4, int(round(4 * scale)))
-    width, height = box + gap, box
     border_width = max(1, int(round(scale * 1.2)))
-    bg = _hex_rgb(CONTENT_BG)
-    fill_rgb = _hex_rgb(fill)
-    border_rgb = _hex_rgb(border)
-    rows = []
-    for y in range(height):
-        row = []
-        for x in range(width):
-            if x >= box:
-                rgb = bg
-            elif (
-                x < border_width
-                or y < border_width
-                or x >= box - border_width
-                or y >= box - border_width
-            ):
-                rgb = border_rgb
-            else:
-                rgb = fill_rgb
-            row.append(rgb)
-        rows.append(row)
-    if mark:
-        mark_rgb = _hex_rgb(mark)
-        thickness = max(2.0, box * 0.15)
-        p1 = (box * 0.20, box * 0.52)
-        p2 = (box * 0.42, box * 0.74)
-        p3 = (box * 0.82, box * 0.26)
-        radius = thickness / 2.0
-        supersample = 4
-        total = supersample * supersample
-        min_x = max(0, int(p1[0] - radius) - 1)
-        max_x = min(box, int(p3[0] + radius) + 2)
-        min_y = max(0, int(p3[1] - radius) - 1)
-        max_y = min(box, int(p2[1] + radius) + 2)
-        for y in range(min_y, max_y):
-            row = rows[y]
-            for x in range(min_x, max_x):
-                hits = 0
-                for sy in range(supersample):
-                    py = y + (sy + 0.5) / supersample
-                    for sx in range(supersample):
-                        px = x + (sx + 0.5) / supersample
-                        if (
-                            _segment_distance(px, py, p1[0], p1[1], p2[0], p2[1])
-                            <= radius
-                            or _segment_distance(px, py, p2[0], p2[1], p3[0], p3[1])
-                            <= radius
-                        ):
-                            hits += 1
-                if hits:
-                    row[x] = _blend_hex(row[x], mark_rgb, hits / total)
-    hex_rows = [
-        [
-            "#%02x%02x%02x" % rgb if isinstance(rgb, tuple) else rgb
-            for rgb in row
-        ]
-        for row in rows
-    ]
+    width, height, tcl_data = _check_indicator_data(
+        box, gap, border_width, fill, border, mark
+    )
     image = tk.PhotoImage(master=master, width=width, height=height)
-    image.put(hex_rows)
+    image.put(tcl_data)
     return image
 
 
@@ -193,8 +250,15 @@ def _configure_checkbutton_indicator(style: ttk.Style, scale: float) -> None:
                 ACCENT_DISABLED, ACCENT_DISABLED, "#FFFFFF"
             ),
         }
-        # 图片需要保持引用，避免被垃圾回收后 Tcl 找不到 image。
-        _CHECK_IMAGES.append(images)
+        # 绑定在根窗口上保持引用，随根窗口销毁自动释放，避免跨实例内存累积。
+        try:
+            root = master.winfo_toplevel()
+        except Exception:
+            root = master
+        try:
+            setattr(root, "_ui_theme_check_images", images)
+        except Exception:
+            _CHECK_IMAGES.append(images)
         style.element_create(
             name,
             "image",
@@ -659,42 +723,49 @@ def apply_theme(master: tk.Misc) -> ttk.Style:
     return style
 
 
-def _hint_icon_image(master: tk.Misc) -> tk.PhotoImage:
-    try:
-        root = master.winfo_toplevel()
-    except Exception:
-        root = master
-    cached = getattr(root, "_ui_theme_hint_icon", None)
-    if cached is not None:
-        return cached
+@functools.lru_cache(maxsize=4)
+def _hint_icon_data() -> tuple[int, int, str]:
     size = 16
     gap = 6
     width = size + gap
     supersample = 3
     total = supersample * supersample
     bg = _hex_rgb(INFO_BG)
+    bg_hex = INFO_BG.lower()
     blue = _hex_rgb(ACCENT)
     white = (255, 255, 255)
-    rows = []
+    r_outer_sq = 7.1 * 7.1
+    r_dot_sq = 1.05 * 1.05
+    offsets = tuple((i + 0.5) / supersample for i in range(supersample))
+
+    tcl_rows = []
     for y in range(size):
         row = []
+        cy_dist_sq = (y + 0.5 - 8.0) ** 2
         for x in range(width):
             if x >= size:
-                row.append(INFO_BG)
+                row.append(bg_hex)
+                continue
+            # 圆外空白角直接跳过子采样
+            if (x + 0.5 - 8.0) ** 2 + cy_dist_sq > 66.0:
+                row.append(bg_hex)
                 continue
             r = g = b = 0
-            for sy in range(supersample):
-                py = y + (sy + 0.5) / supersample
-                for sx in range(supersample):
-                    px = x + (sx + 0.5) / supersample
-                    dist = ((px - 8.0) ** 2 + (py - 8.0) ** 2) ** 0.5
-                    if dist <= 7.1:
-                        color = blue
+            for oy in offsets:
+                py = y + oy
+                dy = py - 8.0
+                dy_dot = py - 11.3
+                for ox in offsets:
+                    px = x + ox
+                    dx = px - 8.0
+                    if dx * dx + dy * dy <= r_outer_sq:
                         if (
                             (7.1 <= px <= 8.9 and 4.0 <= py <= 9.4)
-                            or ((px - 8.0) ** 2 + (py - 11.3) ** 2) ** 0.5 <= 1.05
+                            or (dx * dx + dy_dot * dy_dot <= r_dot_sq)
                         ):
                             color = white
+                        else:
+                            color = blue
                     else:
                         color = bg
                     r += color[0]
@@ -708,9 +779,21 @@ def _hint_icon_image(master: tk.Misc) -> tk.PhotoImage:
                     int(round(b / total)),
                 )
             )
-        rows.append(row)
+        tcl_rows.append("{" + " ".join(row) + "}")
+    return width, size, " ".join(tcl_rows)
+
+
+def _hint_icon_image(master: tk.Misc) -> tk.PhotoImage:
+    try:
+        root = master.winfo_toplevel()
+    except Exception:
+        root = master
+    cached = getattr(root, "_ui_theme_hint_icon", None)
+    if cached is not None:
+        return cached
+    width, size, tcl_data = _hint_icon_data()
     image = tk.PhotoImage(master=master, width=width, height=size)
-    image.put(rows)
+    image.put(tcl_data)
     try:
         setattr(root, "_ui_theme_hint_icon", image)
     except Exception:
@@ -731,11 +814,14 @@ class HintBox(tk.Label):
         **kwargs,
     ) -> None:
         self._pad = pad
-        self._icon_image = _hint_icon_image(parent)
+        self._last_wrap = 4000
+        value = "" if text is None else str(text)
+        has_text = bool(value)
+        self._icon_image = _hint_icon_image(parent) if has_text else None
         super().__init__(
             parent,
-            text=text,
-            image=self._icon_image,
+            text=value,
+            image=self._icon_image if has_text else "",
             compound="left",
             bg=INFO_BG,
             fg=color,
@@ -744,23 +830,29 @@ class HintBox(tk.Label):
             anchor="w",
             wraplength=4000,
             bd=0,
-            padx=10,
-            pady=4,
-            highlightthickness=1,
+            padx=10 if has_text else 0,
+            pady=4 if has_text else 0,
+            highlightthickness=1 if has_text else 0,
             highlightbackground=INFO_BORDER,
             highlightcolor=INFO_BORDER,
             **kwargs,
         )
         self.bind("<Configure>", self._on_configure)
-        self._set_text(text)
 
     def _on_configure(self, event) -> None:
-        wrap = max(240, int(event.width) - max(44, self._pad + 16))
-        self.configure(wraplength=wrap)
+        width = int(event.width)
+        if width <= 1:
+            return
+        wrap = max(240, width - max(44, self._pad + 16))
+        if abs(wrap - self._last_wrap) >= 2:
+            self._last_wrap = wrap
+            super().configure(wraplength=wrap)
 
     def _set_text(self, text) -> None:
         value = "" if text is None else str(text)
         if value:
+            if self._icon_image is None:
+                self._icon_image = _hint_icon_image(self.master)
             super().configure(
                 text=value,
                 image=self._icon_image,
@@ -785,6 +877,11 @@ class HintBox(tk.Label):
         if "text" in options:
             self._set_text(options.pop("text"))
         if options:
+            if "wraplength" in options:
+                try:
+                    self._last_wrap = int(options["wraplength"])
+                except (TypeError, ValueError):
+                    pass
             return super().configure(**options)
         return None
 

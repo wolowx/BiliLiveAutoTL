@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import copy
+import importlib
 import json
 import math
 import os
@@ -26,14 +27,6 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from src.asr_setup import (  # noqa: E402
-    asr_install_state,
-    asr_model_path,
-    asr_model_status,
-    asr_runtime_info,
-    detect_nvidia_gpus,
-    update_config_asr_paths,
-)
 from src import ui_theme  # noqa: E402
 from src.app_info import (  # noqa: E402
     RELEASES_URL,
@@ -47,42 +40,7 @@ from src.audio_profile import (  # noqa: E402
     load_profile,
     save_profile,
 )
-from src.components import (  # noqa: E402
-    check_ffmpeg_update,
-    load_manifest_merged,
-    managed_ffmpeg,
-)
 from src.config import DEFAULTS  # noqa: E402
-from src.ollama_setup import (  # noqa: E402
-    DEFAULT_MODELS_DIR,
-    find_ollama,
-    hardware_info,
-    installed_models,
-    load_model_catalog,
-    ollama_models_dirs,
-    ollama_running,
-    ollama_version,
-    recommend_models,
-    remove_managed_ollama,
-    remove_ollama_models,
-    runtime_dir,
-    update_config_ollama,
-)
-from src.qwen_setup import (  # noqa: E402
-    QWEN4_API_BASE,
-    QWEN4_MODEL_ID,
-    QWEN4_REQUIRED_FREE_BYTES,
-    QWEN4_SCHEME_ID,
-    QWEN4_SCHEME_NAME,
-    check_qwen4_hardware,
-    choose_qwen4_install_dir,
-    configure_qwen4,
-    directory_size,
-    qwen4_status,
-    remove_qwen4,
-)
-from src.python_runtime import find_python312, python_status  # noqa: E402
-from src.stream_source import ffmpeg_version, resolve_ffmpeg  # noqa: E402
 from src.window_placement import (  # noqa: E402
     SYSTEM_AUDIO_CONSOLE_KEY,
     enumerate_monitors,
@@ -143,15 +101,139 @@ from src.skip_lines import (  # noqa: E402
     delete_repeat_state,
     repeat_state_path,
 )
-from src.system_audio import (  # noqa: E402
-    list_output_devices,
-    system_audio_ready,
+
+# 首屏不需要的重型模块/符号：只有真正打开组件页或执行对应操作时才导入，
+# 避免启动时加载 httpx、numpy、urllib、asyncio 等拖慢设置窗口。
+_LAZY_IMPORTS: dict[str, tuple[str, str]] = {
+    # src.asr_setup
+    "asr_install_state": ("src.asr_setup", "asr_install_state"),
+    "asr_model_path": ("src.asr_setup", "asr_model_path"),
+    "asr_model_status": ("src.asr_setup", "asr_model_status"),
+    "asr_runtime_info": ("src.asr_setup", "asr_runtime_info"),
+    "detect_nvidia_gpus": ("src.asr_setup", "detect_nvidia_gpus"),
+    "update_config_asr_paths": ("src.asr_setup", "update_config_asr_paths"),
+    # src.components
+    "check_ffmpeg_update": ("src.components", "check_ffmpeg_update"),
+    "load_manifest_merged": ("src.components", "load_manifest_merged"),
+    "managed_ffmpeg": ("src.components", "managed_ffmpeg"),
+    # src.ollama_setup
+    "DEFAULT_MODELS_DIR": ("src.ollama_setup", "DEFAULT_MODELS_DIR"),
+    "find_ollama": ("src.ollama_setup", "find_ollama"),
+    "hardware_info": ("src.ollama_setup", "hardware_info"),
+    "installed_models": ("src.ollama_setup", "installed_models"),
+    "load_model_catalog": ("src.ollama_setup", "load_model_catalog"),
+    "ollama_models_dirs": ("src.ollama_setup", "ollama_models_dirs"),
+    "ollama_running": ("src.ollama_setup", "ollama_running"),
+    "ollama_version": ("src.ollama_setup", "ollama_version"),
+    "recommend_models": ("src.ollama_setup", "recommend_models"),
+    "remove_managed_ollama": ("src.ollama_setup", "remove_managed_ollama"),
+    "remove_ollama_models": ("src.ollama_setup", "remove_ollama_models"),
+    "runtime_dir": ("src.ollama_setup", "runtime_dir"),
+    "update_config_ollama": ("src.ollama_setup", "update_config_ollama"),
+    # src.qwen_setup
+    "QWEN4_API_BASE": ("src.qwen_setup", "QWEN4_API_BASE"),
+    "QWEN4_MODEL_ID": ("src.qwen_setup", "QWEN4_MODEL_ID"),
+    "QWEN4_REQUIRED_FREE_BYTES": ("src.qwen_setup", "QWEN4_REQUIRED_FREE_BYTES"),
+    "QWEN4_SCHEME_ID": ("src.qwen_setup", "QWEN4_SCHEME_ID"),
+    "QWEN4_SCHEME_NAME": ("src.qwen_setup", "QWEN4_SCHEME_NAME"),
+    "check_qwen4_hardware": ("src.qwen_setup", "check_qwen4_hardware"),
+    "choose_qwen4_install_dir": ("src.qwen_setup", "choose_qwen4_install_dir"),
+    "configure_qwen4": ("src.qwen_setup", "configure_qwen4"),
+    "directory_size": ("src.qwen_setup", "directory_size"),
+    "qwen4_status": ("src.qwen_setup", "qwen4_status"),
+    "remove_qwen4": ("src.qwen_setup", "remove_qwen4"),
+    # src.python_runtime
+    "find_python312": ("src.python_runtime", "find_python312"),
+    "python_status": ("src.python_runtime", "python_status"),
+    # src.stream_source
+    "ffmpeg_version": ("src.stream_source", "ffmpeg_version"),
+    "resolve_ffmpeg": ("src.stream_source", "resolve_ffmpeg"),
+    # src.system_audio / src.voice_filter / src.voiceprint_enroll
+    "list_output_devices": ("src.system_audio", "list_output_devices"),
+    "system_audio_ready": ("src.system_audio", "system_audio_ready"),
+    "voice_filter_ready": ("src.voice_filter", "voice_filter_ready"),
+    "delete_voiceprint": ("src.voiceprint_enroll", "delete_voiceprint"),
+    "voiceprint_info": ("src.voiceprint_enroll", "voiceprint_info"),
+}
+
+_COMPONENT_LAZY_KEYS = (
+    "asr_install_state",
+    "asr_model_path",
+    "asr_model_status",
+    "asr_runtime_info",
+    "detect_nvidia_gpus",
+    "update_config_asr_paths",
+    "check_ffmpeg_update",
+    "load_manifest_merged",
+    "managed_ffmpeg",
+    "DEFAULT_MODELS_DIR",
+    "find_ollama",
+    "hardware_info",
+    "installed_models",
+    "load_model_catalog",
+    "ollama_models_dirs",
+    "ollama_running",
+    "ollama_version",
+    "recommend_models",
+    "remove_managed_ollama",
+    "remove_ollama_models",
+    "runtime_dir",
+    "update_config_ollama",
+    "QWEN4_API_BASE",
+    "QWEN4_MODEL_ID",
+    "QWEN4_REQUIRED_FREE_BYTES",
+    "QWEN4_SCHEME_ID",
+    "QWEN4_SCHEME_NAME",
+    "check_qwen4_hardware",
+    "choose_qwen4_install_dir",
+    "configure_qwen4",
+    "directory_size",
+    "qwen4_status",
+    "remove_qwen4",
+    "find_python312",
+    "python_status",
+    "ffmpeg_version",
+    "resolve_ffmpeg",
 )
-from src.voice_filter import voice_filter_ready  # noqa: E402
-from src.voiceprint_enroll import (  # noqa: E402
-    delete_voiceprint,
-    voiceprint_info,
+
+_SYSTEM_AUDIO_LAZY_KEYS = ("list_output_devices", "system_audio_ready")
+_VOICE_LAZY_KEYS = (
+    "voice_filter_ready",
+    "delete_voiceprint",
+    "voiceprint_info",
 )
+
+
+def __getattr__(name: str):
+    target = _LAZY_IMPORTS.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    mod_name, attr_name = target
+    value = getattr(importlib.import_module(mod_name), attr_name)
+    globals()[name] = value
+    return value
+
+
+def _ensure_lazy_imports(keys) -> None:
+    g = globals()
+    for key in keys:
+        if key not in g:
+            mod_name, attr_name = _LAZY_IMPORTS[key]
+            g[key] = getattr(importlib.import_module(mod_name), attr_name)
+
+
+def _ensure_component_imports() -> None:
+    """首次进入组件页刷新/操作或检查千问方案前，将延迟符号载入 globals()。"""
+    _ensure_lazy_imports(_COMPONENT_LAZY_KEYS)
+
+
+def _ensure_system_audio_imports() -> None:
+    _ensure_lazy_imports(_SYSTEM_AUDIO_LAZY_KEYS)
+
+
+def _ensure_voice_imports() -> None:
+    _ensure_lazy_imports(_VOICE_LAZY_KEYS)
+
 
 _TRUE = {"是", "true", "1", "yes", "on", "开"}
 _FALSE = {"否", "false", "0", "no", "off", "关"}
@@ -219,18 +301,24 @@ def _bind_adaptive_wrap(
     minimum: int = 80,
     padding: int = 16,
 ) -> None:
-    """容器变窄时让控件右侧的说明文字自动换行，避免被裁切。"""
+    """容器宽度实际变化时才重算右侧说明文字换行，消除初始化与高度回流风暴。"""
     siblings = tuple(siblings)
+    last_width = [0]
     try:
         label.configure(wraplength=minimum)
     except tk.TclError:
         pass
 
-    def update(_event=None) -> None:
+    def update(event=None) -> None:
         try:
-            width = int(container.winfo_width())
-            if width <= 1:
-                width = int(container.winfo_reqwidth())
+            width = (
+                int(event.width)
+                if event is not None
+                else int(container.winfo_width())
+            )
+            if width <= 1 or abs(width - last_width[0]) < 4:
+                return
+            last_width[0] = width
             used = padding + sum(
                 max(1, int(widget.winfo_reqwidth())) for widget in siblings
             )
@@ -242,7 +330,10 @@ def _bind_adaptive_wrap(
             return
 
     container.bind("<Configure>", update, add="+")
-    update()
+    try:
+        container.after_idle(update)
+    except (tk.TclError, AttributeError):
+        pass
 
 
 def _parse_bool(value, default: bool = True) -> bool:
@@ -301,12 +392,24 @@ def _set_window_icon(root: tk.Tk, base_dir: Path = ROOT) -> None:
 
 
 class SettingsApp(ttk.Frame):
-    def __init__(self, master, base_dir: Path = ROOT):
+    def __init__(
+        self, master, base_dir: Path = ROOT, *, defer_tabs: bool = False
+    ):
         super().__init__(master, padding=12)
         self.root = master
         ui_theme.apply_theme(self.root)
         self.configure(style="App.TFrame")
         self.base_dir = Path(base_dir)
+        self._defer_tabs = bool(defer_tabs)
+        self._pending_tabs: list[tuple[tk.Widget, bool, object]] = []
+        self._defer_tab_job = None
+        self._frame_bg = (
+            ttk.Style(self).lookup("TFrame", "background")
+            or ui_theme.CONTENT_BG
+        )
+        self._prompt_buf = ""
+        self._glossary_buf = ""
+        self._skip_buf = ""
         self.ini_path = self.base_dir / "用户设置.ini"
         self.config_path = self.base_dir / "config.json"
         self.prompt_path = self.base_dir / "提示词.txt"
@@ -337,8 +440,17 @@ class SettingsApp(ttk.Frame):
         self.enroll_job = None
         self.audio_test_process = None
         self._test_audio_device_map: dict[str, str] = {}
+        self._audio_devices_queue: queue.Queue = queue.Queue()
+        self._audio_devices_job = None
+        self._audio_devices_start_job = None
+        self._audio_devices_loading = False
+        self._vp_status_queue: queue.Queue = queue.Queue()
+        self._vp_status_job = None
+        self._vp_status_start_job = None
+        self._vp_status_token = 0
         self._change_hint_job = None
         self._change_hint_active = False
+        self._poll_hint_timer = None
         self._placement_path = placement_path(self.base_dir)
         self._placement_job = None
         self._last_normal_rect = None
@@ -367,7 +479,9 @@ class SettingsApp(ttk.Frame):
         self.pack(fill="both", expand=True)
         self.load()
         self._bind_change_hints()
-        self._poll_change_hint()
+        # 非首屏页签只在用户首次点击时构建，避免窗口显示后在后台抢主线程。
+        self._change_hint_job = None
+        self._poll_hint_timer = self.after(3000, self._poll_change_hint)
 
     # ---------------------------------------------------------------- 变量
     def _build_variables(self) -> None:
@@ -541,13 +655,17 @@ class SettingsApp(ttk.Frame):
         self.notebook = ttk.Notebook(self)
         self.notebook.grid(row=1, column=0, sticky="nsew")
 
-        self._build_run_tab()
-        self._build_danmaku_tab()
-        self._build_vad_tab()
-        self._build_translation_tab()
-        self._build_components_tab()
-        self._build_glossary_tab()
-        self._build_skip_tab()
+        # 第 1 页“运行”始终同步构建，保证窗口弹出瞬间首屏完整可用
+        self._register_tab("运行", self._build_run_tab, scrollable=True, immediate=True)
+        self._register_tab("弹幕", self._build_danmaku_tab, scrollable=True)
+        self._register_tab("识别", self._build_vad_tab, scrollable=True)
+        self._register_tab("翻译", self._build_translation_tab, scrollable=True)
+        self._register_tab("组件", self._build_components_tab, scrollable=True)
+        self._register_tab("术语表", self._build_glossary_tab, scrollable=False)
+        self._register_tab("过滤", self._build_skip_tab, scrollable=True)
+        self.notebook.bind(
+            "<<NotebookTabChanged>>", self._on_notebook_tab_changed, add="+"
+        )
         self._bind_scroll_wheels()
 
         bottom = ttk.Frame(self, style="App.TFrame")
@@ -577,26 +695,37 @@ class SettingsApp(ttk.Frame):
         self._update_banner()
         self._update_energy_label()
 
-    def _new_tab(self, title: str, scrollable: bool = False) -> ttk.Frame:
-        if not scrollable:
-            tab = ttk.Frame(self.notebook, padding=12)
-            self.notebook.add(tab, text=title)
-            return tab
-
+    def _register_tab(
+        self,
+        title: str,
+        builder,
+        *,
+        scrollable: bool = False,
+        immediate: bool = False,
+    ) -> None:
         outer = ttk.Frame(self.notebook)
         self.notebook.add(outer, text=title)
+        if immediate or not self._defer_tabs:
+            self._realize_tab(outer, scrollable, builder)
+        else:
+            self._pending_tabs.append((outer, scrollable, builder))
+
+    def _prepare_tab_body(
+        self, outer: ttk.Frame, scrollable: bool
+    ) -> ttk.Frame:
+        if not scrollable:
+            outer.configure(padding=12)
+            return outer
+
         outer.columnconfigure(0, weight=1)
         outer.rowconfigure(0, weight=1)
-
         canvas = tk.Canvas(
-            outer, borderwidth=0, highlightthickness=0, takefocus=False
+            outer,
+            borderwidth=0,
+            highlightthickness=0,
+            takefocus=False,
+            background=self._frame_bg,
         )
-        try:
-            background = ttk.Style(self).lookup("TFrame", "background")
-            if background:
-                canvas.configure(background=background)
-        except tk.TclError:
-            pass
         scrollbar = ttk.Scrollbar(
             outer, orient="vertical", command=canvas.yview
         )
@@ -606,6 +735,7 @@ class SettingsApp(ttk.Frame):
 
         tab = ttk.Frame(canvas, padding=12)
         window = canvas.create_window((0, 0), window=tab, anchor="nw")
+        last_width = [0]
 
         def sync_scrollregion(_event=None) -> None:
             bbox = canvas.bbox("all")
@@ -613,41 +743,109 @@ class SettingsApp(ttk.Frame):
                 canvas.configure(scrollregion=bbox)
 
         def resize_inner(event) -> None:
-            canvas.itemconfigure(window, width=event.width)
-            sync_scrollregion()
+            w = int(event.width)
+            if w > 1 and w != last_width[0]:
+                last_width[0] = w
+                canvas.itemconfigure(window, width=w)
 
         tab.bind("<Configure>", sync_scrollregion)
         canvas.bind("<Configure>", resize_inner)
         self._scroll_targets.append((canvas, tab))
         return tab
 
+    def _realize_tab(self, outer: ttk.Frame, scrollable: bool, builder) -> None:
+        prev_loading = self.loading
+        self.loading = True
+        try:
+            body = self._prepare_tab_body(outer, scrollable)
+            builder(body)
+        finally:
+            self.loading = prev_loading
+
+    def _build_next_deferred_tab(self) -> None:
+        self._defer_tab_job = None
+        if not self._pending_tabs:
+            return
+        try:
+            if not self.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        outer, scrollable, builder = self._pending_tabs.pop(0)
+        self._realize_tab(outer, scrollable, builder)
+
+    def _on_notebook_tab_changed(self, _event=None) -> None:
+        if not self._pending_tabs:
+            return
+        try:
+            selected = self.notebook.select()
+            if not selected:
+                return
+            current_outer = self.nametowidget(selected)
+        except tk.TclError:
+            return
+        for idx, (outer, scrollable, builder) in enumerate(self._pending_tabs):
+            if outer is current_outer:
+                self._pending_tabs.pop(idx)
+                self._realize_tab(outer, scrollable, builder)
+                break
+
+    def _find_enclosing_canvas(self, widget) -> tk.Canvas | None:
+        if not self._scroll_targets or widget is None:
+            return None
+        canvas_map = {tab: canvas for canvas, tab in self._scroll_targets}
+        direct_canvases = {canvas for canvas, _tab in self._scroll_targets}
+        cur = widget
+        while cur is not None:
+            if cur in direct_canvases:
+                return cur
+            if cur in canvas_map:
+                return canvas_map[cur]
+            cur = getattr(cur, "master", None)
+        return None
+
+    def _scroll_canvas_for_event(self, event) -> bool:
+        canvas = self._find_enclosing_canvas(getattr(event, "widget", None))
+        if canvas is None or canvas.yview() == (0.0, 1.0):
+            return False
+        step = int(-event.delta / 120) if event.delta else 0
+        if step == 0:
+            step = -1 if event.delta > 0 else 1
+        canvas.yview_scroll(step, "units")
+        return True
+
     def _bind_scroll_wheels(self) -> None:
-        for canvas, tab in self._scroll_targets:
-            def on_wheel(event, canvas=canvas):
-                if canvas.yview() == (0.0, 1.0):
-                    return
-                step = int(-event.delta / 120) if event.delta else 0
-                if step == 0:
-                    step = -1 if event.delta > 0 else 1
-                canvas.yview_scroll(step, "units")
+        """用 3 条顶层/类级绑定替代 200+ 子控件递归绑定，且天然兼容延迟加载页签。"""
+        top = self.winfo_toplevel()
+        try:
+            top._settings_app = self
+        except Exception:
+            pass
 
-            def bind_tree(widget, handler=on_wheel):
-                def on_widget_wheel(event, target=widget):
-                    handler(event)
-                    # ttk.Combobox/Spinbox 自带的滚轮绑定会静默改值；
-                    # 在可滚动页面上滚轮只应滚动页面，不能改配置。
-                    if isinstance(target, (ttk.Combobox, ttk.Spinbox)):
-                        return "break"
+        def on_value_widget_wheel(event):
+            # 拦截 TCombobox / TSpinbox 默认滚轮改值行为，改为滚动所在页签
+            app = getattr(top, "_settings_app", None)
+            if app is None:
+                return None
+            if app._find_enclosing_canvas(getattr(event, "widget", None)) is not None:
+                app._scroll_canvas_for_event(event)
+                return "break"
+            return None
 
-                widget.bind("<MouseWheel>", on_widget_wheel, add="+")
-                for child in widget.winfo_children():
-                    bind_tree(child, handler)
+        def on_top_wheel(event):
+            app = getattr(top, "_settings_app", None)
+            if app is None:
+                return None
+            widget = getattr(event, "widget", None)
+            if isinstance(widget, tk.Text) and widget.yview() != (0.0, 1.0):
+                return
+            app._scroll_canvas_for_event(event)
 
-            bind_tree(tab)
-            canvas.bind("<MouseWheel>", on_wheel, add="+")
+        top.bind_class("TCombobox", "<MouseWheel>", on_value_widget_wheel)
+        top.bind_class("TSpinbox", "<MouseWheel>", on_value_widget_wheel)
+        top.bind("<MouseWheel>", on_top_wheel, add="+")
 
-    def _build_run_tab(self) -> None:
-        tab = self._new_tab("运行", scrollable=True)
+    def _build_run_tab(self, tab: ttk.Frame) -> None:
         tab.columnconfigure(1, weight=1)
         ttk.Label(tab, text="直播间号").grid(
             row=0, column=0, sticky="w", pady=6
@@ -718,7 +916,7 @@ class SettingsApp(ttk.Frame):
         ttk.Button(
             audio_device_row,
             text="刷新设备",
-            command=self._refresh_system_audio_devices,
+            command=self._start_system_audio_devices_refresh,
         ).grid(row=0, column=1, padx=(6, 0))
         audio_test_buttons = ttk.Frame(audio_test_frame)
         audio_test_buttons.grid(
@@ -746,7 +944,9 @@ class SettingsApp(ttk.Frame):
             "不用开播、不登录账号、不发送弹幕。点击开始后会在一个新的控制台窗口实时显示原文和译文，"
             "播放直播录播、切片或网页声音即可测试，关闭该窗口或按 Ctrl+C 停止。",
         ).grid(row=3, column=0, columnspan=2, sticky="ew", pady=(4, 0))
-        self.after(200, self._refresh_system_audio_devices)
+        self._audio_devices_start_job = self.after(
+            300, self._start_system_audio_devices_refresh
+        )
 
         wait_frame = ttk.LabelFrame(tab, text="等待开播", padding=8)
         wait_frame.grid(
@@ -855,8 +1055,7 @@ class SettingsApp(ttk.Frame):
             "保存后点击底部“启动机器人”即可运行。",
         ).grid(row=5, column=0, columnspan=2, sticky="ew", pady=(12, 0))
 
-    def _build_danmaku_tab(self) -> None:
-        tab = self._new_tab("弹幕", scrollable=True)
+    def _build_danmaku_tab(self, tab: ttk.Frame) -> None:
         tab.columnconfigure(1, weight=1)
 
         ttk.Label(tab, text="发送间隔（秒）").grid(
@@ -1078,8 +1277,7 @@ class SettingsApp(ttk.Frame):
             padx = (0, gap) if col < last_col else (0, 0)
             group.grid(row=line, column=col, sticky="w", padx=padx)
 
-    def _build_vad_tab(self) -> None:
-        tab = self._new_tab("识别", scrollable=True)
+    def _build_vad_tab(self, tab: ttk.Frame) -> None:
         tab.columnconfigure(0, weight=1)
 
         self.mode_frame = ttk.LabelFrame(
@@ -1284,8 +1482,7 @@ class SettingsApp(ttk.Frame):
         ).grid(row=2, column=0, sticky="ew", pady=(4, 0))
         self._update_vad_controls()
 
-    def _build_translation_tab(self) -> None:
-        tab = self._new_tab("翻译", scrollable=True)
+    def _build_translation_tab(self, tab: ttk.Frame) -> None:
         tab.columnconfigure(1, weight=1)
 
         ttk.Label(tab, text="翻译方案").grid(
@@ -1498,10 +1695,20 @@ class SettingsApp(ttk.Frame):
         )
         scroll.grid(row=1, column=1, sticky="ns")
         self.prompt_text.configure(yscrollcommand=scroll.set)
+        self.prompt_text.insert("1.0", self._prompt_buf)
+        self.prompt_text.edit_modified(False)
+        if not getattr(self.prompt_text, "_hint_bound", False):
+            self.prompt_text.bind(
+                "<<Modified>>", self._on_change_text_modified, add="+"
+            )
+            self.prompt_text._hint_bound = True
+        self._refresh_scheme_choices()
+        self.key_entry.configure(show="" if self.var_show_key.get() else "*")
+        self._update_prompt_label()
+        self._update_scheme_controls()
 
     # ---------------------------------------------------------------- 组件
-    def _build_components_tab(self) -> None:
-        tab = self._new_tab("组件", scrollable=True)
+    def _build_components_tab(self, tab: ttk.Frame) -> None:
         tab.columnconfigure(0, weight=1)
 
         ttk.Label(
@@ -1716,6 +1923,7 @@ class SettingsApp(ttk.Frame):
         self.comp_status.configure(state="disabled")
 
     def _refresh_components(self) -> None:
+        _ensure_component_imports()
         cfg = self._component_cfg()
         lines = []
 
@@ -1843,6 +2051,7 @@ class SettingsApp(ttk.Frame):
         self._set_component_text("\n".join(lines))
 
     def _check_ffmpeg(self) -> None:
+        _ensure_component_imports()
         cfg = self._component_cfg()
         manifest_path = self.base_dir / "components.json"
         if not manifest_path.is_file():
@@ -2076,6 +2285,7 @@ class SettingsApp(ttk.Frame):
         return result["download"]
 
     def _install_asr(self, flavor: str) -> None:
+        _ensure_component_imports()
         cfg = self._component_cfg()
         state = asr_install_state(self.base_dir, cfg)
         size = "约 5GB" if flavor == "cuda" else "约 1GB"
@@ -2134,6 +2344,7 @@ class SettingsApp(ttk.Frame):
         )
 
     def _download_asr_model(self) -> None:
+        _ensure_component_imports()
         cfg = self._component_cfg()
         model_path = asr_model_path(self.base_dir, cfg)
         status = asr_model_status(model_path)
@@ -2182,6 +2393,7 @@ class SettingsApp(ttk.Frame):
         )
 
     def _install_python(self) -> None:
+        _ensure_component_imports()
         status = python_status(self.base_dir)
         if status["installed"]:
             detail = status["version"] or "版本未知"
@@ -2215,6 +2427,7 @@ class SettingsApp(ttk.Frame):
         )
 
     def _python_install_done(self, code: int) -> None:
+        _ensure_component_imports()
         try:
             self._refresh_components()
         except Exception:
@@ -2242,6 +2455,7 @@ class SettingsApp(ttk.Frame):
         )
 
     def _install_ollama(self) -> None:
+        _ensure_component_imports()
         cfg = self._component_cfg()
         exe = find_ollama(cfg, self.base_dir)
         if exe:
@@ -2289,6 +2503,7 @@ class SettingsApp(ttk.Frame):
         )
 
     def _refresh_component_models(self) -> None:
+        _ensure_component_imports()
         try:
             catalog = load_model_catalog(ROOT / "models.json")
             hardware = hardware_info(self.base_dir)
@@ -2306,6 +2521,7 @@ class SettingsApp(ttk.Frame):
             )
 
     def _download_selected_model(self) -> None:
+        _ensure_component_imports()
         model = self.comp_model.get().strip()
         if not model:
             messagebox.showwarning(
@@ -2342,6 +2558,7 @@ class SettingsApp(ttk.Frame):
         )
 
     def _use_existing_asr(self) -> None:
+        _ensure_component_imports()
         path = filedialog.askopenfilename(
             parent=self,
             title="选择 ASR 环境的 python.exe",
@@ -2358,6 +2575,7 @@ class SettingsApp(ttk.Frame):
         messagebox.showinfo("已切换", "已写入 config.json。", parent=self)
 
     def _use_existing_ollama(self) -> None:
+        _ensure_component_imports()
         path = filedialog.askopenfilename(
             parent=self,
             title="选择 ollama.exe",
@@ -2374,6 +2592,7 @@ class SettingsApp(ttk.Frame):
         messagebox.showinfo("已切换", "已写入 config.json。", parent=self)
 
     def _delete_ollama(self) -> None:
+        _ensure_component_imports()
         base = self.base_dir
         managed = runtime_dir(base)
         if not managed.exists():
@@ -2445,6 +2664,7 @@ class SettingsApp(ttk.Frame):
         )
 
     def _delete_ollama_models(self) -> None:
+        _ensure_component_imports()
         base = self.base_dir
         cfg = self._component_cfg()
         dirs = [item for item in ollama_models_dirs(base, cfg) if item.exists()]
@@ -2514,6 +2734,7 @@ class SettingsApp(ttk.Frame):
 
     @staticmethod
     def _is_qwen_scheme(item: dict) -> bool:
+        _ensure_component_imports()
         scheme_id = str(item.get("id") or "")
         if scheme_id in (QWEN4_SCHEME_ID, "qwen4-local-test"):
             return True
@@ -2582,6 +2803,7 @@ class SettingsApp(ttk.Frame):
             self._load_scheme_into_ui(active)
 
     def _download_qwen_model(self) -> None:
+        _ensure_component_imports()
         try:
             check = check_qwen4_hardware(self.base_dir)
         except Exception as exc:
@@ -2652,6 +2874,7 @@ class SettingsApp(ttk.Frame):
         )
 
     def _qwen_download_done(self, install_dir: Path, code: int) -> None:
+        _ensure_component_imports()
         try:
             self._refresh_components()
         except Exception:
@@ -2700,6 +2923,7 @@ class SettingsApp(ttk.Frame):
         )
 
     def _delete_qwen_model(self) -> None:
+        _ensure_component_imports()
         cfg = self._component_cfg()
         status = qwen4_status(self.base_dir, cfg)
         has_config = isinstance(cfg.get("strata"), dict) or bool(
@@ -2917,8 +3141,7 @@ class SettingsApp(ttk.Frame):
                 parent=self,
             )
 
-    def _build_glossary_tab(self) -> None:
-        tab = self._new_tab("术语表")
+    def _build_glossary_tab(self, tab: ttk.Frame) -> None:
         tab.columnconfigure(0, weight=1)
         tab.rowconfigure(2, weight=1)
 
@@ -2947,9 +3170,17 @@ class SettingsApp(ttk.Frame):
         self.glossary_hint.grid(
             row=3, column=0, sticky="ew", pady=(6, 0)
         )
+        self.glossary_text.insert("1.0", self._glossary_buf)
+        self.glossary_text.edit_modified(False)
+        if not getattr(self.glossary_text, "_hint_bound", False):
+            self.glossary_text.bind(
+                "<<Modified>>", self._on_change_text_modified, add="+"
+            )
+            self.glossary_text._hint_bound = True
+        self._update_glossary_label()
+        self._update_glossary_hint()
 
-    def _build_skip_tab(self) -> None:
-        tab = self._new_tab("过滤", scrollable=True)
+    def _build_skip_tab(self, tab: ttk.Frame) -> None:
         tab.columnconfigure(0, weight=1)
         tab.rowconfigure(2, weight=1)
 
@@ -3276,6 +3507,14 @@ class SettingsApp(ttk.Frame):
             minimum=200,
             padding=20,
         )
+        self.skip_text.insert("1.0", self._skip_buf)
+        self.skip_text.edit_modified(False)
+        if not getattr(self.skip_text, "_hint_bound", False):
+            self.skip_text.bind(
+                "<<Modified>>", self._on_change_text_modified, add="+"
+            )
+            self.skip_text._hint_bound = True
+        self._update_skip_label()
 
     def _layout_enroll_buttons(self, _event=None) -> None:
         """窄窗口下把声纹采集按钮换行，避免“清除声纹”被裁切。"""
@@ -3315,6 +3554,35 @@ class SettingsApp(ttk.Frame):
             self.btn_clear_vp.grid(row=0, column=2, sticky="w")
 
     # ---------------------------------------------------------------- 声纹采集
+    def _apply_voiceprint_status(self, room_id: int, info: dict) -> None:
+        if not isinstance(info, dict):
+            self.var_vp_status.set(
+                f"当前房间 {room_id or '-'} 声纹档案：读取失败"
+            )
+            return
+        if not info.get("exists"):
+            self.var_vp_status.set(
+                f"当前房间 {room_id or '-'} 声纹档案：未采集（开启声纹过滤时自动放行）"
+            )
+            return
+        sec = info.get("collected_seconds", 0.0)
+        sec_text = f"，有效人声 {sec:.1f} 秒" if sec > 0 else ""
+        source = info.get("source", "")
+        src_text = f"，来源：{source}" if source else ""
+        self.var_vp_status.set(
+            f"当前房间 {room_id} 声纹档案：已建库（更新于 {info.get('updated_at', '')}{sec_text}{src_text}）"
+        )
+
+    def _cancel_vp_status_async(self) -> None:
+        for attr in ("_vp_status_job", "_vp_status_start_job"):
+            job = getattr(self, attr, None)
+            if job is not None:
+                try:
+                    self.after_cancel(job)
+                except tk.TclError:
+                    pass
+                setattr(self, attr, None)
+
     def _refresh_voiceprint_status(
         self, room_id: int | None = None
     ) -> None:
@@ -3323,20 +3591,74 @@ class SettingsApp(ttk.Frame):
                 room_id = int(self.var_room.get().strip())
             except (TypeError, ValueError):
                 room_id = 0
-        info = voiceprint_info(self.base_dir, room_id)
-        if not info["exists"]:
-            self.var_vp_status.set(
-                f"当前房间 {room_id or '-'} 声纹档案：未采集（开启声纹过滤时自动放行）"
-            )
+        self._vp_status_token += 1
+        self._cancel_vp_status_async()
+        _ensure_voice_imports()
+        try:
+            info = voiceprint_info(self.base_dir, room_id)
+        except Exception:
+            info = None
+        self._apply_voiceprint_status(room_id, info)
+
+    def _schedule_voiceprint_status(
+        self, room_id: int, delay_ms: int = 250
+    ) -> None:
+        """延迟并在后台读取声纹档案，避免首屏启动时导入 numpy/读盘。"""
+        self._vp_status_token += 1
+        token = self._vp_status_token
+        if self._vp_status_start_job is not None:
+            try:
+                self.after_cancel(self._vp_status_start_job)
+            except tk.TclError:
+                pass
+            self._vp_status_start_job = None
+
+        def start() -> None:
+            self._vp_status_start_job = None
+            if token != self._vp_status_token:
+                return
+
+            def worker() -> None:
+                try:
+                    _ensure_voice_imports()
+                    info = voiceprint_info(self.base_dir, room_id)
+                except Exception:
+                    info = None
+                self._vp_status_queue.put((token, room_id, info))
+
+            threading.Thread(
+                target=worker, name="voiceprint-status", daemon=True
+            ).start()
+            if self._vp_status_job is None:
+                self._vp_status_job = self.after(
+                    50, self._poll_voiceprint_status
+                )
+
+        self._vp_status_start_job = self.after(delay_ms, start)
+
+    def _poll_voiceprint_status(self) -> None:
+        self._vp_status_job = None
+        try:
+            if not self.winfo_exists():
+                return
+        except tk.TclError:
             return
-        sec = info["collected_seconds"]
-        sec_text = f"，有效人声 {sec:.1f} 秒" if sec > 0 else ""
-        src_text = f"，来源：{info['source']}" if info["source"] else ""
-        self.var_vp_status.set(
-            f"当前房间 {room_id} 声纹档案：已建库（更新于 {info['updated_at']}{sec_text}{src_text}）"
-        )
+        latest = None
+        while True:
+            try:
+                item = self._vp_status_queue.get_nowait()
+            except queue.Empty:
+                break
+            if item[0] == self._vp_status_token:
+                latest = item
+        if latest is not None:
+            _token, room_id, info = latest
+            self._apply_voiceprint_status(room_id, info)
+            return
+        self._vp_status_job = self.after(50, self._poll_voiceprint_status)
 
     def _start_voiceprint_enroll(self, source: str) -> None:
+        _ensure_voice_imports()
         if (
             self.enroll_process is not None
             and self.enroll_process.poll() is None
@@ -3567,6 +3889,7 @@ class SettingsApp(ttk.Frame):
         )
 
     def _clear_current_voiceprint(self) -> None:
+        _ensure_voice_imports()
         try:
             room = int(self.var_room.get().strip())
         except (TypeError, ValueError):
@@ -3592,15 +3915,11 @@ class SettingsApp(ttk.Frame):
             text=f"已清除房间 {room} 的主播声纹档案"
         )
 
-    def _refresh_system_audio_devices(self) -> None:
+    def _apply_system_audio_devices(self, devices) -> None:
         default_label = "系统默认输出（自动跟随）"
         current = self.var_test_audio_device.get().strip() or default_label
         values = [default_label]
-        try:
-            devices = list_output_devices()
-        except Exception:
-            devices = []
-        for name in devices:
+        for name in devices or []:
             if name and name not in values:
                 values.append(name)
         mapping = {default_label: ""}
@@ -3614,7 +3933,62 @@ class SettingsApp(ttk.Frame):
             current if current in values else default_label
         )
 
+    def _refresh_system_audio_devices(self) -> None:
+        _ensure_system_audio_imports()
+        try:
+            devices = list_output_devices()
+        except Exception:
+            devices = []
+        self._apply_system_audio_devices(devices)
+
+    def _start_system_audio_devices_refresh(self) -> None:
+        """在后台线程枚举输出设备，避免主线程卡顿约 0.6 秒。"""
+        job = getattr(self, "_audio_devices_start_job", None)
+        if job is not None:
+            try:
+                self.after_cancel(job)
+            except tk.TclError:
+                pass
+            self._audio_devices_start_job = None
+        if self._audio_devices_loading:
+            return
+        self._audio_devices_loading = True
+
+        def worker() -> None:
+            try:
+                _ensure_system_audio_imports()
+                devices = list_output_devices()
+            except Exception:
+                devices = []
+            self._audio_devices_queue.put(devices)
+
+        threading.Thread(
+            target=worker, name="output-devices", daemon=True
+        ).start()
+        if self._audio_devices_job is None:
+            self._audio_devices_job = self.after(
+                50, self._poll_system_audio_devices
+            )
+
+    def _poll_system_audio_devices(self) -> None:
+        self._audio_devices_job = None
+        try:
+            if not self.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        try:
+            devices = self._audio_devices_queue.get_nowait()
+        except queue.Empty:
+            self._audio_devices_job = self.after(
+                50, self._poll_system_audio_devices
+            )
+            return
+        self._audio_devices_loading = False
+        self._apply_system_audio_devices(devices)
+
     def _start_system_audio_test(self) -> None:
+        _ensure_system_audio_imports()
         if (
             self.audio_test_process is not None
             and self.audio_test_process.poll() is None
@@ -3970,8 +4344,7 @@ class SettingsApp(ttk.Frame):
             messagebox.showerror("读取提示词失败", str(exc), parent=self)
             prompt_content = ""
             self.prompt_path = self.base_dir / "提示词.txt"
-        self.prompt_text.delete("1.0", "end")
-        self.prompt_text.insert("1.0", prompt_content)
+        self._set_prompt_text(prompt_content)
         self._update_prompt_label()
 
         try:
@@ -3993,8 +4366,7 @@ class SettingsApp(ttk.Frame):
         except SettingsError as exc:
             messagebox.showerror("读取术语表失败", str(exc), parent=self)
             glossary_content = ""
-        self.glossary_text.delete("1.0", "end")
-        self.glossary_text.insert("1.0", glossary_content)
+        self._set_glossary_text(glossary_content)
         self._update_glossary_label()
         self._update_glossary_hint()
         self.skip_room_id = room_id
@@ -4004,10 +4376,12 @@ class SettingsApp(ttk.Frame):
         except SettingsError as exc:
             messagebox.showerror("读取不翻译台词失败", str(exc), parent=self)
             skip_content = ""
-        self.skip_text.delete("1.0", "end")
-        self.skip_text.insert("1.0", skip_content)
+        self._set_skip_text(skip_content)
         self._update_skip_label()
-        self._refresh_voiceprint_status(room_id)
+        if self._defer_tabs:
+            self._schedule_voiceprint_status(room_id)
+        else:
+            self._refresh_voiceprint_status(room_id)
         if apply_running:
             self._apply_running_settings(room_id)
 
@@ -4185,6 +4559,55 @@ class SettingsApp(ttk.Frame):
                 )
             )
 
+    @staticmethod
+    def _norm_newlines(text: str) -> str:
+        return str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+
+    def _get_prompt_text(self) -> str:
+        widget = getattr(self, "prompt_text", None)
+        if widget is not None:
+            return widget.get("1.0", "end-1c")
+        return self._prompt_buf
+
+    def _set_prompt_text(self, text: str) -> None:
+        norm = self._norm_newlines(text)
+        self._prompt_buf = norm
+        widget = getattr(self, "prompt_text", None)
+        if widget is not None:
+            widget.delete("1.0", "end")
+            widget.insert("1.0", norm)
+            widget.edit_modified(False)
+
+    def _get_glossary_text(self) -> str:
+        widget = getattr(self, "glossary_text", None)
+        if widget is not None:
+            return widget.get("1.0", "end-1c")
+        return self._glossary_buf
+
+    def _set_glossary_text(self, text: str) -> None:
+        norm = self._norm_newlines(text)
+        self._glossary_buf = norm
+        widget = getattr(self, "glossary_text", None)
+        if widget is not None:
+            widget.delete("1.0", "end")
+            widget.insert("1.0", norm)
+            widget.edit_modified(False)
+
+    def _get_skip_text(self) -> str:
+        widget = getattr(self, "skip_text", None)
+        if widget is not None:
+            return widget.get("1.0", "end-1c")
+        return self._skip_buf
+
+    def _set_skip_text(self, text: str) -> None:
+        norm = self._norm_newlines(text)
+        self._skip_buf = norm
+        widget = getattr(self, "skip_text", None)
+        if widget is not None:
+            widget.delete("1.0", "end")
+            widget.insert("1.0", norm)
+            widget.edit_modified(False)
+
     def _collect(self) -> dict:
         self._sync_current_scheme()
         return {
@@ -4213,7 +4636,7 @@ class SettingsApp(ttk.Frame):
             "skip_repeat_threshold": self.var_skip_threshold.get().strip(),
             "skip_min_length": self.var_skip_min_len.get().strip(),
             "skip_similarity": self.var_skip_similarity.get().strip(),
-            "skip_manual": self.skip_text.get("1.0", "end-1c"),
+            "skip_manual": self._get_skip_text(),
             "skip_room_id": self.skip_room_id,
             "vocal_separation_enabled": bool(self.var_vocal_sep.get()),
             "feed_denoised_to_asr": bool(self.var_feed_denoised.get()),
@@ -4246,8 +4669,8 @@ class SettingsApp(ttk.Frame):
             "scheme_keys_state": tuple(
                 sorted(self.scheme_keys.items())
             ),
-            "prompt": self.prompt_text.get("1.0", "end-1c"),
-            "glossary": self.glossary_text.get("1.0", "end-1c"),
+            "prompt": self._get_prompt_text(),
+            "glossary": self._get_glossary_text(),
             "glossary_room_id": self.glossary_room_id,
         }
 
@@ -4344,6 +4767,8 @@ class SettingsApp(ttk.Frame):
         self.var_energy_text.set(f"当前：{text}%" if text else "请输入整数")
 
     def _update_prompt_label(self) -> None:
+        if not hasattr(self, "prompt_label"):
+            return
         try:
             display = str(self.prompt_path.relative_to(self.base_dir))
         except ValueError:
@@ -4356,6 +4781,8 @@ class SettingsApp(ttk.Frame):
         self.prompt_label.configure(text=f"文件：{display}{note}")
 
     def _update_glossary_label(self) -> None:
+        if not hasattr(self, "glossary_label"):
+            return
         try:
             display = str(self.glossary_path.relative_to(self.base_dir))
         except ValueError:
@@ -4378,6 +4805,7 @@ class SettingsApp(ttk.Frame):
 
     def delete_history_room(self) -> None:
         """删除当前选中的历史直播间及其音频配置、术语表。"""
+        _ensure_voice_imports()
         try:
             room = int(self.var_room.get().strip())
         except (TypeError, ValueError):
@@ -4445,12 +4873,12 @@ class SettingsApp(ttk.Frame):
         self.skip_drafts.pop(room, None)
         if self.glossary_room_id == room:
             self.glossary_room_id = 0
-            self.glossary_text.delete("1.0", "end")
+            self._set_glossary_text("")
         elif self.glossary_room_id > 0:
             self._stash_glossary()
         if self.skip_room_id == room:
             self.skip_room_id = 0
-            self.skip_text.delete("1.0", "end")
+            self._set_skip_text("")
         elif self.skip_room_id > 0:
             self._stash_skip_list()
         candidates = load_history(self.history_path)
@@ -4540,14 +4968,13 @@ class SettingsApp(ttk.Frame):
             except SettingsError as exc:
                 messagebox.showerror("读取术语表失败", str(exc), parent=self)
                 content = ""
-        self.glossary_text.delete("1.0", "end")
-        self.glossary_text.insert("1.0", content)
+        self._set_glossary_text(content)
         self._update_glossary_label()
 
     def _stash_glossary(self) -> None:
         if self.glossary_room_id > 0:
             self.glossary_drafts[self.glossary_room_id] = (
-                self.glossary_text.get("1.0", "end-1c")
+                self._get_glossary_text()
             )
 
     def _skip_path_for(self, room: int) -> Path:
@@ -4564,17 +4991,16 @@ class SettingsApp(ttk.Frame):
             except SettingsError as exc:
                 messagebox.showerror("读取不翻译台词失败", str(exc), parent=self)
                 content = ""
-        self.skip_text.delete("1.0", "end")
-        self.skip_text.insert("1.0", content)
+        self._set_skip_text(content)
         self._update_skip_label()
 
     def _stash_skip_list(self) -> None:
         if self.skip_room_id > 0:
-            self.skip_drafts[self.skip_room_id] = self.skip_text.get(
-                "1.0", "end-1c"
-            )
+            self.skip_drafts[self.skip_room_id] = self._get_skip_text()
 
     def _update_skip_label(self) -> None:
+        if not hasattr(self, "skip_label"):
+            return
         try:
             display = str(self.skip_path.relative_to(self.base_dir))
         except ValueError:
@@ -4764,19 +5190,15 @@ class SettingsApp(ttk.Frame):
         self._running_translation = True
         prompt = values.get("prompt")
         if isinstance(prompt, str):
-            current = self.prompt_text.get("1.0", "end-1c")
+            current = self._get_prompt_text()
             if prompt != current:
-                self.prompt_text.delete("1.0", "end")
-                self.prompt_text.insert("1.0", prompt)
-                self.prompt_text.edit_modified(False)
+                self._set_prompt_text(prompt)
                 self._overridden_keys.add("prompt")
         glossary = values.get("glossary")
         if isinstance(glossary, str):
-            current = self.glossary_text.get("1.0", "end-1c")
+            current = self._get_glossary_text()
             if glossary != current:
-                self.glossary_text.delete("1.0", "end")
-                self.glossary_text.insert("1.0", glossary)
-                self.glossary_text.edit_modified(False)
+                self._set_glossary_text(glossary)
                 self._overridden_keys.add("glossary")
 
     def _apply_running_translation_block(
@@ -4853,17 +5275,13 @@ class SettingsApp(ttk.Frame):
                     isinstance(pending.get("prompt"), str)
                     and current.get("prompt") == displayed.get("prompt")
                 ):
-                    self.prompt_text.delete("1.0", "end")
-                    self.prompt_text.insert("1.0", pending["prompt"])
-                    self.prompt_text.edit_modified(False)
+                    self._set_prompt_text(pending["prompt"])
                 if (
                     restore_glossary
                     and isinstance(pending.get("glossary"), str)
                     and current.get("glossary") == displayed.get("glossary")
                 ):
-                    self.glossary_text.delete("1.0", "end")
-                    self.glossary_text.insert("1.0", pending["glossary"])
-                    self.glossary_text.edit_modified(False)
+                    self._set_glossary_text(pending["glossary"])
         finally:
             self._applying_running = False
         if (
@@ -4887,6 +5305,8 @@ class SettingsApp(ttk.Frame):
         self._running_view = False
 
     def _update_glossary_hint(self) -> None:
+        if not hasattr(self, "glossary_hint"):
+            return
         try:
             room = int(self.var_room.get().strip())
         except (TypeError, ValueError):
@@ -5452,15 +5872,14 @@ class SettingsApp(ttk.Frame):
         except SettingsError as exc:
             messagebox.showerror("读取模板失败", str(exc), parent=self)
             return
-        current = self.prompt_text.get("1.0", "end-1c")
+        current = self._get_prompt_text()
         if current.strip() and not messagebox.askyesno(
             "恢复默认提示词",
             "确定用默认提示词覆盖当前内容吗？（保存后才生效）",
             parent=self,
         ):
             return
-        self.prompt_text.delete("1.0", "end")
-        self.prompt_text.insert("1.0", default_text)
+        self._set_prompt_text(default_text)
 
     # ---------------------------------------------------------------- 热更新
     def _hot_values(self, parsed: dict) -> dict:
@@ -5478,15 +5897,13 @@ class SettingsApp(ttk.Frame):
             "no_system_role": bool(self.var_no_system_role.get()),
             "model": parsed["model"],
             "api_base": parsed["api_base"],
-            "prompt": self.prompt_text.get("1.0", "end-1c"),
+            "prompt": self._get_prompt_text(),
         }
         if (
             self.glossary_room_id
             and self.glossary_room_id == parsed["room_id"]
         ):
-            translation["glossary"] = self.glossary_text.get(
-                "1.0", "end-1c"
-            )
+            translation["glossary"] = self._get_glossary_text()
         return {
             "dry_run": parsed["dry_run"],
             "keep_waiting": parsed["keep_waiting"],
@@ -5679,11 +6096,14 @@ class SettingsApp(ttk.Frame):
             self.var_api_key,
         ):
             variable.trace_add("write", self._on_scheme_view_edited)
-        for widget in (self.prompt_text, self.glossary_text, self.skip_text):
-            widget.bind(
-                "<<Modified>>", self._on_change_text_modified, add="+"
-            )
-            widget.edit_modified(False)
+        for attr in ("prompt_text", "glossary_text", "skip_text"):
+            widget = getattr(self, attr, None)
+            if widget is not None and not getattr(widget, "_hint_bound", False):
+                widget.bind(
+                    "<<Modified>>", self._on_change_text_modified, add="+"
+                )
+                widget.edit_modified(False)
+                widget._hint_bound = True
 
     def _on_change_text_modified(self, event=None) -> None:
         widget = getattr(event, "widget", None)
@@ -5708,11 +6128,6 @@ class SettingsApp(ttk.Frame):
         self._change_hint_job = None
         if self.loading or not self.load_ok or not self.original:
             return
-        if not self._bot_running():
-            if self._change_hint_active:
-                self.status.configure(text="")
-                self._change_hint_active = False
-            return
         try:
             current = self._collect()
         except Exception:
@@ -5725,22 +6140,34 @@ class SettingsApp(ttk.Frame):
             current.get(key) != self.original.get(key)
             for key in self._CHANGE_HOT_KEYS
         )
-        if restart_changed:
-            text = "需关闭机器人重启生效"
-        elif hot_changed:
-            text = "点保存后生效（无需重启机器人）"
-        else:
+        if not restart_changed and not hot_changed:
             if self._change_hint_active:
                 self.status.configure(text="")
                 self._change_hint_active = False
             return
+        if not self._bot_running():
+            if self._change_hint_active:
+                self.status.configure(text="")
+                self._change_hint_active = False
+            return
+        text = (
+            "需关闭机器人重启生效"
+            if restart_changed
+            else "点保存后生效（无需重启机器人）"
+        )
         self.status.configure(text=text)
         self._change_hint_active = True
 
     def _poll_change_hint(self) -> None:
         """机器人可能被外部启动/停止，定时刷新左下角提示。"""
+        self._poll_hint_timer = None
+        try:
+            if not self.winfo_exists():
+                return
+        except tk.TclError:
+            return
         self._update_change_hint()
-        self.after(3000, self._poll_change_hint)
+        self._poll_hint_timer = self.after(3000, self._poll_change_hint)
 
     # ---------------------------------------------------------------- 保存
     def save(self, quiet: bool = False) -> None:
@@ -5869,7 +6296,7 @@ class SettingsApp(ttk.Frame):
             normalized[0],
         )
 
-        prompt_content = self.prompt_text.get("1.0", "end-1c")
+        prompt_content = self._get_prompt_text()
         if (
             running_target
             and "prompt" in self._overridden_keys
@@ -6273,6 +6700,23 @@ class SettingsApp(ttk.Frame):
                 return
         self._save_window_placement()
         self._cancel_room_switch()
+        for attr in (
+            "_defer_tab_job",
+            "_poll_hint_timer",
+            "_change_hint_job",
+            "_placement_job",
+            "_audio_devices_start_job",
+            "_audio_devices_job",
+            "_vp_status_job",
+            "_vp_status_start_job",
+        ):
+            job = getattr(self, attr, None)
+            if job is not None:
+                try:
+                    self.after_cancel(job)
+                except tk.TclError:
+                    pass
+                setattr(self, attr, None)
         self._stop_probe()
         self._stop_enroll()
         self.winfo_toplevel().destroy()
@@ -6288,6 +6732,8 @@ def main() -> None:
         return
     try:
         root = tk.Tk()
+        # 先隐藏顶层窗口，避免构建首屏控件与定位期间反复触发 Win32 重绘闪烁
+        root.withdraw()
         _set_window_icon(root)
         root.title("DanmakuBot 设置")
         saved = load_window_rect(
@@ -6299,11 +6745,14 @@ def main() -> None:
         else:
             root.geometry("860x800")
         root.minsize(700, 600)
-        app = SettingsApp(root, base_dir=ROOT)
+        app = SettingsApp(root, base_dir=ROOT, defer_tabs=True)
+        root.protocol("WM_DELETE_WINDOW", app.on_close)
+        root.update_idletasks()
+        root.deiconify()
+        root.update_idletasks()
         rect = parse_tk_geometry(root.wm_geometry())
         if rect is not None:
             app._last_normal_rect = rect
-        root.protocol("WM_DELETE_WINDOW", app.on_close)
         root.mainloop()
     finally:
         lock.release()
