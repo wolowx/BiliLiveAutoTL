@@ -6,31 +6,6 @@
 主播开播 → 自动拉流 → 日语 VAD/ASR → 翻译 → 小号发弹幕
 ```
 
-## 外部组件与下载地址
-
-本项目使用或可选安装的外部组件及官方下载/发布页：
-
-| 组件 | 用途 | 下载 / 发布页 |
-| --- | --- | --- |
-| Python 3.12 | 程序运行环境（安装包自带 3.12 运行时） | https://www.python.org/downloads/release/python-31210/ · 国内镜像 https://mirrors.huaweicloud.com/python/3.12.10/ |
-| ffmpeg | 直播流拉取与音频解码 | https://www.gyan.dev/ffmpeg/builds/ · 备用发布页 https://github.com/GyanD/codexffmpeg/releases |
-| imageio-ffmpeg | Python 内置 ffmpeg 依赖 | https://pypi.org/project/imageio-ffmpeg/ |
-| bilibili-api-python | B 站直播、登录与弹幕接口 | https://github.com/Nemo2011/bilibili-api · https://pypi.org/project/bilibili-api-python/ |
-| FunASR | 语音识别运行时框架 | https://github.com/modelscope/FunASR · https://pypi.org/project/funasr/ |
-| PyTorch / TorchAudio | ASR 深度学习运行时（CPU / CUDA） | https://pytorch.org/get-started/locally/ · https://github.com/pytorch/pytorch/releases |
-| SenseVoiceSmall | 日语语音识别模型 | https://modelscope.cn/models/iic/SenseVoiceSmall · https://github.com/FunAudioLLM/SenseVoice |
-| Ollama | 本地大模型运行框架 | https://ollama.com/download · https://github.com/ollama/ollama/releases |
-| Ollama 本地模型库 | Qwen3 等本地翻译模型 | https://ollama.com/library · https://ollama.com/library/qwen3 |
-| Strata | 千问 Qwen4 本地模型控制端与推理引擎 | https://github.com/Niko1221/Strata/releases |
-| Qwen4-35B-A3B GGUF | 可选千问本地翻译模型（约 32GB，单次下载约需 56GB 空闲空间） | https://modelscope.cn/models/unsloth/Qwen4-35B-A3B-GGUF |
-| sherpa-onnx | 人声分离与声纹识别推理库 | https://github.com/k2-fsa/sherpa-onnx/releases · https://pypi.org/project/sherpa-onnx/ |
-| GTCRN 人声分离模型 | 16kHz 实时降噪/人声分离 | https://github.com/k2-fsa/sherpa-onnx/releases/tag/speech-enhancement-models · https://huggingface.co/bitsydarel/gtcrn-onnx |
-| 3D-Speaker CAM++ 声纹模型 | 主播声纹识别过滤 | https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models · https://huggingface.co/bitsydarel/campplus-onnx |
-| PyAudioWPatch | Windows WASAPI Loopback 系统声音采集 | https://github.com/s0d3s/PyAudioWPatch · https://pypi.org/project/PyAudioWPatch/ |
-| Python 依赖包 | httpx、aiohttp、openai、numpy、Pillow、qrcode、qrcode-terminal、winotify、pycryptodomex 等（见 `requirements.txt`） | https://pypi.org/ · 国内镜像 https://pypi.tuna.tsinghua.edu.cn/simple |
-| 云端翻译服务 | 可选 DeepSeek、Gemini、硅基流动或任意 OpenAI 兼容接口 | https://platform.deepseek.com/ · https://aistudio.google.com/ · https://cloud.siliconflow.cn/ |
-| Inno Setup 6 | Windows 安装器打包工具（构建用） | https://jrsoftware.org/isdl.php · https://github.com/jrsoftware/issrc/releases |
-
 ## 示意图
 
 <p align="center">
@@ -129,3 +104,28 @@ login.bat
 
 - [详细使用说明](manual/使用说明.md)
 - [更新日志](manual/更新日志.md)
+
+## 外部组件与下载地址
+
+本项目使用或可选安装的外部组件及官方下载/发布页：
+
+| 组件 | 用途 | 下载 / 发布页 |
+| --- | --- | --- |
+| Python 3.12 | 程序运行环境（安装包自带 3.12 运行时） | https://www.python.org/downloads/release/python-31210/ · 国内镜像 https://mirrors.huaweicloud.com/python/3.12.10/ |
+| ffmpeg | 直播流拉取与音频解码 | https://www.gyan.dev/ffmpeg/builds/ · 备用发布页 https://github.com/GyanD/codexffmpeg/releases |
+| imageio-ffmpeg | Python 内置 ffmpeg 依赖 | https://pypi.org/project/imageio-ffmpeg/ |
+| bilibili-api-python | B 站直播、登录与弹幕接口 | https://github.com/Nemo2011/bilibili-api · https://pypi.org/project/bilibili-api-python/ |
+| FunASR | 语音识别运行时框架 | https://github.com/modelscope/FunASR · https://pypi.org/project/funasr/ |
+| PyTorch / TorchAudio | ASR 深度学习运行时（CPU / CUDA） | https://pytorch.org/get-started/locally/ · https://github.com/pytorch/pytorch/releases |
+| SenseVoiceSmall | 日语语音识别模型 | https://modelscope.cn/models/iic/SenseVoiceSmall · https://github.com/FunAudioLLM/SenseVoice |
+| Ollama | 本地大模型运行框架 | https://ollama.com/download · https://github.com/ollama/ollama/releases |
+| Ollama 本地模型库 | Qwen3 等本地翻译模型 | https://ollama.com/library · https://ollama.com/library/qwen3 |
+| Strata | 千问 Qwen4 本地模型控制端与推理引擎 | https://github.com/Niko1221/Strata/releases |
+| Qwen4-35B-A3B GGUF | 可选千问本地翻译模型（约 32GB，单次下载约需 56GB 空闲空间） | https://modelscope.cn/models/unsloth/Qwen4-35B-A3B-GGUF |
+| sherpa-onnx | 人声分离与声纹识别推理库 | https://github.com/k2-fsa/sherpa-onnx/releases · https://pypi.org/project/sherpa-onnx/ |
+| GTCRN 人声分离模型 | 16kHz 实时降噪/人声分离 | https://github.com/k2-fsa/sherpa-onnx/releases/tag/speech-enhancement-models · https://huggingface.co/bitsydarel/gtcrn-onnx |
+| 3D-Speaker CAM++ 声纹模型 | 主播声纹识别过滤 | https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models · https://huggingface.co/bitsydarel/campplus-onnx |
+| PyAudioWPatch | Windows WASAPI Loopback 系统声音采集 | https://github.com/s0d3s/PyAudioWPatch · https://pypi.org/project/PyAudioWPatch/ |
+| Python 依赖包 | httpx、aiohttp、openai、numpy、Pillow、qrcode、qrcode-terminal、winotify、pycryptodomex 等（见 `requirements.txt`） | https://pypi.org/ · 国内镜像 https://pypi.tuna.tsinghua.edu.cn/simple |
+| 云端翻译服务 | 可选 DeepSeek、Gemini、硅基流动或任意 OpenAI 兼容接口 | https://platform.deepseek.com/ · https://aistudio.google.com/ · https://cloud.siliconflow.cn/ |
+| Inno Setup 6 | Windows 安装器打包工具（构建用） | https://jrsoftware.org/isdl.php · https://github.com/jrsoftware/issrc/releases |
