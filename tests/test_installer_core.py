@@ -183,6 +183,7 @@ def test_copy_payload_removes_stale_code_and_wheelhouse(tmp_path):
     target = tmp_path / "target"
     (target / "src").mkdir(parents=True)
     (target / "src" / "old.py").write_text("old", encoding="utf-8")
+    (target / "README.md").write_text("old readme", encoding="utf-8")
     (target / "wheelhouse").mkdir()
     (target / "wheelhouse" / "old.whl").write_bytes(b"old")
 
@@ -190,6 +191,7 @@ def test_copy_payload_removes_stale_code_and_wheelhouse(tmp_path):
 
     assert not (target / "src" / "old.py").exists()
     assert (target / "src" / "new.py").exists()
+    assert not (target / "README.md").exists()
     assert not (target / "wheelhouse" / "old.whl").exists()
     assert (target / "wheelhouse" / "new.whl").exists()
 

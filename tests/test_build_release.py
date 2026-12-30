@@ -53,7 +53,7 @@ def test_collect_code_excludes_user_data(tmp_path):
 
     assert (dest / "src" / "main.py").exists()
     assert (dest / "assets" / "app.ico").exists()
-    assert (dest / "README.md").exists()
+    assert not (dest / "README.md").exists()
     assert (dest / "21399689术语表.txt").read_text() == "glossary"
     assert not (dest / "data").exists()
     assert not (dest / "config.json").exists()

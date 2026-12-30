@@ -24,7 +24,6 @@ CODE_ENTRIES = (
     "requirements-asr-cpu.txt",
     "requirements-asr-cuda.txt",
     "requirements-dev.txt",
-    "README.md",
     "VERSION",
     "models.json",
     "pytest.ini",
@@ -33,6 +32,8 @@ CODE_ENTRIES = (
     "提示词.example.txt",
     "components.example.json",
 )
+# README.md 不再随安装包分发；升级/回滚时清理旧版本留下的副本。
+LEGACY_CODE_FILES = ("README.md",)
 USER_ENTRIES = (
     "data",
     "config.json",
@@ -231,7 +232,7 @@ def _remove_entries(root: Path, entries) -> None:
 def cleanup_failed_install(target: Path) -> None:
     """首次安装失败时删掉本次复制的内容，保留 Inno 卸载器和用户数据。"""
     target = Path(target)
-    _remove_entries(target, (*CODE_ENTRIES, GLOSSARY_GLOB))
+    _remove_entries(target, (*CODE_ENTRIES, *LEGACY_CODE_FILES, GLOSSARY_GLOB))
     for dirname in ("python", "wheelhouse", "installer", ".venv"):
         path = target / dirname
         if path.exists():
@@ -301,6 +302,8 @@ def restore_backup(target: Path, backup_dir: Path) -> None:
             shutil.rmtree(source, ignore_errors=True)
         else:
             source.unlink(missing_ok=True)
+    for name in LEGACY_CODE_FILES:
+        (target / name).unlink(missing_ok=True)
     venv = target / ".venv"
     if venv.exists():
         shutil.rmtree(venv, ignore_errors=True)
@@ -329,6 +332,8 @@ def copy_payload(
     target.mkdir(parents=True, exist_ok=True)
 
     _remove_entries(target, CODE_ENTRIES)
+    for name in LEGACY_CODE_FILES:
+        (target / name).unlink(missing_ok=True)
     for dirname in ("wheelhouse", "installer"):
         path = target / dirname
         if path.exists():
