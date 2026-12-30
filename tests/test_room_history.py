@@ -83,3 +83,13 @@ def test_rooms_from_glossaries(tmp_path):
 
 def test_history_path_is_under_data(tmp_path):
     assert history_path(tmp_path) == tmp_path / "data" / "直播间历史.json"
+
+
+def test_rooms_from_multi_glossary_store(tmp_path):
+    from src import glossaries as gl
+
+    gl.store_path(tmp_path, 123).parent.mkdir(parents=True, exist_ok=True)
+    gl.store_path(tmp_path, 123).write_text(
+        '{"version": 1, "glossaries": []}', encoding="utf-8"
+    )
+    assert rooms_from_glossaries(tmp_path) == [123]

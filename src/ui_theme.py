@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import functools
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import ttk
 
 FONT_FAMILY = "Microsoft YaHei UI"
@@ -53,6 +54,77 @@ def _dpi_scale(master: tk.Misc) -> float:
     except Exception:
         return 1.0
     return max(1.0, pixels / 96.0)
+
+
+def _wrap_font(master: tk.Misc, font_spec):
+    """按根窗口缓存测量字体与单字像素宽度，避免每次缩放都反复调用 Tk。"""
+    if hasattr(font_spec, "measure"):
+        font = font_spec
+    else:
+        try:
+            root = master.winfo_toplevel()
+        except Exception:
+            root = master
+        cache = getattr(root, "_ui_theme_wrap_fonts", None)
+        if cache is None:
+            cache = {}
+            try:
+                setattr(root, "_ui_theme_wrap_fonts", cache)
+            except Exception:
+                pass
+        key = repr(font_spec)
+        font = cache.get(key)
+        if font is None:
+            font = tkfont.Font(root=master, font=font_spec)
+            cache[key] = font
+    widths = getattr(font, "_ui_theme_char_widths", None)
+    if widths is None:
+        widths = {}
+        try:
+            setattr(font, "_ui_theme_char_widths", widths)
+        except Exception:
+            pass
+    return font, widths
+
+
+def wrap_text_pixels(
+    text: str, master: tk.Misc, font_spec, max_width: int
+) -> str:
+    """按像素宽度逐字换行，避免 Tk Label 只在空格处断行造成的一行大片空白。"""
+    raw = str(text or "")
+    if max_width <= 0 or not raw:
+        return raw
+    font, widths = _wrap_font(master, font_spec)
+
+    def char_width(ch: str) -> int:
+        width = widths.get(ch)
+        if width is None:
+            width = int(font.measure(ch))
+            widths[ch] = width
+        return width
+
+    lines: list[str] = []
+    for paragraph in raw.split("\n"):
+        if not paragraph:
+            lines.append("")
+            continue
+        current: list[str] = []
+        current_width = 0
+        for ch in paragraph:
+            w = char_width(ch)
+            if current and current_width + w > max_width:
+                lines.append("".join(current).rstrip())
+                if ch == " ":
+                    current = []
+                    current_width = 0
+                else:
+                    current = [ch]
+                    current_width = w
+            else:
+                current.append(ch)
+                current_width += w
+        lines.append("".join(current).rstrip())
+    return "\n".join(lines)
 
 
 def _hex_rgb(color: str) -> tuple[int, int, int]:
@@ -816,6 +888,7 @@ class HintBox(tk.Label):
         self._pad = pad
         self._last_wrap = 4000
         value = "" if text is None else str(text)
+        self._raw_text = value
         has_text = bool(value)
         self._icon_image = _hint_icon_image(parent) if has_text else None
         super().__init__(
@@ -843,18 +916,35 @@ class HintBox(tk.Label):
         width = int(event.width)
         if width <= 1:
             return
-        wrap = max(240, width - max(44, self._pad + 16))
+        wrap = max(120, width - max(44, self._pad + 16))
         if abs(wrap - self._last_wrap) >= 2:
             self._last_wrap = wrap
-            super().configure(wraplength=wrap)
+            if self._raw_text:
+                displayed = wrap_text_pixels(
+                    self._raw_text, self, HINT_FONT, wrap
+                )
+                super().configure(text=displayed, wraplength=wrap)
+            else:
+                super().configure(wraplength=wrap)
 
     def _set_text(self, text) -> None:
         value = "" if text is None else str(text)
+        self._raw_text = value
         if value:
             if self._icon_image is None:
                 self._icon_image = _hint_icon_image(self.master)
+            if self.winfo_ismapped() and self.winfo_width() > 1:
+                wrap = max(
+                    120,
+                    int(self.winfo_width()) - max(44, self._pad + 16),
+                )
+            else:
+                wrap = 4000
+            self._last_wrap = wrap
+            displayed = wrap_text_pixels(value, self, HINT_FONT, wrap)
             super().configure(
-                text=value,
+                text=displayed,
+                wraplength=wrap,
                 image=self._icon_image,
                 padx=10,
                 pady=4,
@@ -876,12 +966,12 @@ class HintBox(tk.Label):
         options.update(kw)
         if "text" in options:
             self._set_text(options.pop("text"))
+        if "wraplength" in options:
+            try:
+                self._last_wrap = int(options.pop("wraplength"))
+            except (TypeError, ValueError):
+                options.pop("wraplength", None)
         if options:
-            if "wraplength" in options:
-                try:
-                    self._last_wrap = int(options["wraplength"])
-                except (TypeError, ValueError):
-                    pass
             return super().configure(**options)
         return None
 

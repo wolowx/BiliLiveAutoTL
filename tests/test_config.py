@@ -886,3 +886,27 @@ def test_voice_filter_rejects_invalid_threshold(tmp_path, threshold):
 """
     with pytest.raises(ConfigError, match="声纹相似度阈值|需要填数字"):
         load_config(prepare(tmp_path, ini))
+
+
+def test_multiple_enabled_glossaries_appended_and_disabled_skipped(tmp_path):
+    from src import glossaries as gl
+
+    ini = """
+[翻译]
+提示词 = 基础提示词
+"""
+    path = prepare(tmp_path, ini)
+    gl.save_glossaries(
+        tmp_path,
+        21399689,
+        [
+            {"name": "常用术语", "enabled": True, "content": "ミラ => Milu"},
+            {"name": "原神", "enabled": True, "content": "旅人 => 旅行者"},
+            {"name": "星穹铁道", "enabled": False, "content": "開拓者 => 开拓者"},
+        ],
+    )
+    cfg = load_config(path)
+    prompt = cfg["translation"]["system_prompt"]
+    assert "ミラ => Milu" in prompt
+    assert "旅人 => 旅行者" in prompt
+    assert "開拓者" not in prompt

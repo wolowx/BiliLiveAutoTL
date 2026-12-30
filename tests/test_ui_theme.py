@@ -104,3 +104,49 @@ def test_check_indicator_and_hint_icon_cache_reuse():
         assert not str(empty.cget("image"))
     finally:
         root.destroy()
+
+
+def test_wrap_text_pixels_fills_line_for_cjk_with_spaces():
+    from tkinter import font as tkfont
+    from src import ui_theme
+
+    root = tkinter.Tk()
+    root.withdraw()
+    try:
+        text = (
+            "中文写在右侧。日文可写罗马音、假名或汉字。"
+            "以 # 开头的行为注释，空行忽略。"
+        )
+        wrapped = ui_theme.wrap_text_pixels(text, root, ui_theme.HINT_FONT, 320)
+        lines = wrapped.splitlines()
+        assert len(lines) >= 2
+        font = tkfont.Font(root=root, font=ui_theme.HINT_FONT)
+        # 第一行应尽量占满宽度，而不是在第一个空格处提前换行
+        assert font.measure(lines[0]) > 220
+        assert all(font.measure(line) <= 320 for line in lines)
+        assert wrapped.replace("\n", "") == text
+    finally:
+        root.destroy()
+
+
+def test_hint_box_manual_wrap_uses_available_width():
+    from tkinter import font as tkfont
+    from src import ui_theme
+
+    root = tkinter.Tk()
+    root.withdraw()
+    try:
+        text = (
+            "最长等待从点击“启动机器人”或上一场结束后开始算。"
+            "默认 120 分钟。轮询间隔默认 30 秒。"
+        )
+        box = ui_theme.HintBox(root, text=text)
+        box._on_configure(type("Event", (), {"width": 420})())
+        displayed = str(box.cget("text"))
+        lines = displayed.splitlines()
+        assert len(lines) >= 2
+        font = tkfont.Font(root=root, font=ui_theme.HINT_FONT)
+        assert font.measure(lines[0]) > 300
+        assert displayed.replace("\n", "") == text
+    finally:
+        root.destroy()

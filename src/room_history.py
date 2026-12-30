@@ -8,13 +8,10 @@
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 
 HISTORY_FILE_NAME = "直播间历史.json"
 MAX_HISTORY = 20
-
-_GLOSSARY_RE = re.compile(r"^(\d+)术语表\.txt$")
 
 
 def history_path(base_dir: Path) -> Path:
@@ -80,14 +77,7 @@ def remove_room(path: Path, room_id: int) -> list[int]:
 
 
 def rooms_from_glossaries(base_dir: Path) -> list[int]:
-    """从 {房间号}术语表.txt 推断用过的房间，按房间号从大到小。"""
-    rooms: list[int] = []
-    try:
-        paths = list(Path(base_dir).glob("*术语表.txt"))
-    except OSError:
-        return rooms
-    for path in paths:
-        match = _GLOSSARY_RE.match(path.name)
-        if match:
-            rooms.append(int(match.group(1)))
-    return sorted(set(rooms), reverse=True)
+    """从旧版术语表文件和多术语表存储推断用过的房间，按房间号从大到小。"""
+    from src.glossaries import room_ids
+
+    return room_ids(Path(base_dir))

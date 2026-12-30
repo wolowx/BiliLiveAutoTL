@@ -16,6 +16,11 @@ import re
 import shutil
 from pathlib import Path
 
+from src.glossaries import (
+    combine_enabled,
+    enabled_names,
+    load_glossaries,
+)
 from src.model_schemes import SchemeError, load_scheme_store, scheme_key
 from src.secret_store import read_custom_key, read_gemini_key
 
@@ -562,13 +567,18 @@ def _apply_prompt_and_glossary(cfg: dict, base_dir: Path) -> None:
     text = _fill_prompt_placeholders(text)
 
     glossary_raw = ""
-    glossary_path = base_dir / f"{cfg.get('room_id')}术语表.txt"
-    if glossary_path.exists():
-        glossary_raw = _read_utf8(glossary_path, "术语表")
-        glossary = _format_glossary(glossary_raw)
-        if glossary:
-            text = f"{text}\n\n{glossary}" if text else glossary
-            log.info("已加载术语表：%s", glossary_path.name)
+    try:
+        entries = load_glossaries(base_dir, cfg.get("room_id") or 0)
+    except (OSError, UnicodeError) as exc:
+        raise ConfigError("术语表", f"无法读取术语表: {exc}") from exc
+    glossary_raw = combine_enabled(entries)
+    glossary = _format_glossary(glossary_raw)
+    if glossary:
+        text = f"{text}\n\n{glossary}" if text else glossary
+        log.info(
+            "已加载术语表：%s",
+            "、".join(enabled_names(entries)) or "常用术语",
+        )
     translation["raw_glossary"] = glossary_raw
     translation["system_prompt"] = text
 

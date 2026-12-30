@@ -97,6 +97,18 @@ from src.settings_store import (  # noqa: E402
     write_timeouts,
     write_voice_filter,
 )
+from src.glossaries import (  # noqa: E402
+    DEFAULT_GLOSSARY_NAME,
+    combine_enabled,
+    delete_glossaries,
+    has_glossary_data,
+    legacy_path as glossary_legacy_path,
+    load_glossaries,
+    normalize_entries,
+    save_glossaries,
+    store_path as glossary_store_path,
+    validate_glossary_name,
+)
 from src.skip_lines import (  # noqa: E402
     delete_repeat_state,
     repeat_state_path,
@@ -235,6 +247,14 @@ def _ensure_voice_imports() -> None:
     _ensure_lazy_imports(_VOICE_LAZY_KEYS)
 
 
+_GLOSSARY_SPEC_TEXT = (
+    "格式：每行一条“日文 => 中文”或“日文 中文”，中文写在右侧。"
+    "日文可写罗马音、假名或汉字。\n"
+    "注释：以 # 开头的行为注释，空行忽略。\n"
+    "多术语表：不同游戏或场景分别新建术语表，勾选“启用当前术语表”后生效，"
+    "可同时启用多个，按列表顺序合并加入提示词。"
+)
+
 _TRUE = {"是", "true", "1", "yes", "on", "开"}
 _FALSE = {"否", "false", "0", "no", "off", "关"}
 _FONT = ("Microsoft YaHei UI", 10)
@@ -284,6 +304,8 @@ def _hint_label(
 
 def _inline_hint(parent: tk.Misc, text: str, **kwargs) -> ttk.Label:
     """跟在控件右侧的小号灰色说明文字（不带括号、不加框）。"""
+    kwargs.setdefault("wraplength", 4000)
+    kwargs.setdefault("justify", "left")
     return ttk.Label(
         parent,
         text=text,
@@ -293,6 +315,58 @@ def _inline_hint(parent: tk.Misc, text: str, **kwargs) -> ttk.Label:
     )
 
 
+def _label_font_spec(label: ttk.Label):
+    try:
+        spec = label.cget("font")
+    except tk.TclError:
+        spec = ""
+    if spec:
+        return spec
+    style_name = ""
+    try:
+        style_name = str(label.cget("style") or "")
+    except tk.TclError:
+        pass
+    try:
+        spec = ttk.Style(label).lookup(style_name or "TLabel", "font")
+    except tk.TclError:
+        spec = ""
+    return spec or _FONT
+
+
+def _render_adaptive_label(label: ttk.Label, text=None, **kwargs) -> None:
+    if text is not None:
+        label._wrap_raw_text = str(text or "")
+    raw = str(getattr(label, "_wrap_raw_text", "") or "")
+    wrap = int(getattr(label, "_wrap_width", 0) or 0)
+    font_spec = getattr(label, "_wrap_font_spec", None) or _label_font_spec(
+        label
+    )
+    options = dict(kwargs)
+    if wrap > 1:
+        options["text"] = ui_theme.wrap_text_pixels(
+            raw, label, font_spec, wrap
+        )
+        options["wraplength"] = wrap
+    else:
+        options["text"] = raw
+        options["wraplength"] = 4000
+    try:
+        label.configure(**options)
+    except tk.TclError:
+        pass
+
+
+def _set_adaptive_label_text(label: ttk.Label, text, **kwargs) -> None:
+    if hasattr(label, "_wrap_raw_text"):
+        _render_adaptive_label(label, str(text or ""), **kwargs)
+    else:
+        try:
+            label.configure(text=str(text or ""), **kwargs)
+        except tk.TclError:
+            pass
+
+
 def _bind_adaptive_wrap(
     label: ttk.Label,
     container: tk.Misc,
@@ -300,12 +374,31 @@ def _bind_adaptive_wrap(
     *,
     minimum: int = 80,
     padding: int = 16,
+    textvar=None,
 ) -> None:
-    """容器宽度实际变化时才重算右侧说明文字换行，消除初始化与高度回流风暴。"""
+    """容器宽度变化时按像素手动换行，先完整单行显示，窄窗口再折行。"""
     siblings = tuple(siblings)
     last_width = [0]
+    label._wrap_font_spec = _label_font_spec(label)
+    label._wrap_width = 0
+    if textvar is not None:
+        try:
+            label.configure(textvariable="")
+        except tk.TclError:
+            pass
+        label._wrap_raw_text = str(textvar.get())
+
+        def on_var_change(*_args) -> None:
+            _render_adaptive_label(label, str(textvar.get()))
+
+        textvar.trace_add("write", on_var_change)
+    else:
+        try:
+            label._wrap_raw_text = str(label.cget("text") or "")
+        except tk.TclError:
+            label._wrap_raw_text = ""
     try:
-        label.configure(wraplength=minimum)
+        label.configure(text=label._wrap_raw_text, wraplength=4000)
     except tk.TclError:
         pass
 
@@ -323,17 +416,67 @@ def _bind_adaptive_wrap(
                 max(1, int(widget.winfo_reqwidth())) for widget in siblings
             )
             wrap = max(minimum, width - used)
-            current = int(float(label.cget("wraplength") or 0))
-            if current != wrap:
-                label.configure(wraplength=wrap)
+            if int(getattr(label, "_wrap_width", 0) or 0) != wrap:
+                label._wrap_width = wrap
+                _render_adaptive_label(label)
         except (tk.TclError, ValueError):
             return
 
+    label._adaptive_wrap_update = update
     container.bind("<Configure>", update, add="+")
     try:
         container.after_idle(update)
     except (tk.TclError, AttributeError):
         pass
+
+
+def _titled_frame(parent: tk.Misc, text: str = "", *, padding: int = 8):
+    """分组框：标题加粗并支持按像素折行，宽窗口单行显示，窄窗口自动换行。"""
+    frame = ttk.LabelFrame(parent, padding=padding)
+    title_font = (ui_theme.FONT_FAMILY, 10, "bold")
+    title = ttk.Label(
+        frame,
+        text=text,
+        font=title_font,
+        foreground=ui_theme.TEXT,
+        anchor="w",
+        justify="left",
+        wraplength=4000,
+    )
+    frame.configure(labelwidget=title)
+    frame._title_label = title
+    title._wrap_font_spec = title_font
+    title._wrap_raw_text = str(text or "")
+    frame._title_wrap_width = 0
+    last_width = [0]
+
+    def update(event=None) -> None:
+        try:
+            width = (
+                int(event.width)
+                if event is not None
+                else int(frame.winfo_width())
+            )
+            if width <= 4 or abs(width - last_width[0]) < 4:
+                return
+            last_width[0] = width
+            wrap = max(120, width - 2 * padding - 8)
+            if frame._title_wrap_width != wrap:
+                frame._title_wrap_width = wrap
+                displayed = ui_theme.wrap_text_pixels(
+                    title._wrap_raw_text, title, title_font, wrap
+                )
+                title.configure(text=displayed, wraplength=wrap)
+        except (tk.TclError, ValueError):
+            return
+
+    frame._title_wrap_update = update
+    frame.bind("<Configure>", update, add="+")
+    try:
+        frame.after_idle(update)
+    except (tk.TclError, AttributeError):
+        pass
+    return frame
 
 
 def _parse_bool(value, default: bool = True) -> bool:
@@ -415,7 +558,9 @@ class SettingsApp(ttk.Frame):
         self.prompt_path = self.base_dir / "提示词.txt"
         self.glossary_path = self.base_dir / "术语表.txt"
         self.glossary_room_id = 0
-        self.glossary_drafts: dict[int, str] = {}
+        self.glossary_drafts: dict[int, list[dict]] = {}
+        self._glossaries: list[dict] = []
+        self._glossary_selected = ""
         self.skip_room_id = 0
         self.skip_path = self.base_dir / "0不翻译台词.txt"
         self.skip_drafts: dict[int, str] = {}
@@ -457,7 +602,7 @@ class SettingsApp(ttk.Frame):
         self.root.bind(
             "<Configure>", self._on_window_configure, add="+"
         )
-        # 机器人运行时显示实际生效的值；保存时未改动的字段仍保留文件里的目标值。
+        # 机器人运行时显示实际生效的值；应用时未改动的字段仍保留文件里的目标值。
         self._running_view = False
         self._applying_running = False
         self._pending_view: dict | None = None
@@ -557,6 +702,7 @@ class SettingsApp(ttk.Frame):
         )
         self.var_enroll_seconds = tk.StringVar(value="15")
         self.var_vp_status = tk.StringVar(value="声纹档案：读取中...")
+        self.var_glossary_enabled = tk.BooleanVar(value=True)
         self.var_test_audio_device = tk.StringVar(
             value="系统默认输出（自动跟随）"
         )
@@ -679,7 +825,7 @@ class SettingsApp(ttk.Frame):
             command=self.start_bot,
             style="Primary.TButton",
         ).grid(row=0, column=1, padx=(8, 4))
-        ttk.Button(bottom, text="保存", command=self.save).grid(
+        ttk.Button(bottom, text="应用", command=self.save).grid(
             row=0, column=2, padx=(8, 4)
         )
         ttk.Button(bottom, text="取消", command=self.on_close).grid(
@@ -885,16 +1031,21 @@ class SettingsApp(ttk.Frame):
             padding=30,
         )
         dry_row = ttk.Frame(tab)
-        dry_row.grid(row=1, column=0, columnspan=2, sticky="w", pady=6)
-        ttk.Checkbutton(
+        dry_row.grid(row=1, column=0, columnspan=2, sticky="ew", pady=6)
+        dry_check = ttk.Checkbutton(
             dry_row,
             text="试运行",
             variable=self.var_dry,
-        ).pack(side="left")
-        _inline_hint(dry_row, "只翻译，不发弹幕").pack(side="left", padx=(8, 0))
+        )
+        dry_check.pack(side="left")
+        dry_hint = _inline_hint(dry_row, "只翻译，不发弹幕")
+        dry_hint.pack(side="left", padx=(8, 0), fill="x", expand=True)
+        _bind_adaptive_wrap(
+            dry_hint, dry_row, (dry_check,), minimum=80, padding=12
+        )
 
-        audio_test_frame = ttk.LabelFrame(
-            tab, text="系统声音试译（独立控制台窗口）", padding=8
+        audio_test_frame = _titled_frame(
+            tab, text="系统声音试译", padding=8
         )
         audio_test_frame.grid(
             row=2, column=0, columnspan=2, sticky="ew", pady=(6, 0)
@@ -930,14 +1081,20 @@ class SettingsApp(ttk.Frame):
         self.btn_audio_test_start.pack(side="left")
         self.test_audio_status_label = ttk.Label(
             audio_test_frame,
-            textvariable=self.var_test_audio_status,
             foreground=ui_theme.MUTED,
             font=_HINT_FONT,
-            wraplength=520,
             justify="left",
         )
         self.test_audio_status_label.grid(
             row=2, column=0, columnspan=2, sticky="ew", pady=(6, 0)
+        )
+        _bind_adaptive_wrap(
+            self.test_audio_status_label,
+            audio_test_frame,
+            (),
+            minimum=140,
+            padding=20,
+            textvar=self.var_test_audio_status,
         )
         _hint_label(
             audio_test_frame,
@@ -948,7 +1105,7 @@ class SettingsApp(ttk.Frame):
             300, self._start_system_audio_devices_refresh
         )
 
-        wait_frame = ttk.LabelFrame(tab, text="等待开播", padding=8)
+        wait_frame = _titled_frame(tab, text="等待开播", padding=8)
         wait_frame.grid(
             row=3, column=0, columnspan=2, sticky="ew", pady=(12, 0)
         )
@@ -983,40 +1140,55 @@ class SettingsApp(ttk.Frame):
         )
         preload_row = ttk.Frame(wait_frame)
         preload_row.grid(
-            row=2, column=0, columnspan=4, sticky="w", pady=(6, 0)
+            row=2, column=0, columnspan=4, sticky="ew", pady=(6, 0)
         )
-        ttk.Checkbutton(
+        preload_check = ttk.Checkbutton(
             preload_row,
             text="提前预加载 ASR 模型",
             variable=self.var_preload_asr,
-        ).pack(side="left")
-        _inline_hint(
+        )
+        preload_check.pack(side="left")
+        preload_hint = _inline_hint(
             preload_row, "等待开播时占显存，开播即可翻译"
-        ).pack(side="left", padx=(8, 0))
+        )
+        preload_hint.pack(side="left", padx=(8, 0), fill="x", expand=True)
+        _bind_adaptive_wrap(
+            preload_hint, preload_row, (preload_check,), minimum=100, padding=12
+        )
         stay_row = ttk.Frame(wait_frame)
-        stay_row.grid(row=3, column=0, columnspan=4, sticky="w", pady=(6, 0))
-        ttk.Checkbutton(
+        stay_row.grid(row=3, column=0, columnspan=4, sticky="ew", pady=(6, 0))
+        stay_check = ttk.Checkbutton(
             stay_row,
             text="直播结束后继续等待下次开播",
             variable=self.var_stay_after_live,
             command=self._on_stay_after_live_toggled,
-        ).pack(side="left")
-        _inline_hint(
+        )
+        stay_check.pack(side="left")
+        stay_hint = _inline_hint(
             stay_row, "ASR 会先结束，最多等上面设置的时长"
-        ).pack(side="left", padx=(8, 0))
+        )
+        stay_hint.pack(side="left", padx=(8, 0), fill="x", expand=True)
+        _bind_adaptive_wrap(
+            stay_hint, stay_row, (stay_check,), minimum=100, padding=12
+        )
         shutdown_row = ttk.Frame(wait_frame)
         shutdown_row.grid(
-            row=4, column=0, columnspan=4, sticky="w", pady=(6, 0)
+            row=4, column=0, columnspan=4, sticky="ew", pady=(6, 0)
         )
-        ttk.Checkbutton(
+        shutdown_check = ttk.Checkbutton(
             shutdown_row,
             text="直播结束后自动关机",
             variable=self.var_shutdown_after_live,
             command=self._on_shutdown_after_live_toggled,
-        ).pack(side="left")
-        _inline_hint(
+        )
+        shutdown_check.pack(side="left")
+        shutdown_hint = _inline_hint(
             shutdown_row, "清理完成后 30 秒关机"
-        ).pack(side="left", padx=(8, 0))
+        )
+        shutdown_hint.pack(side="left", padx=(8, 0), fill="x", expand=True)
+        _bind_adaptive_wrap(
+            shutdown_hint, shutdown_row, (shutdown_check,), minimum=100, padding=12
+        )
         _hint_label(
             wait_frame,
             "最长等待从点击“启动机器人”或上一场结束后开始算。"
@@ -1025,7 +1197,7 @@ class SettingsApp(ttk.Frame):
             "“继续等待下次开播”和“下播后自动关机”只能选一个。",
         ).grid(row=5, column=0, columnspan=4, sticky="ew", pady=(4, 0))
 
-        account = ttk.LabelFrame(tab, text="发送账号", padding=8)
+        account = _titled_frame(tab, text="发送账号", padding=8)
         account.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(12, 0))
         account.columnconfigure(0, weight=1)
         ttk.Label(account, textvariable=self.account_text).grid(
@@ -1052,7 +1224,7 @@ class SettingsApp(ttk.Frame):
         _hint_label(
             tab,
             "真实发送前建议先用试运行确认译文。"
-            "保存后点击底部“启动机器人”即可运行。",
+            "应用后点击底部“启动机器人”即可运行。",
         ).grid(row=5, column=0, columnspan=2, sticky="ew", pady=(12, 0))
 
     def _build_danmaku_tab(self, tab: ttk.Frame) -> None:
@@ -1079,7 +1251,7 @@ class SettingsApp(ttk.Frame):
             "译文快慢主要看下方“断句速度”的“最长一句/句末停顿”。",
         ).grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 4))
 
-        cut_frame = ttk.LabelFrame(
+        cut_frame = _titled_frame(
             tab, text="断句速度（影响译文快慢）", padding=8
         )
         cut_frame.grid(
@@ -1177,7 +1349,7 @@ class SettingsApp(ttk.Frame):
             variable=self.var_strip,
         ).grid(row=5, column=0, columnspan=2, sticky="w", pady=6)
 
-        repeat_frame = ttk.LabelFrame(
+        repeat_frame = _titled_frame(
             tab, text="重复译文拦截", padding=8
         )
         repeat_frame.grid(
@@ -1280,7 +1452,7 @@ class SettingsApp(ttk.Frame):
     def _build_vad_tab(self, tab: ttk.Frame) -> None:
         tab.columnconfigure(0, weight=1)
 
-        self.mode_frame = ttk.LabelFrame(
+        self.mode_frame = _titled_frame(
             tab, text="检测方式（能量检测）", padding=8
         )
         self.mode_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
@@ -1305,7 +1477,7 @@ class SettingsApp(ttk.Frame):
             "固定百分比跨直播间可能需要重新调。",
         ).grid(row=1, column=0, sticky="ew", pady=(6, 0))
 
-        self.audio_frame = ttk.LabelFrame(tab, text="音频输入", padding=8)
+        self.audio_frame = _titled_frame(tab, text="音频输入", padding=8)
         self.audio_frame.grid(row=1, column=0, sticky="ew", pady=(0, 8))
         audio_frame = self.audio_frame
         audio_frame.columnconfigure(2, weight=1)
@@ -1353,7 +1525,7 @@ class SettingsApp(ttk.Frame):
             "不重新录制，也不会中断翻译。",
         ).grid(row=3, column=0, columnspan=3, sticky="ew", pady=(4, 0))
 
-        result_frame = ttk.LabelFrame(tab, text="测量结果", padding=8)
+        result_frame = _titled_frame(tab, text="测量结果", padding=8)
         result_frame.grid(row=2, column=0, sticky="ew", pady=(0, 8))
         result_frame.columnconfigure(0, weight=1)
         result_top = ttk.Frame(result_frame)
@@ -1398,10 +1570,10 @@ class SettingsApp(ttk.Frame):
         self._set_probe_result(
             "点击上方“测量当前直播间音量”开始。\n"
             "测量完成后，建议的增益/模式/灵敏度/门限会自动填入下方设置，"
-            "点“保存”后生效。"
+            "点“应用”后生效。"
         )
 
-        self.adaptive_frame = ttk.LabelFrame(
+        self.adaptive_frame = _titled_frame(
             tab, text="自适应（跟随底噪）", padding=8
         )
         self.adaptive_frame.grid(row=3, column=0, sticky="ew", pady=4)
@@ -1445,7 +1617,7 @@ class SettingsApp(ttk.Frame):
             row=2, column=0, columnspan=3, sticky="ew", pady=(4, 0)
         )
 
-        self.fixed_frame = ttk.LabelFrame(
+        self.fixed_frame = _titled_frame(
             tab, text="固定百分比（旧模式）", padding=8
         )
         self.fixed_frame.grid(row=4, column=0, sticky="ew", pady=4)
@@ -1670,11 +1842,11 @@ class SettingsApp(ttk.Frame):
         self.clear_key_button.grid(row=0, column=2)
         _hint_label(
             tab,
-            "所有云端方案的 API Key 都用 Windows 加密保存。"
+            "所有云端方案的 API Key 都用 Windows 加密存储。"
             "本地 Ollama 不需要 Key。",
         ).grid(row=12, column=0, columnspan=2, sticky="ew", pady=(0, 8))
 
-        prompt_frame = ttk.LabelFrame(tab, text="提示词", padding=8)
+        prompt_frame = _titled_frame(tab, text="提示词", padding=8)
         prompt_frame.grid(row=13, column=0, columnspan=2, sticky="nsew")
         prompt_frame.columnconfigure(0, weight=1)
         prompt_frame.rowconfigure(1, weight=1)
@@ -1682,10 +1854,18 @@ class SettingsApp(ttk.Frame):
         header.grid(row=0, column=0, sticky="ew", pady=(0, 4))
         header.columnconfigure(0, weight=1)
         self.prompt_label = ttk.Label(header, text="")
-        self.prompt_label.grid(row=0, column=0, sticky="w")
-        ttk.Button(
+        self.prompt_label.grid(row=0, column=0, sticky="ew")
+        restore_prompt_button = ttk.Button(
             header, text="恢复默认", command=self._restore_prompt
-        ).grid(row=0, column=1)
+        )
+        restore_prompt_button.grid(row=0, column=1, padx=(8, 0))
+        _bind_adaptive_wrap(
+            self.prompt_label,
+            header,
+            (restore_prompt_button,),
+            minimum=100,
+            padding=12,
+        )
         self.prompt_text = tk.Text(
             prompt_frame, wrap="word", height=10, undo=True, font=_FONT
         )
@@ -1711,18 +1891,22 @@ class SettingsApp(ttk.Frame):
     def _build_components_tab(self, tab: ttk.Frame) -> None:
         tab.columnconfigure(0, weight=1)
 
-        ttk.Label(
+        self.comp_title = ttk.Label(
             tab,
             text="组件管理",
             font=("Microsoft YaHei UI", 11, "bold"),
-        ).grid(row=0, column=0, sticky="w")
+        )
+        self.comp_title.grid(row=0, column=0, sticky="ew")
+        _bind_adaptive_wrap(
+            self.comp_title, tab, (), minimum=120, padding=24
+        )
         _hint_label(
             tab,
             "ffmpeg、Python、ASR 运行时/模型、Ollama 本体和模型、千问本地模型都可以在这里查看和安装。"
             "安装或下载会在新窗口显示进度。",
         ).grid(row=1, column=0, sticky="ew", pady=(4, 8))
 
-        status_frame = ttk.LabelFrame(tab, text="当前状态", padding=8)
+        status_frame = _titled_frame(tab, text="当前状态", padding=8)
         status_frame.grid(row=2, column=0, sticky="ew")
         status_frame.columnconfigure(0, weight=1)
         self.comp_status = tk.Text(
@@ -1752,7 +1936,7 @@ class SettingsApp(ttk.Frame):
             status_frame, text="刷新状态", command=self._refresh_components
         ).grid(row=1, column=0, sticky="w", pady=(6, 0))
 
-        ffmpeg_frame = ttk.LabelFrame(tab, text="ffmpeg（必须）", padding=8)
+        ffmpeg_frame = _titled_frame(tab, text="ffmpeg（必须）", padding=8)
         ffmpeg_frame.grid(row=3, column=0, sticky="ew", pady=(8, 0))
         ffmpeg_frame.columnconfigure(0, weight=1)
         ttk.Button(
@@ -1765,7 +1949,7 @@ class SettingsApp(ttk.Frame):
             "更新ffmpeg，将自动下载更新。推荐经常断流时更新。",
         ).grid(row=1, column=0, sticky="ew", pady=(6, 0))
 
-        asr_frame = ttk.LabelFrame(
+        asr_frame = _titled_frame(
             tab, text="语音识别 ASR（必须）", padding=8
         )
         asr_frame.grid(row=4, column=0, sticky="ew", pady=(8, 0))
@@ -1798,7 +1982,7 @@ class SettingsApp(ttk.Frame):
             "运行环境 CUDA 约 5GB、CPU 约 1GB，语音模型约 897MB。",
         ).grid(row=2, column=0, sticky="ew", pady=(6, 0))
 
-        python_frame = ttk.LabelFrame(
+        python_frame = _titled_frame(
             tab, text="Python 3.12（必须）", padding=8
         )
         python_frame.grid(row=5, column=0, sticky="ew", pady=(8, 0))
@@ -1813,7 +1997,7 @@ class SettingsApp(ttk.Frame):
             "只在系统没有 Python 3.12 时需要。安装到 data/runtime/python312。",
         ).grid(row=1, column=0, sticky="ew", pady=(6, 0))
 
-        ollama_frame = ttk.LabelFrame(
+        ollama_frame = _titled_frame(
             tab, text="本地翻译 Ollama（可选）", padding=8
         )
         ollama_frame.grid(row=6, column=0, sticky="ew", pady=(8, 0))
@@ -1883,7 +2067,7 @@ class SettingsApp(ttk.Frame):
             "下载完成后会自动在“翻译”页新增对应方案。",
         ).grid(row=5, column=0, sticky="ew", pady=(6, 0))
 
-        qwen_frame = ttk.LabelFrame(
+        qwen_frame = _titled_frame(
             tab, text="千问本地模型 Qwen4-35B-A3B（可选）", padding=8
         )
         qwen_frame.grid(row=7, column=0, sticky="ew", pady=(8, 0))
@@ -1907,7 +2091,7 @@ class SettingsApp(ttk.Frame):
         _hint_label(
             qwen_frame,
             "大小约52G，需32G内存+8G显存及以上。"
-            "下载完成后自动配置为当前翻译方案，无需再点保存，启动机器人时自动启动模型。",
+            "下载完成后自动配置为当前翻译方案，无需再点“应用”，启动机器人时自动启动模型。",
         ).grid(row=2, column=0, sticky="ew", pady=(6, 0))
 
     def _component_cfg(self) -> dict:
@@ -2569,7 +2753,7 @@ class SettingsApp(ttk.Frame):
         try:
             update_config_asr_paths(self.config_path, python_path=Path(path))
         except Exception as exc:
-            messagebox.showerror("保存失败", str(exc), parent=self)
+            messagebox.showerror("应用失败", str(exc), parent=self)
             return
         self._refresh_components()
         messagebox.showinfo("已切换", "已写入 config.json。", parent=self)
@@ -2586,7 +2770,7 @@ class SettingsApp(ttk.Frame):
         try:
             update_config_ollama(self.config_path, exe=Path(path))
         except Exception as exc:
-            messagebox.showerror("保存失败", str(exc), parent=self)
+            messagebox.showerror("应用失败", str(exc), parent=self)
             return
         self._refresh_components()
         messagebox.showinfo("已切换", "已写入 config.json。", parent=self)
@@ -2849,7 +3033,7 @@ class SettingsApp(ttk.Frame):
                 )
             detail += (
                 "\n下载完成后会自动写入配置并切换为当前翻译方案，"
-                "无需再点保存。继续吗？"
+                "无需再点“应用”。继续吗？"
             )
         if not messagebox.askyesno(
             "下载并配置千问模型",
@@ -2917,7 +3101,7 @@ class SettingsApp(ttk.Frame):
         messagebox.showinfo(
             "下载并配置完成",
             f"千问本地模型已下载并配置为当前翻译方案“{scheme['name']}”。\n\n"
-            "无需再点击保存，直接点击“启动机器人”即可，"
+            "无需再点击“应用”，直接点击“启动机器人”即可，"
             "机器人会自动启动该模型。",
             parent=self,
         )
@@ -3123,12 +3307,12 @@ class SettingsApp(ttk.Frame):
         name = str(scheme.get("name") or model)
         if added:
             self.status.configure(
-                text=f"已自动添加翻译方案“{name}”，可在“翻译”页选择并保存"
+                text=f"已自动添加翻译方案“{name}”，可在“翻译”页选择并应用"
             )
             messagebox.showinfo(
                 "下载完成",
                 f"本地模型 {model} 已下载成功，已自动添加翻译方案"
-                f"“{name}”，可在“翻译”页选择并保存。",
+                f"“{name}”，可在“翻译”页选择并应用。",
                 parent=self,
             )
         else:
@@ -3143,17 +3327,108 @@ class SettingsApp(ttk.Frame):
 
     def _build_glossary_tab(self, tab: ttk.Frame) -> None:
         tab.columnconfigure(0, weight=1)
-        tab.rowconfigure(2, weight=1)
+        tab.rowconfigure(4, weight=1)
 
         self.glossary_label = ttk.Label(tab, text="")
-        self.glossary_label.grid(row=0, column=0, sticky="w")
-        _hint_label(
+        self.glossary_label.grid(row=0, column=0, sticky="ew")
+        _bind_adaptive_wrap(
+            self.glossary_label, tab, (), minimum=160, padding=24
+        )
+        self.glossary_spec_hint = _hint_label(tab, _GLOSSARY_SPEC_TEXT)
+        self.glossary_spec_hint.grid(
+            row=1, column=0, sticky="ew", pady=(4, 6)
+        )
+
+        list_frame = _titled_frame(
             tab,
-            "每行“日文 中文”或“日文 => 中文”。日文可写罗马音。",
-        ).grid(row=1, column=0, sticky="ew", pady=(4, 6))
+            text="该房间的术语表（勾选启用，可同时启用多个）",
+            padding=8,
+        )
+        list_frame.grid(row=2, column=0, sticky="ew", pady=(0, 8))
+        list_frame.columnconfigure(0, weight=1)
+        list_row = ttk.Frame(list_frame)
+        list_row.grid(row=0, column=0, sticky="ew")
+        list_row.columnconfigure(0, weight=1)
+        self.glossary_listbox = tk.Listbox(
+            list_row,
+            height=4,
+            exportselection=False,
+            activestyle="none",
+            font=_FONT,
+            bg=ui_theme.FIELD_BG,
+            fg=ui_theme.TEXT,
+            selectbackground=ui_theme.SELECT_BG,
+            selectforeground=ui_theme.TEXT,
+            highlightthickness=1,
+            highlightbackground=ui_theme.INPUT_BORDER,
+            highlightcolor=ui_theme.ACCENT,
+            relief="flat",
+            bd=0,
+        )
+        self.glossary_listbox.grid(row=0, column=0, sticky="ew")
+        list_scroll = ttk.Scrollbar(
+            list_row, orient="vertical", command=self.glossary_listbox.yview
+        )
+        list_scroll.grid(row=0, column=1, sticky="ns")
+        self.glossary_listbox.configure(yscrollcommand=list_scroll.set)
+        self.glossary_listbox.bind(
+            "<<ListboxSelect>>", self._on_glossary_select
+        )
+
+        controls = ttk.Frame(list_frame)
+        controls.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        controls.columnconfigure(1, weight=1)
+        self.glossary_enabled_check = ttk.Checkbutton(
+            controls,
+            text="启用当前术语表",
+            variable=self.var_glossary_enabled,
+            command=self._on_glossary_enabled_toggle,
+        )
+        self.glossary_enabled_check.grid(row=0, column=0, sticky="w")
+        self.glossary_enabled_summary = ttk.Label(
+            controls,
+            text="",
+            foreground=ui_theme.MUTED,
+            font=_HINT_FONT,
+            justify="left",
+            anchor="w",
+        )
+        self.glossary_enabled_summary.grid(
+            row=0, column=1, sticky="ew", padx=(8, 0)
+        )
+        _bind_adaptive_wrap(
+            self.glossary_enabled_summary,
+            controls,
+            (self.glossary_enabled_check,),
+            minimum=100,
+            padding=20,
+        )
+        glossary_buttons = ttk.Frame(list_frame)
+        glossary_buttons.grid(row=2, column=0, sticky="w", pady=(6, 0))
+        self.btn_glossary_add = ttk.Button(
+            glossary_buttons, text="新增术语表", command=self._add_glossary
+        )
+        self.btn_glossary_add.pack(side="left")
+        self.btn_glossary_rename = ttk.Button(
+            glossary_buttons,
+            text="重命名当前术语表",
+            command=self._rename_glossary,
+        )
+        self.btn_glossary_rename.pack(side="left", padx=(8, 0))
+        self.btn_glossary_delete = ttk.Button(
+            glossary_buttons,
+            text="删除当前术语表",
+            command=self._delete_glossary,
+        )
+        self.btn_glossary_delete.pack(side="left", padx=(8, 0))
+
+        self.glossary_hint = _hint_label(tab, color="#b26a00")
+        self.glossary_hint.grid(
+            row=3, column=0, sticky="ew", pady=(0, 4)
+        )
 
         text_frame = ttk.Frame(tab)
-        text_frame.grid(row=2, column=0, sticky="nsew")
+        text_frame.grid(row=4, column=0, sticky="nsew")
         text_frame.columnconfigure(0, weight=1)
         text_frame.rowconfigure(0, weight=1)
         self.glossary_text = tk.Text(
@@ -3165,11 +3440,6 @@ class SettingsApp(ttk.Frame):
         )
         scroll.grid(row=0, column=1, sticky="ns")
         self.glossary_text.configure(yscrollcommand=scroll.set)
-
-        self.glossary_hint = _hint_label(tab, color="#b26a00")
-        self.glossary_hint.grid(
-            row=3, column=0, sticky="ew", pady=(6, 0)
-        )
         self.glossary_text.insert("1.0", self._glossary_buf)
         self.glossary_text.edit_modified(False)
         if not getattr(self.glossary_text, "_hint_bound", False):
@@ -3177,28 +3447,261 @@ class SettingsApp(ttk.Frame):
                 "<<Modified>>", self._on_change_text_modified, add="+"
             )
             self.glossary_text._hint_bound = True
+        self._refresh_glossary_ui()
         self._update_glossary_label()
         self._update_glossary_hint()
+
+    def _selected_glossary(self) -> dict | None:
+        for entry in self._glossaries:
+            if entry.get("name") == self._glossary_selected:
+                return entry
+        return None
+
+    def _sync_editor_to_selected(self) -> None:
+        entry = self._selected_glossary()
+        if entry is not None:
+            entry["content"] = self._get_glossary_text()
+
+    def _current_glossaries(self) -> list[dict]:
+        text = self._get_glossary_text()
+        result: list[dict] = []
+        for entry in self._glossaries:
+            item = {
+                "name": str(entry.get("name") or ""),
+                "enabled": bool(entry.get("enabled", True)),
+                "content": str(entry.get("content") or ""),
+            }
+            if item["name"] == self._glossary_selected:
+                item["content"] = text
+            result.append(item)
+        return result
+
+    def _set_glossaries(
+        self, entries, selected: str | None = None
+    ) -> None:
+        normalized = normalize_entries(entries)
+        self._glossaries = normalized
+        names = [item["name"] for item in normalized]
+        if not names:
+            self._glossary_selected = ""
+            self._set_glossary_text("")
+        else:
+            if selected not in names:
+                selected = names[0]
+            self._glossary_selected = str(selected)
+            entry = self._selected_glossary()
+            self._set_glossary_text("" if entry is None else entry["content"])
+        self._refresh_glossary_ui()
+        self._update_glossary_label()
+
+    def _refresh_glossary_ui(self) -> None:
+        listbox = getattr(self, "glossary_listbox", None)
+        if listbox is None:
+            return
+        try:
+            listbox.delete(0, "end")
+            for entry in self._glossaries:
+                marker = "[启用] " if entry.get("enabled", True) else "[未启用] "
+                listbox.insert("end", marker + str(entry.get("name") or ""))
+            names = [item["name"] for item in self._glossaries]
+            if self._glossary_selected in names:
+                index = names.index(self._glossary_selected)
+                listbox.selection_set(index)
+                listbox.see(index)
+            entry = self._selected_glossary()
+            self.var_glossary_enabled.set(
+                bool(entry.get("enabled", True)) if entry else False
+            )
+            has_entries = bool(self._glossaries)
+            for widget in (
+                getattr(self, "glossary_enabled_check", None),
+                getattr(self, "btn_glossary_rename", None),
+                getattr(self, "btn_glossary_delete", None),
+            ):
+                if widget is not None:
+                    widget.state(["!disabled"] if has_entries else ["disabled"])
+            if hasattr(self, "glossary_text"):
+                self.glossary_text.configure(
+                    state="normal" if has_entries else "disabled"
+                )
+            names_on = [
+                str(item.get("name") or "")
+                for item in self._glossaries
+                if item.get("enabled", True)
+            ]
+            summary = getattr(self, "glossary_enabled_summary", None)
+            if summary is not None:
+                summary_text = (
+                    "已启用：" + "、".join(names_on)
+                    if names_on
+                    else "已启用：无（不会追加任何术语）"
+                )
+                _set_adaptive_label_text(summary, summary_text)
+        except tk.TclError:
+            return
+
+    def _on_glossary_select(self, _event=None) -> None:
+        listbox = getattr(self, "glossary_listbox", None)
+        if listbox is None:
+            return
+        selection = listbox.curselection()
+        if not selection:
+            return
+        index = int(selection[0])
+        if index < 0 or index >= len(self._glossaries):
+            return
+        name = self._glossaries[index]["name"]
+        if name == self._glossary_selected:
+            self.var_glossary_enabled.set(
+                bool(self._glossaries[index].get("enabled", True))
+            )
+            return
+        self._sync_editor_to_selected()
+        self._glossary_selected = name
+        self._set_glossary_text(
+            str(self._glossaries[index].get("content") or "")
+        )
+        self.var_glossary_enabled.set(
+            bool(self._glossaries[index].get("enabled", True))
+        )
+        self._update_glossary_label()
+
+    def _on_glossary_enabled_toggle(self) -> None:
+        if not self._glossaries:
+            return
+        self._sync_editor_to_selected()
+        entry = self._selected_glossary()
+        if entry is None:
+            return
+        entry["enabled"] = bool(self.var_glossary_enabled.get())
+        self._refresh_glossary_ui()
+        self._schedule_change_hint()
+
+    def _add_glossary(self) -> None:
+        if self.glossary_room_id <= 0:
+            messagebox.showerror(
+                "新增术语表", "请先填写有效的直播间号。", parent=self
+            )
+            return
+        name = simpledialog.askstring(
+            "新增术语表",
+            "请输入术语表名称（例如：常用术语、原神）：",
+            parent=self,
+        )
+        if name is None:
+            return
+        self._sync_editor_to_selected()
+        entries = self._current_glossaries()
+        try:
+            valid_name = validate_glossary_name(name, entries)
+        except ValueError as exc:
+            messagebox.showwarning("名称无效", str(exc), parent=self)
+            return
+        self._glossaries.append(
+            {"name": valid_name, "enabled": True, "content": ""}
+        )
+        self._glossary_selected = valid_name
+        self._set_glossary_text("")
+        self._refresh_glossary_ui()
+        self._update_glossary_label()
+        self._schedule_change_hint()
+        self.status.configure(
+            text=f"已新增术语表“{valid_name}”。点击底部“应用”后生效"
+        )
+
+    def _rename_glossary(self) -> None:
+        entry = self._selected_glossary()
+        if entry is None:
+            return
+        old_name = str(entry.get("name") or "")
+        new_name = simpledialog.askstring(
+            "重命名术语表",
+            "请输入新的术语表名称：",
+            initialvalue=old_name,
+            parent=self,
+        )
+        if new_name is None:
+            return
+        self._sync_editor_to_selected()
+        others = [item for item in self._glossaries if item is not entry]
+        try:
+            valid_name = validate_glossary_name(new_name, others)
+        except ValueError as exc:
+            messagebox.showwarning("名称无效", str(exc), parent=self)
+            return
+        if valid_name == old_name:
+            return
+        entry["name"] = valid_name
+        self._glossary_selected = valid_name
+        self._refresh_glossary_ui()
+        self._update_glossary_label()
+        self._schedule_change_hint()
+        self.status.configure(
+            text=(
+                f"已将术语表“{old_name}”重命名为“{valid_name}”。"
+                "点击底部“应用”后生效"
+            )
+        )
+
+    def _delete_glossary(self) -> None:
+        entry = self._selected_glossary()
+        if entry is None:
+            return
+        name = entry["name"]
+        if not messagebox.askyesno(
+            "删除术语表",
+            f"确定删除术语表“{name}”吗？\n点击底部“应用”后才会真正删除。",
+            parent=self,
+        ):
+            return
+        index = self._glossaries.index(entry)
+        self._glossaries.pop(index)
+        if self._glossaries:
+            next_index = min(index, len(self._glossaries) - 1)
+            self._glossary_selected = self._glossaries[next_index]["name"]
+            self._set_glossary_text(
+                str(self._glossaries[next_index].get("content") or "")
+            )
+        else:
+            self._glossary_selected = ""
+            self._set_glossary_text("")
+        self._refresh_glossary_ui()
+        self._update_glossary_label()
+        self._schedule_change_hint()
+        self.status.configure(
+            text=f"已删除术语表“{name}”。点击底部“应用”后生效"
+        )
 
     def _build_skip_tab(self, tab: ttk.Frame) -> None:
         tab.columnconfigure(0, weight=1)
         tab.rowconfigure(2, weight=1)
 
-        option_frame = ttk.LabelFrame(
-            tab, text="翻译前过滤（省 token）", padding=8
+        option_frame = _titled_frame(
+            tab, text="翻译前过滤", padding=8
         )
         option_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         option_frame.columnconfigure(1, weight=1)
         skip_enabled_row = ttk.Frame(option_frame)
-        skip_enabled_row.grid(row=0, column=0, columnspan=2, sticky="w")
-        ttk.Checkbutton(
+        skip_enabled_row.grid(row=0, column=0, columnspan=2, sticky="ew")
+        skip_enabled_check = ttk.Checkbutton(
             skip_enabled_row,
             text="启用台词过滤",
             variable=self.var_skip_enabled,
-        ).pack(side="left")
-        _inline_hint(
+        )
+        skip_enabled_check.pack(side="left")
+        skip_enabled_hint = _inline_hint(
             skip_enabled_row, "命中后不调用翻译 API，自动跳过重复台词随过滤一起开启"
-        ).pack(side="left", padx=(8, 0))
+        )
+        skip_enabled_hint.pack(
+            side="left", padx=(8, 0), fill="x", expand=True
+        )
+        _bind_adaptive_wrap(
+            skip_enabled_hint,
+            skip_enabled_row,
+            (skip_enabled_check,),
+            minimum=140,
+            padding=18,
+        )
         skip_scope_row = ttk.Frame(option_frame)
         skip_scope_row.grid(
             row=1, column=0, columnspan=2, sticky="ew", pady=(4, 0)
@@ -3319,7 +3822,7 @@ class SettingsApp(ttk.Frame):
             "跳过记录固定写入日志（原文和译文）。",
         ).grid(row=5, column=0, columnspan=2, sticky="ew", pady=(4, 0))
 
-        self.manual_frame = ttk.LabelFrame(
+        self.manual_frame = _titled_frame(
             tab, text="手动不翻译清单（当前房间）", padding=8
         )
         manual_frame = self.manual_frame
@@ -3330,12 +3833,9 @@ class SettingsApp(ttk.Frame):
         self.skip_label.grid(row=0, column=0, sticky="w")
         _hint_label(
             manual_frame,
-            "每行一条，格式如下：\n"
-            "普通行：整句跳过（支持相似度匹配）\n"
-            "含:关键词：包含该关键词即跳过\n"
-            "!关键词：白名单，永不跳过\n"
-            "# 注释\n"
-            "手动清单不受最短字数限制，切换直播间自动切换对应文件。",
+            "格式：每行一条。普通行整句跳过，支持相似度匹配。\n"
+            "匹配：含:关键词，包含该关键词即跳过。!关键词，白名单永不跳过。\n"
+            "注释：以 # 开头，空行忽略。手动清单不受最短字数限制，切换直播间自动切换对应文件。",
         ).grid(row=1, column=0, sticky="ew", pady=(4, 6))
         skip_text_frame = ttk.Frame(manual_frame)
         skip_text_frame.grid(row=2, column=0, sticky="nsew")
@@ -3351,7 +3851,7 @@ class SettingsApp(ttk.Frame):
         skip_scroll.grid(row=0, column=1, sticky="ns")
         self.skip_text.configure(yscrollcommand=skip_scroll.set)
 
-        self.vp_frame = ttk.LabelFrame(
+        self.vp_frame = _titled_frame(
             tab, text="主播音色与人声过滤（防 BGM / 游戏 NPC / 唱歌）", padding=8
         )
         vp_frame = self.vp_frame
@@ -3415,7 +3915,6 @@ class SettingsApp(ttk.Frame):
         )
         self.vp_status_label = ttk.Label(
             vp_frame,
-            textvariable=self.var_vp_status,
             font=("Microsoft YaHei UI", 9, "bold"),
             justify="left",
             anchor="w",
@@ -3499,6 +3998,7 @@ class SettingsApp(ttk.Frame):
             (),
             minimum=200,
             padding=20,
+            textvar=self.var_vp_status,
         )
         _bind_adaptive_wrap(
             self.enroll_hint,
@@ -3757,8 +4257,10 @@ class SettingsApp(ttk.Frame):
         self.btn_enroll_sys.state(["disabled"])
         self.btn_clear_vp.state(["disabled"])
         self.btn_enroll_cancel.state(["!disabled"])
-        self.enroll_hint.configure(
-            text="正在初始化采集器...", foreground=ui_theme.MUTED
+        _set_adaptive_label_text(
+            self.enroll_hint,
+            "正在初始化采集器...",
+            foreground=ui_theme.MUTED,
         )
 
         def reader() -> None:
@@ -3796,8 +4298,9 @@ class SettingsApp(ttk.Frame):
                     value=min(99.0, col / tgt * 100.0)
                 )
                 extra = f" | {hint}" if hint else ""
-                self.enroll_hint.configure(
-                    text=(
+                _set_adaptive_label_text(
+                    self.enroll_hint,
+                    (
                         f"已采集有效人声：{col:.1f} / {tgt:.0f} 秒"
                         f"（当前电平 {dbfs:.1f} dBFS）{extra}"
                     ),
@@ -3829,8 +4332,9 @@ class SettingsApp(ttk.Frame):
             used = msg.get("used_segments")
             dropped = msg.get("dropped_outliers")
             self._refresh_voiceprint_status()
-            self.enroll_hint.configure(
-                text=(
+            _set_adaptive_label_text(
+                self.enroll_hint,
+                (
                     f"采集完成：有效人声 {sec} 秒"
                     f"（保留 {used} 段，自动剔除杂音 {dropped} 段）"
                 ),
@@ -3840,8 +4344,10 @@ class SettingsApp(ttk.Frame):
         else:
             self.enroll_progress.configure(value=0)
             err = str(msg.get("error") or "未知错误")
-            self.enroll_hint.configure(
-                text=f"采集未完成：{err}", foreground="#b71c1c"
+            _set_adaptive_label_text(
+                self.enroll_hint,
+                f"采集未完成：{err}",
+                foreground="#b71c1c",
             )
             messagebox.showwarning(
                 "声纹采集未完成", err, parent=self
@@ -3884,8 +4390,10 @@ class SettingsApp(ttk.Frame):
         self.btn_clear_vp.state(["!disabled"])
         self.btn_enroll_cancel.state(["disabled"])
         self.enroll_progress.configure(value=0)
-        self.enroll_hint.configure(
-            text="已取消声纹采集", foreground=ui_theme.MUTED
+        _set_adaptive_label_text(
+            self.enroll_hint,
+            "已取消声纹采集",
+            foreground=ui_theme.MUTED,
         )
 
     def _clear_current_voiceprint(self) -> None:
@@ -4008,10 +4516,10 @@ class SettingsApp(ttk.Frame):
             return
         if self.load_ok and self._collect() != self.original:
             answer = messagebox.askyesnocancel(
-                "启动前保存",
-                "有未保存的修改。\n\n"
-                "是：保存后启动\n"
-                "否：不保存，使用上次保存的设置启动\n"
+                "启动前应用",
+                "有尚未应用的修改。\n\n"
+                "是：应用后启动\n"
+                "否：不应用，使用上次应用的设置启动\n"
                 "取消：不启动",
                 parent=self,
             )
@@ -4359,16 +4867,7 @@ class SettingsApp(ttk.Frame):
         }
         self._apply_audio_profile(room_id)
         self._refresh_room_history(room_id)
-        self.glossary_room_id = room_id
-        self.glossary_path = self.base_dir / f"{room_id}术语表.txt"
-        try:
-            glossary_content = read_text(self.glossary_path, "")
-        except SettingsError as exc:
-            messagebox.showerror("读取术语表失败", str(exc), parent=self)
-            glossary_content = ""
-        self._set_glossary_text(glossary_content)
-        self._update_glossary_label()
-        self._update_glossary_hint()
+        self._load_glossary_room(room_id)
         self.skip_room_id = room_id
         self.skip_path = self._skip_path_for(room_id)
         try:
@@ -4554,7 +5053,7 @@ class SettingsApp(ttk.Frame):
         else:
             self.profile_hint.configure(
                 text=(
-                    "OpenAI 兼容方案：地址、模型、Key、温度、上下文都独立保存。"
+                    "OpenAI 兼容方案：地址、模型、Key、温度、上下文都独立存储。"
                     "代理留空就是直连。"
                 )
             )
@@ -4589,9 +5088,18 @@ class SettingsApp(ttk.Frame):
         self._glossary_buf = norm
         widget = getattr(self, "glossary_text", None)
         if widget is not None:
+            state = "normal"
+            try:
+                state = str(widget.cget("state"))
+            except tk.TclError:
+                pass
+            if state != "normal":
+                widget.configure(state="normal")
             widget.delete("1.0", "end")
             widget.insert("1.0", norm)
             widget.edit_modified(False)
+            if state != "normal":
+                widget.configure(state=state)
 
     def _get_skip_text(self) -> str:
         widget = getattr(self, "skip_text", None)
@@ -4610,6 +5118,7 @@ class SettingsApp(ttk.Frame):
 
     def _collect(self) -> dict:
         self._sync_current_scheme()
+        glossaries = self._current_glossaries()
         return {
             "room_id": self.var_room.get().strip(),
             "dry_run": bool(self.var_dry.get()),
@@ -4670,7 +5179,10 @@ class SettingsApp(ttk.Frame):
                 sorted(self.scheme_keys.items())
             ),
             "prompt": self._get_prompt_text(),
-            "glossary": self._get_glossary_text(),
+            "glossary": combine_enabled(glossaries),
+            "glossary_entries": json.dumps(
+                glossaries, ensure_ascii=False, sort_keys=True
+            ),
             "glossary_room_id": self.glossary_room_id,
         }
 
@@ -4774,20 +5286,33 @@ class SettingsApp(ttk.Frame):
         except ValueError:
             display = str(self.prompt_path)
         note = (
-            "（原提示词直接写在 INI 里，保存后会迁到文件）"
+            "（原提示词直接写在 INI 里，应用后会迁到文件）"
             if self.prompt_is_literal
             else ""
         )
-        self.prompt_label.configure(text=f"文件：{display}{note}")
+        _set_adaptive_label_text(self.prompt_label, f"文件：{display}{note}")
 
     def _update_glossary_label(self) -> None:
         if not hasattr(self, "glossary_label"):
             return
-        try:
-            display = str(self.glossary_path.relative_to(self.base_dir))
-        except ValueError:
-            display = str(self.glossary_path)
-        self.glossary_label.configure(text=f"当前编辑：{display}")
+        room = int(self.glossary_room_id or 0)
+        if room <= 0:
+            _set_adaptive_label_text(
+                self.glossary_label, "当前房间：未选择直播间"
+            )
+            return
+        total = len(self._glossaries)
+        enabled = sum(
+            1 for item in self._glossaries if item.get("enabled", True)
+        )
+        selected = self._glossary_selected or "无"
+        _set_adaptive_label_text(
+            self.glossary_label,
+            (
+                f"当前房间：{room} · 正在编辑：{selected}"
+                f"（共 {total} 个术语表，已启用 {enabled} 个）"
+            ),
+        )
 
     def _refresh_room_history(self, current_room: int) -> None:
         candidates = []
@@ -4817,12 +5342,15 @@ class SettingsApp(ttk.Frame):
                 parent=self,
             )
             return
-        glossary_path = self.base_dir / f"{room}术语表.txt"
+        glossary_path = glossary_legacy_path(self.base_dir, room)
+        glossary_store = glossary_store_path(self.base_dir, room)
         skip_path = self._skip_path_for(room)
         repeat_path = repeat_state_path(self.base_dir, room)
         details = ["直播间历史记录", "该房间的音频配置"]
         if glossary_path.exists():
             details.insert(1, f"术语表文件 {glossary_path.name}")
+        if glossary_store.exists():
+            details.append("该房间的术语表（可含多个场景）")
         if skip_path.exists():
             details.append(f"不翻译台词文件 {skip_path.name}")
         if repeat_path.exists():
@@ -4848,9 +5376,7 @@ class SettingsApp(ttk.Frame):
         except OSError:
             errors.append("音频配置")
         try:
-            glossary_path.unlink()
-        except FileNotFoundError:
-            pass
+            delete_glossaries(self.base_dir, room)
         except OSError:
             errors.append("术语表")
         try:
@@ -4868,12 +5394,11 @@ class SettingsApp(ttk.Frame):
         except OSError:
             errors.append("主播声纹档案")
 
-        # 已删除房间在内存里的草稿也要清掉，避免下次保存把文件写回来。
+        # 已删除房间在内存里的草稿也要清掉，避免下次应用把文件写回来。
         self.glossary_drafts.pop(room, None)
         self.skip_drafts.pop(room, None)
         if self.glossary_room_id == room:
-            self.glossary_room_id = 0
-            self._set_glossary_text("")
+            self._load_glossary_room(0)
         elif self.glossary_room_id > 0:
             self._stash_glossary()
         if self.skip_room_id == room:
@@ -4895,9 +5420,7 @@ class SettingsApp(ttk.Frame):
             self._refresh_voiceprint_status(next_room)
         else:
             self.var_room.set("")
-            self.glossary_room_id = 0
-            self.glossary_path = self.base_dir / "术语表.txt"
-            self._update_glossary_label()
+            self._load_glossary_room(0)
             self.skip_room_id = 0
             self.skip_path = self.base_dir / "0不翻译台词.txt"
             self._update_skip_label()
@@ -4958,23 +5481,36 @@ class SettingsApp(ttk.Frame):
         self._refresh_voiceprint_status(room)
 
     def _load_glossary_room(self, room: int) -> None:
-        self.glossary_room_id = room
-        self.glossary_path = self.base_dir / f"{room}术语表.txt"
+        self.glossary_room_id = int(room or 0)
+        if self.glossary_room_id <= 0:
+            self.glossary_path = self.base_dir / "术语表.txt"
+            self._set_glossaries([])
+            self._update_glossary_label()
+            self._update_glossary_hint()
+            return
+        self.glossary_path = glossary_legacy_path(
+            self.base_dir, self.glossary_room_id
+        )
         if room in self.glossary_drafts:
-            content = self.glossary_drafts[room]
+            entries = [
+                dict(item) for item in self.glossary_drafts[room]
+            ]
         else:
             try:
-                content = read_text(self.glossary_path, "")
-            except SettingsError as exc:
-                messagebox.showerror("读取术语表失败", str(exc), parent=self)
-                content = ""
-        self._set_glossary_text(content)
+                entries = load_glossaries(self.base_dir, self.glossary_room_id)
+            except (OSError, UnicodeError) as exc:
+                messagebox.showerror(
+                    "读取术语表失败", str(exc), parent=self
+                )
+                entries = []
+        self._set_glossaries(entries)
         self._update_glossary_label()
+        self._update_glossary_hint()
 
     def _stash_glossary(self) -> None:
         if self.glossary_room_id > 0:
             self.glossary_drafts[self.glossary_room_id] = (
-                self._get_glossary_text()
+                self._current_glossaries()
             )
 
     def _skip_path_for(self, room: int) -> Path:
@@ -5101,10 +5637,10 @@ class SettingsApp(ttk.Frame):
     def _apply_running_settings(self, room: int) -> None:
         """机器人运行时，显示当前实际生效的值。
 
-        热更新项在保存后约 1 秒内应用，窗口直接显示已保存的文件值。重启项
+        热更新项在应用后约 1 秒内生效，窗口直接显示应用后的文件值。重启项
         （预加载、音量增益、翻译方案/类型/模型/API/代理）显示机器人本次启动
         （或最近一次热更新后）实际使用的值；文件里待重启的目标值先记下，
-        保存时没有改动就继续保留，避免悄悄覆盖之前的改动。
+        应用时没有改动就继续保留，避免悄悄覆盖之前的改动。
         """
         self._leave_running_view(restore_audio=False, restore_glossary=False)
         self._reset_running_state()
@@ -5196,9 +5732,17 @@ class SettingsApp(ttk.Frame):
                 self._overridden_keys.add("prompt")
         glossary = values.get("glossary")
         if isinstance(glossary, str):
-            current = self._get_glossary_text()
+            current = combine_enabled(self._current_glossaries())
             if glossary != current:
-                self._set_glossary_text(glossary)
+                self._set_glossaries(
+                    [
+                        {
+                            "name": DEFAULT_GLOSSARY_NAME,
+                            "enabled": True,
+                            "content": glossary,
+                        }
+                    ]
+                )
                 self._overridden_keys.add("glossary")
 
     def _apply_running_translation_block(
@@ -5238,7 +5782,7 @@ class SettingsApp(ttk.Frame):
     ) -> None:
         """离开运行视图，恢复文件里的目标值（换房间或换方案时）。
 
-        用户还没保存的改动优先保留；只有没改过的字段才回到文件里的目标值。
+        用户还没应用的改动优先保留；只有没改过的字段才回到文件里的目标值。
         """
         if not self._running_translation and not self._overridden_keys:
             self._reset_running_state()
@@ -5278,10 +5822,9 @@ class SettingsApp(ttk.Frame):
                     self._set_prompt_text(pending["prompt"])
                 if (
                     restore_glossary
-                    and isinstance(pending.get("glossary"), str)
                     and current.get("glossary") == displayed.get("glossary")
                 ):
-                    self._set_glossary_text(pending["glossary"])
+                    self._restore_pending_glossary(pending)
         finally:
             self._applying_running = False
         if (
@@ -5304,6 +5847,30 @@ class SettingsApp(ttk.Frame):
             return
         self._running_view = False
 
+    def _pending_glossary_entries(self, pending: dict) -> list[dict] | None:
+        raw_entries = pending.get("glossary_entries")
+        if isinstance(raw_entries, str):
+            try:
+                parsed = json.loads(raw_entries)
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, list):
+                return normalize_entries(parsed)
+        if isinstance(pending.get("glossary"), str):
+            return [
+                {
+                    "name": DEFAULT_GLOSSARY_NAME,
+                    "enabled": True,
+                    "content": pending["glossary"],
+                }
+            ]
+        return None
+
+    def _restore_pending_glossary(self, pending: dict) -> None:
+        entries = self._pending_glossary_entries(pending)
+        if entries is not None:
+            self._set_glossaries(entries, selected=self._glossary_selected)
+
     def _update_glossary_hint(self) -> None:
         if not hasattr(self, "glossary_hint"):
             return
@@ -5314,8 +5881,8 @@ class SettingsApp(ttk.Frame):
         if room > 0 and room != self.glossary_room_id:
             self.glossary_hint.configure(
                 text=(
-                    f"正在切换到 {room}术语表.txt。"
-                    "不同房间的术语互不影响。"
+                    f"正在切换到直播间 {room} 的术语表。"
+                    "不同房间的术语表互不影响。"
                 )
             )
         else:
@@ -5351,7 +5918,7 @@ class SettingsApp(ttk.Frame):
         if not messagebox.askyesno(
             "更换发送账号",
             "会删除当前登录凭据，并打开扫码窗口。\n"
-            "请先关闭正在运行的 DanmakuBot.bat。如果刚改过 API Key，请先保存。\n\n"
+            "请先关闭正在运行的 DanmakuBot.bat。如果刚改过 API Key，请先应用。\n\n"
             "如果扫码取消，需要重新登录才能使用。确定继续吗？",
             parent=self,
         ):
@@ -5554,7 +6121,7 @@ class SettingsApp(ttk.Frame):
         self.var_margin_db.set(_fmt_number(margin))
         self.var_floor_dbfs.set(_fmt_number(floor))
         self._update_vad_controls()
-        lines += ["", "已自动填入下方设置，点“保存”后生效。"]
+        lines += ["", "已自动填入下方设置，点“应用”后生效。"]
         self._finish_probe(
             "\n".join(lines),
             label="测量完成",
@@ -5786,7 +6353,7 @@ class SettingsApp(ttk.Frame):
             return
         if messagebox.askyesno(
             "清除 API Key",
-            "确定清空 API Key 吗？保存后机器人可能无法启动"
+            "确定清空 API Key 吗？应用后机器人可能无法启动"
             "（除非使用环境变量 DEEPSEEK_API_KEY）。",
             parent=self,
         ):
@@ -5829,7 +6396,7 @@ class SettingsApp(ttk.Frame):
         self._refresh_scheme_choices()
         self._load_scheme_into_ui(str(new["id"]))
         self.status.configure(
-            text="已新增方案。点击底部“保存”后生效"
+            text="已新增方案。点击底部“应用”后生效"
         )
 
     def delete_scheme(self) -> None:
@@ -5849,7 +6416,7 @@ class SettingsApp(ttk.Frame):
         if not messagebox.askyesno(
             "删除方案",
             f"确定删除方案“{current.get('name')}”吗？\n"
-            "点击底部“保存”后才会真正删除。",
+            "点击底部“应用”后才会真正删除。",
             parent=self,
         ):
             return
@@ -5861,7 +6428,7 @@ class SettingsApp(ttk.Frame):
         self._refresh_scheme_choices()
         self._load_scheme_into_ui(str(target["id"]))
         self.status.configure(
-            text=f"已删除方案“{current.get('name')}”。点击底部“保存”后生效"
+            text=f"已删除方案“{current.get('name')}”。点击底部“应用”后生效"
         )
 
     def _restore_prompt(self) -> None:
@@ -5875,7 +6442,7 @@ class SettingsApp(ttk.Frame):
         current = self._get_prompt_text()
         if current.strip() and not messagebox.askyesno(
             "恢复默认提示词",
-            "确定用默认提示词覆盖当前内容吗？（保存后才生效）",
+            "确定用默认提示词覆盖当前内容吗？（应用后才生效）",
             parent=self,
         ):
             return
@@ -5903,7 +6470,9 @@ class SettingsApp(ttk.Frame):
             self.glossary_room_id
             and self.glossary_room_id == parsed["room_id"]
         ):
-            translation["glossary"] = self._get_glossary_text()
+            translation["glossary"] = combine_enabled(
+                self._current_glossaries()
+            )
         return {
             "dry_run": parsed["dry_run"],
             "keep_waiting": parsed["keep_waiting"],
@@ -6012,6 +6581,7 @@ class SettingsApp(ttk.Frame):
         "no_system_role",
         "prompt",
         "glossary",
+        "glossary_entries",
     )
     _TRANSLATION_VIEW_KEYS = (
         "scheme_id",
@@ -6153,7 +6723,7 @@ class SettingsApp(ttk.Frame):
         text = (
             "需关闭机器人重启生效"
             if restart_changed
-            else "点保存后生效（无需重启机器人）"
+            else "点应用后生效（无需重启机器人）"
         )
         self.status.configure(text=text)
         self._change_hint_active = True
@@ -6169,11 +6739,11 @@ class SettingsApp(ttk.Frame):
         self._update_change_hint()
         self._poll_hint_timer = self.after(3000, self._poll_change_hint)
 
-    # ---------------------------------------------------------------- 保存
+    # ---------------------------------------------------------------- 应用
     def save(self, quiet: bool = False) -> None:
         if not self.load_ok:
             messagebox.showerror(
-                "无法保存", "设置没有成功读取，请先修复错误再保存。", parent=self
+                "无法应用", "设置没有成功读取，请先修复错误再应用。", parent=self
             )
             return
         if (
@@ -6181,7 +6751,7 @@ class SettingsApp(ttk.Frame):
             and self.login_process.poll() is None
         ):
             messagebox.showinfo(
-                "请稍候", "扫码窗口还在运行，请完成后再保存。", parent=self
+                "请稍候", "扫码窗口还在运行，请完成后再应用。", parent=self
             )
             return
         self._sync_current_scheme()
@@ -6307,7 +6877,7 @@ class SettingsApp(ttk.Frame):
             prompt_content = self._pending_view["prompt"]
         if not prompt_content.strip() and not messagebox.askyesno(
             "提示词为空",
-            "提示词为空，机器人将不使用系统提示词。仍要保存吗？",
+            "提示词为空，机器人将不使用系统提示词。仍要应用吗？",
             parent=self,
         ):
             return
@@ -6317,14 +6887,14 @@ class SettingsApp(ttk.Frame):
             and not messagebox.askyesno(
                 "API Key 为空",
                 f"方案“{active['name']}”的 API Key 为空，机器人可能无法启动"
-                "（除非设置了环境变量 OPENAI_API_KEY）。仍要保存吗？",
+                "（除非设置了环境变量 OPENAI_API_KEY）。仍要应用吗？",
                 parent=self,
             )
         ):
             return
         if not parsed["dry_run"] and not messagebox.askyesno(
             "真实发送",
-            "当前是真实发送模式，启动机器人后会真的发弹幕。确定保存吗？",
+            "当前是真实发送模式，启动机器人后会真的发弹幕。确定应用吗？",
             parent=self,
         ):
             return
@@ -6343,17 +6913,30 @@ class SettingsApp(ttk.Frame):
             and "glossary" in self._overridden_keys
             and current_view.get("glossary")
             == self._displayed_view.get("glossary")
-            and isinstance(self._pending_view.get("glossary"), str)
         ):
-            self.glossary_drafts[self.glossary_room_id] = self._pending_view[
-                "glossary"
-            ]
+            pending_entries = self._pending_glossary_entries(
+                self._pending_view
+            )
+            if pending_entries is not None:
+                self.glossary_drafts[self.glossary_room_id] = pending_entries
 
-        glossary_writes = []
-        for room_id, content in self.glossary_drafts.items():
-            path = self.base_dir / f"{room_id}术语表.txt"
-            if content or path.exists():
-                glossary_writes.append((path, content))
+        glossary_saves: list[tuple[int, list[dict]]] = []
+        for room_id, raw_entries in self.glossary_drafts.items():
+            entries = normalize_entries(raw_entries)
+            has_data = has_glossary_data(self.base_dir, room_id)
+            meaningful = (
+                has_data
+                or len(entries) > 1
+                or any(
+                    str(item.get("content") or "").strip() for item in entries
+                )
+                or any(
+                    item.get("name") != DEFAULT_GLOSSARY_NAME
+                    for item in entries
+                )
+            )
+            if meaningful:
+                glossary_saves.append((room_id, entries))
         skip_writes = []
         for room_id, content in self.skip_drafts.items():
             path = self._skip_path_for(room_id)
@@ -6437,8 +7020,8 @@ class SettingsApp(ttk.Frame):
         try:
             update_ini(self.ini_path, updates)
             write_text(self.prompt_path, prompt_content)
-            for glossary_path, glossary_content in glossary_writes:
-                write_text(glossary_path, glossary_content)
+            for room_id, entries in glossary_saves:
+                save_glossaries(self.base_dir, room_id, entries)
             for skip_path, skip_content in skip_writes:
                 write_text(skip_path, skip_content)
             write_timeouts(
@@ -6498,7 +7081,7 @@ class SettingsApp(ttk.Frame):
             OSError,
             ValueError,
         ) as exc:
-            messagebox.showerror("保存失败", str(exc), parent=self)
+            messagebox.showerror("应用失败", str(exc), parent=self)
             return
 
         notes = []
@@ -6526,7 +7109,7 @@ class SettingsApp(ttk.Frame):
             notes.append("音频配置写入失败")
         note = "".join(f"，{item}" for item in notes)
 
-        # 保存后显示刚写入的目标值；只有重新打开设置且机器人仍在运行时，
+        # 应用后显示刚写入的目标值；只有重新打开设置且机器人仍在运行时，
         # 才重新显示机器人当前实际生效的值。
         self.load(apply_running=False)
         hot_error = ""
@@ -6542,16 +7125,16 @@ class SettingsApp(ttk.Frame):
             hot_error = str(exc)
         running = self._bot_running()
         if running and hot_error:
-            status_text = f"已保存，但热更新写入失败：{hot_error}"
+            status_text = f"已应用，但热更新写入失败：{hot_error}"
         elif running:
-            status_text = f"已保存，运行中的机器人已应用可热更新的设置{note}"
+            status_text = f"已应用，运行中的机器人已更新可热更新的设置{note}"
         else:
-            status_text = f"已保存，可点击“启动机器人”{note}"
+            status_text = f"已应用，可点击“启动机器人”{note}"
         self._change_hint_active = False
         self.status.configure(text=status_text)
         if not quiet:
             messagebox.showinfo(
-                "已保存",
+                "已应用",
                 status_text,
                 parent=self,
             )
@@ -6605,10 +7188,10 @@ class SettingsApp(ttk.Frame):
         saved_now = False
         if self._collect() != self.original:
             answer = messagebox.askyesnocancel(
-                "启动前保存",
-                "有未保存的修改。\n\n"
-                "是：保存后启动\n"
-                "否：不保存，使用上次保存的设置启动\n"
+                "启动前应用",
+                "有尚未应用的修改。\n\n"
+                "是：应用后启动\n"
+                "否：不应用，使用上次应用的设置启动\n"
                 "取消：不启动",
                 parent=self,
             )
@@ -6695,7 +7278,7 @@ class SettingsApp(ttk.Frame):
             return
         if self.load_ok and self._collect() != self.original:
             if not messagebox.askyesno(
-                "未保存", "有未保存的修改，确定关闭吗？", parent=self
+                "未应用", "有尚未应用的修改，确定关闭吗？", parent=self
             ):
                 return
         self._save_window_placement()

@@ -237,7 +237,7 @@ def test_change_hint_distinguishes_hot_and_restart(
 
         app.var_interval_min.set("1.5")
         app._update_change_hint()
-        assert "点保存后生效" in app.status.cget("text")
+        assert "点应用后生效" in app.status.cget("text")
 
         app.var_room.set("21399689")
         app._update_change_hint()
@@ -245,7 +245,7 @@ def test_change_hint_distinguishes_hot_and_restart(
 
         app.var_room.set("24481463")
         app._update_change_hint()
-        assert "点保存后生效" in app.status.cget("text")
+        assert "点应用后生效" in app.status.cget("text")
 
         monkeypatch.setattr(app, "_bot_running", lambda: False)
         app._update_change_hint()
@@ -2308,8 +2308,8 @@ def test_open_while_bot_running_shows_effective_gain(
         # 文件里待生效的增益是 0，但机器人实际还在用 2。
         assert app.var_gain_db.get() == "2"
 
-        # 只改灵敏度：没动增益，保存时保留文件中待生效的 6；
-        # 保存后窗口显示刚保存的目标值，而不是继续显示运行值 2。
+        # 只改灵敏度：没动增益，应用时保留文件中待生效的 6；
+        # 应用后窗口显示刚写入的目标值，而不是继续显示运行值 2。
         app.var_margin_db.set("12")
         app.save(quiet=True)
         ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
@@ -2473,7 +2473,7 @@ def test_running_snapshot_shows_effective_values_and_preserves_pending(
         assert app.prompt_text.get("1.0", "end-1c") == "旧提示词"
         assert app.glossary_text.get("1.0", "end-1c") == "ミラ Milu"
 
-        # 不改这些字段直接保存：文件里待重启的目标值保持不变。
+        # 不改这些字段直接点“应用”：文件里待重启的目标值保持不变。
         app.save(quiet=True)
         ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
         assert "音量增益 = 6" in ini_text
@@ -2493,7 +2493,7 @@ def test_running_snapshot_shows_effective_values_and_preserves_pending(
         )
         assert deepseek["model"] == "deepseek-flash"
         assert float(deepseek["temperature"]) == 0.3
-        # 保存后窗口显示刚写入的目标值；重新打开且机器人仍在运行时
+        # 应用后窗口显示刚写入的目标值；重新打开且机器人仍在运行时
         # 才会再次显示运行值（见下方回归测试）。
         assert app.var_gain_db.get() == "6"
         assert app.var_preload_asr.get() is False
@@ -2557,7 +2557,7 @@ def test_save_restart_param_while_running_shows_saved_value_until_reopen(
         app.var_gain_db.set("10")
         app.var_preload_asr.set(True)
         app.save(quiet=True)
-        # 保存后立即显示刚保存的新值，而不是回退到机器人正在使用的旧值。
+        # 应用后立即显示刚写入的新值，而不是回退到机器人正在使用的旧值。
         assert app.var_gain_db.get() == "10"
         assert app.var_preload_asr.get() is True
         ini_text = (tmp_path / "用户设置.ini").read_text(encoding="utf-8")
@@ -2571,7 +2571,7 @@ def test_save_restart_param_while_running_shows_saved_value_until_reopen(
         assert reopened.var_preload_asr.get() is False
         root.destroy()
 
-        # 关闭机器人后再打开设置：显示已保存的新值。
+        # 关闭机器人后再打开设置：显示已应用的新值。
         running["value"] = False
         root, after_stop = make_app()
         assert after_stop.var_gain_db.get() == "10"
@@ -3095,7 +3095,7 @@ def test_qwen_download_configures_without_save(tmp_path, monkeypatch):
         success = next(
             message for title, message in infos if title == "下载并配置完成"
         )
-        assert "无需再点击保存" in success
+        assert "无需再点击“应用”" in success
         store = load_scheme_store(tmp_path)
         assert store["active"] == gui_mod.QWEN4_SCHEME_ID
         assert app.var_scheme.get() == gui_mod.QWEN4_SCHEME_NAME
@@ -3310,11 +3310,14 @@ def test_settings_app_has_voice_filter_controls(
             "录制电脑声音（录播/切片）",
             "清除声纹",
             "取消采集",
-            "系统声音试译（独立控制台窗口）",
+            "系统声音试译",
             "开始系统声音试译",
             "刷新设备",
+            "翻译前过滤",
         ):
             assert label in texts
+        assert "系统声音试译（独立控制台窗口）" not in texts
+        assert "翻译前过滤（省 token）" not in texts
         assert not any("；" in text for text in texts)
     finally:
         root.destroy()
@@ -3441,7 +3444,7 @@ def test_deferred_tabs_fast_startup_and_on_demand_realization(
         assert len(app._pending_tabs) == 6
         assert app._defer_tab_job is None
         assert not hasattr(app, "glossary_text")
-        # 未修改任何值时 _collect() 与 original 严格一致（不会误报“未保存”）
+        # 未修改任何值时 _collect() 与 original 严格一致（不会误报“未应用”）
         assert app._collect() == app.original
 
         # 2. 用户立刻点击尚未构建的“术语表”页签时，按需即时构建并填入已加载文本
@@ -3452,7 +3455,7 @@ def test_deferred_tabs_fast_startup_and_on_demand_realization(
         assert len(app._pending_tabs) == 5
         assert app._collect() == app.original
 
-        # 3. 即使仍有页签未构建完，直接点保存也能完整落盘不丢数据
+        # 3. 即使仍有页签未构建完，直接点“应用”也能完整落盘不丢数据
         app.var_interval_min.set("1.5")
         app.save(quiet=True)
         assert (tmp_path / "24481463不翻译台词.txt").read_text(
@@ -3511,7 +3514,7 @@ def test_update_change_hint_only_probes_bot_after_change(tmp_path, monkeypatch):
 
         monkeypatch.setattr(app, "_bot_running", fake_bot_running)
         app._update_change_hint()
-        # 没有任何未保存改动时，不应去碰 data/bot.lock
+        # 没有任何未应用改动时，不应去碰 data/bot.lock
         assert calls == []
     finally:
         root.destroy()
@@ -3577,4 +3580,234 @@ def test_system_audio_device_refresh_is_not_blocking_startup(
         assert app._test_audio_device_map["耳机 (测试)"] == "耳机 (测试)"
     finally:
         release.set()
+        root.destroy()
+
+
+def test_settings_app_multiple_glossaries_edit_enable_and_save(
+    tmp_path, monkeypatch
+):
+    prepare(tmp_path)
+    monkeypatch.setattr(
+        gui_mod.messagebox, "askyesno", lambda *a, **k: True
+    )
+    monkeypatch.setattr(
+        gui_mod.messagebox, "showinfo", lambda *a, **k: None
+    )
+    monkeypatch.setattr(
+        gui_mod.messagebox, "showerror", lambda *a, **k: None
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        app.glossary_text.insert("1.0", "ミラ => Milu\n")
+
+        monkeypatch.setattr(
+            gui_mod.simpledialog, "askstring", lambda *a, **k: "原神"
+        )
+        app._add_glossary()
+        assert app._glossary_selected == "原神"
+        assert app.glossary_text.get("1.0", "end-1c") == ""
+        app.glossary_text.insert("1.0", "旅人 => 旅行者\n")
+
+        monkeypatch.setattr(
+            gui_mod.simpledialog, "askstring", lambda *a, **k: "星穹铁道"
+        )
+        app._add_glossary()
+        app.glossary_text.insert("1.0", "開拓者 => 开拓者\n")
+        # 关闭“星穹铁道”，其余两个保持启用
+        app.var_glossary_enabled.set(False)
+        app._on_glossary_enabled_toggle()
+
+        collected = app._collect()
+        assert "ミラ => Milu" in collected["glossary"]
+        assert "旅人 => 旅行者" in collected["glossary"]
+        assert "開拓者" not in collected["glossary"]
+        assert collected["glossary"] != app.original["glossary"]
+
+        # 切到第一个术语表时编辑区显示对应内容
+        app.glossary_listbox.selection_clear(0, "end")
+        app.glossary_listbox.selection_set(0)
+        app._on_glossary_select()
+        assert app._glossary_selected == "常用术语"
+        assert app.glossary_text.get("1.0", "end-1c") == "ミラ => Milu\n"
+
+        app.save(quiet=True)
+    finally:
+        root.destroy()
+
+    from src import glossaries as gl
+
+    entries = gl.load_glossaries(tmp_path, 24481463)
+    assert [e["name"] for e in entries] == ["常用术语", "原神", "星穹铁道"]
+    assert [e["enabled"] for e in entries] == [True, True, False]
+    assert (tmp_path / "24481463术语表.txt").read_text(
+        encoding="utf-8"
+    ) == "ミラ => Milu\n"
+
+
+def test_settings_app_delete_glossary(tmp_path, monkeypatch):
+    prepare(tmp_path)
+    from src import glossaries as gl
+
+    gl.save_glossaries(
+        tmp_path,
+        24481463,
+        [
+            {"name": "常用术语", "enabled": True, "content": "ミラ => Milu"},
+            {"name": "原神", "enabled": True, "content": "旅人 => 旅行者"},
+        ],
+    )
+    monkeypatch.setattr(
+        gui_mod.messagebox, "askyesno", lambda *a, **k: True
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        assert len(app._glossaries) == 2
+        # 选中并删除“原神”
+        app.glossary_listbox.selection_clear(0, "end")
+        app.glossary_listbox.selection_set(1)
+        app._on_glossary_select()
+        assert app._glossary_selected == "原神"
+        app._delete_glossary()
+        assert [e["name"] for e in app._glossaries] == ["常用术语"]
+        assert app._glossary_selected == "常用术语"
+        assert "ミラ => Milu" in app.glossary_text.get("1.0", "end-1c")
+        app.save(quiet=True)
+    finally:
+        root.destroy()
+    entries = gl.load_glossaries(tmp_path, 24481463)
+    assert [e["name"] for e in entries] == ["常用术语"]
+
+
+def test_glossary_guide_spec_and_wrapping_setup(tmp_path):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        texts = _widget_texts(app)
+        assert any(
+            "日文可写罗马音" in text and "启用" in text and "注释" in text
+            for text in texts
+        )
+        # 初始换行宽度应足够完整显示一行，而不是一创建就被压窄
+        assert int(app.room_hint.cget("wraplength") or 0) >= 1000
+        assert int(app.test_audio_status_label.cget("wraplength") or 0) >= 1000
+        assert int(app.glossary_spec_hint.cget("wraplength") or 0) >= 1000
+        # 分组标题用可换行 LabelWidget，初始保持单行完整宽度
+        vp_frame = app.vp_frame
+        title_name = str(vp_frame.cget("labelwidget"))
+        assert title_name
+        title_label = root.nametowidget(title_name)
+        assert title_label.cget("text") == "主播音色与人声过滤（防 BGM / 游戏 NPC / 唱歌）"
+        assert int(title_label.cget("wraplength") or 0) >= 1000
+        from tkinter import font as _tkfont
+        _f = _tkfont.Font(root=root, font=title_label.cget("font"))
+        assert _f.actual("weight") == "bold"
+        # 模拟容器变窄：自适应换行宽度应下降
+        app.room_hint._adaptive_wrap_update(
+            type("Event", (), {"width": 320})()
+        )
+        assert int(app.room_hint.cget("wraplength")) <= 320
+        assert int(app.room_hint.cget("wraplength")) > 0
+    finally:
+        root.destroy()
+
+
+def test_settings_app_rename_glossary(tmp_path, monkeypatch):
+    prepare(tmp_path)
+    from src import glossaries as gl
+
+    gl.save_glossaries(
+        tmp_path,
+        24481463,
+        [
+            {"name": "常用术语", "enabled": True, "content": "ミラ => Milu"},
+            {"name": "原神", "enabled": True, "content": "旅人 => 旅行者"},
+        ],
+    )
+    warnings = []
+    monkeypatch.setattr(
+        gui_mod.messagebox, "askyesno", lambda *a, **k: True
+    )
+    monkeypatch.setattr(
+        gui_mod.messagebox, "showwarning",
+        lambda title, msg, **k: warnings.append((title, msg)),
+    )
+    calls = []
+
+    def fake_askstring(title, prompt, **kwargs):
+        calls.append(kwargs.get("initialvalue"))
+        return "常用术语改名"
+
+    monkeypatch.setattr(gui_mod.simpledialog, "askstring", fake_askstring)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        assert app._glossary_selected == "常用术语"
+        app._rename_glossary()
+        assert calls == ["常用术语"]
+        assert app._glossary_selected == "常用术语改名"
+        assert [e["name"] for e in app._glossaries] == [
+            "常用术语改名",
+            "原神",
+        ]
+        assert app.glossary_text.get("1.0", "end-1c") == "ミラ => Milu"
+        assert "常用术语改名" in app.glossary_listbox.get(0, "end")[0]
+        # 改成已存在的名称会被拒绝
+        monkeypatch.setattr(
+            gui_mod.simpledialog, "askstring", lambda *a, **k: "原神"
+        )
+        app._rename_glossary()
+        assert warnings
+        assert [e["name"] for e in app._glossaries] == [
+            "常用术语改名",
+            "原神",
+        ]
+        app.save(quiet=True)
+    finally:
+        root.destroy()
+    entries = gl.load_glossaries(tmp_path, 24481463)
+    assert [e["name"] for e in entries] == ["常用术语改名", "原神"]
+    assert entries[0]["content"] == "ミラ => Milu"
+
+
+def test_settings_uses_apply_text_and_concise_manual_skip_guide(tmp_path):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        texts = _widget_texts(app)
+        assert not any(text.strip() == "保存" for text in texts)
+        assert any(text.strip() == "应用" for text in texts)
+        guide = next(
+            text
+            for text in texts
+            if "普通行整句跳过" in text and "白名单" in text
+        )
+        assert guide.startswith("格式：")
+        assert "格式如下" not in guide
+        assert "匹配：" in guide
+        assert "注释：" in guide
+    finally:
         root.destroy()
