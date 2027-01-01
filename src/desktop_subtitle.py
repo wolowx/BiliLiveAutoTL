@@ -183,6 +183,19 @@ def update_position(base_dir: Path | str, x: int, y: int) -> dict:
     return save_settings(base_dir, settings)
 
 
+_SENTENCE_ENDINGS = "。．.!！?？…"
+
+
+def ensure_subtitle_period(text: str) -> str:
+    """桌面字幕固定保留句号：没有句末标点时补上“。”，不受发送设置影响。"""
+    value = str(text or "").rstrip()
+    if not value:
+        return ""
+    if value[-1] in _SENTENCE_ENDINGS:
+        return value
+    return value + "。"
+
+
 def build_display_texts(
     settings: dict, sentences: list[tuple[str, str]]
 ) -> list[tuple[str, str]]:

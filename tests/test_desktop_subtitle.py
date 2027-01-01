@@ -460,3 +460,12 @@ def test_standalone_subtitle_settings_wheel_scrolls_without_changing_values(
         assert canvas.yview()[0] > view_before_spin[0]
     finally:
         win.close()
+
+
+def test_ensure_subtitle_period_fixed_regardless_of_settings():
+    assert ds.ensure_subtitle_period("测试") == "测试。"
+    assert ds.ensure_subtitle_period("测试。") == "测试。"
+    assert ds.ensure_subtitle_period("好的！") == "好的！"
+    assert ds.ensure_subtitle_period("你好? ") == "你好?"
+    assert ds.ensure_subtitle_period("等等…") == "等等…"
+    assert ds.ensure_subtitle_period("") == ""

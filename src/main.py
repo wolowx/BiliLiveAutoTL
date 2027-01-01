@@ -45,7 +45,10 @@ from src.asr_client import AsrClient, AsrError, start_asr_worker  # noqa: E402
 from src.audio_stats import recommend_from_levels  # noqa: E402
 from src.config import ConfigError, load_config  # noqa: E402
 from src.credential_store import LoginError  # noqa: E402
-from src.desktop_subtitle import SubtitleHost  # noqa: E402
+from src.desktop_subtitle import (  # noqa: E402
+    SubtitleHost,
+    ensure_subtitle_period,
+)
 from src.danmaku_sender import (  # noqa: E402
     DanmakuSender,
     SendAuthError,
@@ -524,7 +527,7 @@ class Pipeline:
         self.skip_filter.remember_translation(text, translated)
         subtitle = getattr(self.deps, "subtitle", None)
         if subtitle is not None:
-            display_text = (
+            display_text = ensure_subtitle_period(
                 getattr(self.deps.translator, "last_raw_translation", "")
                 or translated
             )

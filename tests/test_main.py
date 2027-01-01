@@ -767,7 +767,7 @@ async def test_pipeline_pushes_desktop_subtitle_for_accepted_translation():
 
     await pipeline._handle(np.zeros(1600, dtype=np.float32))
 
-    assert subtitle.pushed == [("テスト", "测试")]
+    assert subtitle.pushed == [("テスト", "测试。")]
     assert deps.sender.enqueued == ["测试"]
 
 
