@@ -42,7 +42,8 @@
     "enable_vocal_separation": false,
     "feed_denoised_to_asr": false,
     "enable_voiceprint": false,
-    "similarity_threshold": 0.48
+    "similarity_threshold": 0.48,
+    "short_threshold_relax": 0.06
   },
   "vad": {
     "frame_ms": 30,

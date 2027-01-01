@@ -76,6 +76,15 @@ class FakeTranscript:
         self.logs.append((original, translation, sent))
 
 
+class FakeSubtitle:
+    def __init__(self):
+        self.pushed = []
+
+    def push(self, original, translation):
+        self.pushed.append((original, translation))
+        return True
+
+
 class FakeASR:
     async def transcribe(self, pcm):
         return "テスト"
@@ -173,6 +182,7 @@ def make_deps(
     audio_status_path=None,
     start_services=None,
     base_dir=None,
+    subtitle=None,
 ):
     sleeps = sleeps if sleeps is not None else []
 
@@ -192,6 +202,7 @@ def make_deps(
         audio_status_path=audio_status_path,
         start_services=start_services,
         base_dir=base_dir,
+        subtitle=subtitle,
     )
 
 
@@ -721,6 +732,58 @@ async def test_local_model_service_skips_deepseek(monkeypatch):
     cfg = {"translation": {"model_profile": "deepseek"}}
     assert await start_local_model_service(cfg) is None
     assert events == []
+
+
+class RawPeriodTranslator(FakeTranslator):
+    async def translate(self, text, context):
+        self.calls += 1
+        self.last_raw_translation = "测试。"
+        return "测试"
+
+
+async def test_pipeline_pushes_raw_period_to_subtitle_but_stripped_to_sender():
+    subtitle = FakeSubtitle()
+    deps = make_deps(
+        audio_factory=lambda: None,
+        translator=RawPeriodTranslator(result="测试"),
+        subtitle=subtitle,
+    )
+    pipeline = Pipeline(make_cfg(), deps)
+
+    await pipeline._handle(np.zeros(1600, dtype=np.float32))
+
+    assert subtitle.pushed == [("テスト", "测试。")]
+    assert deps.sender.enqueued == ["测试"]
+
+
+async def test_pipeline_pushes_desktop_subtitle_for_accepted_translation():
+    subtitle = FakeSubtitle()
+    deps = make_deps(
+        audio_factory=lambda: None,
+        translator=FakeTranslator(result="测试"),
+        subtitle=subtitle,
+    )
+    pipeline = Pipeline(make_cfg(), deps)
+
+    await pipeline._handle(np.zeros(1600, dtype=np.float32))
+
+    assert subtitle.pushed == [("テスト", "测试")]
+    assert deps.sender.enqueued == ["测试"]
+
+
+async def test_pipeline_does_not_push_subtitle_for_blocked_translation():
+    subtitle = FakeSubtitle()
+    deps = make_deps(
+        audio_factory=lambda: None,
+        translator=FakeTranslator(result="喂" * 100),
+        subtitle=subtitle,
+    )
+    pipeline = Pipeline(make_cfg(), deps)
+
+    await pipeline._handle(np.zeros(1600, dtype=np.float32))
+
+    assert subtitle.pushed == []
+    assert deps.sender.enqueued == []
 
 
 class _PunctuationASR:

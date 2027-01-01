@@ -52,6 +52,12 @@ from src.window_placement import (  # noqa: E402
     save_placement,
 )
 from src.dpapi import DpapiError  # noqa: E402
+from src.desktop_subtitle import (  # noqa: E402
+    load_settings as load_desktop_subtitle,
+    normalize_settings as normalize_desktop_subtitle,
+    save_settings as save_desktop_subtitle,
+    set_enabled as set_desktop_subtitle_enabled,
+)
 from src.hot_reload import hot_path, write_hot  # noqa: E402
 from src.lock import SingleInstanceLock  # noqa: E402
 from src.model_schemes import (  # noqa: E402
@@ -700,6 +706,9 @@ class SettingsApp(ttk.Frame):
         self.var_vp_threshold = tk.StringVar(
             value=_fmt_number(vf.get("similarity_threshold", 0.48))
         )
+        self.var_vp_short_relax = tk.StringVar(
+            value=_fmt_number(vf.get("short_threshold_relax", 0.06))
+        )
         self.var_enroll_seconds = tk.StringVar(value="15")
         self.var_vp_status = tk.StringVar(value="声纹档案：读取中...")
         self.var_glossary_enabled = tk.BooleanVar(value=True)
@@ -809,6 +818,7 @@ class SettingsApp(ttk.Frame):
         self._register_tab("组件", self._build_components_tab, scrollable=True)
         self._register_tab("术语表", self._build_glossary_tab, scrollable=False)
         self._register_tab("过滤", self._build_skip_tab, scrollable=True)
+        self._register_tab("字幕", self._build_subtitle_tab, scrollable=True)
         self.notebook.bind(
             "<<NotebookTabChanged>>", self._on_notebook_tab_changed, add="+"
         )
@@ -819,18 +829,26 @@ class SettingsApp(ttk.Frame):
         bottom.columnconfigure(0, weight=1)
         self.status = ttk.Label(bottom, text="", style="App.TLabel")
         self.status.grid(row=0, column=0, sticky="w")
+        self.subtitle_button = ttk.Button(
+            bottom,
+            text="字幕",
+            command=self._on_desktop_subtitle_click,
+        )
+        self.subtitle_button.grid(row=0, column=1, padx=(8, 4))
         ttk.Button(
             bottom,
-            text="启动机器人",
+            text="启动",
             command=self.start_bot,
             style="Primary.TButton",
-        ).grid(row=0, column=1, padx=(8, 4))
+        ).grid(row=0, column=2, padx=(8, 4))
         ttk.Button(bottom, text="应用", command=self.save).grid(
-            row=0, column=2, padx=(8, 4)
+            row=0, column=3, padx=(8, 4)
         )
         ttk.Button(bottom, text="取消", command=self.on_close).grid(
-            row=0, column=3
+            row=0, column=4
         )
+        self._subtitle_active = False
+        self._sync_subtitle_button()
 
         self.var_dry.trace_add("write", lambda *_: self._update_banner())
         self.var_energy.trace_add("write", lambda *_: self._update_energy_label())
@@ -1077,6 +1095,7 @@ class SettingsApp(ttk.Frame):
             audio_test_buttons,
             text="开始系统声音试译",
             command=self._start_system_audio_test,
+            style="Primary.TButton",
         )
         self.btn_audio_test_start.pack(side="left")
         self.test_audio_status_label = ttk.Label(
@@ -1191,7 +1210,7 @@ class SettingsApp(ttk.Frame):
         )
         _hint_label(
             wait_frame,
-            "最长等待从点击“启动机器人”或上一场结束后开始算。"
+            "最长等待从点击“启动”或上一场结束后开始算。"
             "默认 120 分钟。轮询间隔默认 30 秒。"
             "不勾选预加载时，开播后才加载模型，等待期间更省显存。"
             "“继续等待下次开播”和“下播后自动关机”只能选一个。",
@@ -1224,7 +1243,7 @@ class SettingsApp(ttk.Frame):
         _hint_label(
             tab,
             "真实发送前建议先用试运行确认译文。"
-            "应用后点击底部“启动机器人”即可运行。",
+            "应用后点击底部“启动”即可运行。",
         ).grid(row=5, column=0, columnspan=2, sticky="ew", pady=(12, 0))
 
     def _build_danmaku_tab(self, tab: ttk.Frame) -> None:
@@ -2091,7 +2110,7 @@ class SettingsApp(ttk.Frame):
         _hint_label(
             qwen_frame,
             "大小约52G，需32G内存+8G显存及以上。"
-            "下载完成后自动配置为当前翻译方案，无需再点“应用”，启动机器人时自动启动模型。",
+            "下载完成后自动配置为当前翻译方案，无需再点“应用”，启动时自动启动模型。",
         ).grid(row=2, column=0, sticky="ew", pady=(6, 0))
 
     def _component_cfg(self) -> dict:
@@ -2315,11 +2334,11 @@ class SettingsApp(ttk.Frame):
             pass
         if code == 0:
             self.status.configure(
-                text="ffmpeg 更新完成，新版本将在下次启动机器人时生效"
+                text="ffmpeg 更新完成，新版本将在下次启动时生效"
             )
             messagebox.showinfo(
                 "更新完成",
-                "ffmpeg 已更新成功，新版本将在下次启动机器人时生效。",
+                "ffmpeg 已更新成功，新版本将在下次启动时生效。",
                 parent=self,
             )
             return
@@ -3097,11 +3116,11 @@ class SettingsApp(ttk.Frame):
             self._refresh_components()
         except Exception:
             pass
-        self.status.configure(text="千问模型已下载并配置，可直接启动机器人")
+        self.status.configure(text="千问模型已下载并配置，可直接启动")
         messagebox.showinfo(
             "下载并配置完成",
             f"千问本地模型已下载并配置为当前翻译方案“{scheme['name']}”。\n\n"
-            "无需再点击“应用”，直接点击“启动机器人”即可，"
+            "无需再点击“应用”，直接点击“启动”即可，"
             "机器人会自动启动该模型。",
             parent=self,
         )
@@ -3672,6 +3691,40 @@ class SettingsApp(ttk.Frame):
             text=f"已删除术语表“{name}”。点击底部“应用”后生效"
         )
 
+    def _build_subtitle_tab(self, tab: ttk.Frame) -> None:
+        from src.desktop_subtitle_ui import SubtitleSettingsPanel
+
+        tab.columnconfigure(0, weight=1)
+        _hint_label(
+            tab,
+            "桌面字幕的样式和窗口参数。修改后点底部“应用”保存，"
+            "运行中的字幕窗口会立即更新，字幕未开启时下次开启生效。",
+        ).grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        settings = getattr(self, "_subtitle_snapshot", None)
+        if settings is None:
+            settings = load_desktop_subtitle(self.base_dir)
+        panel = SubtitleSettingsPanel(
+            tab,
+            settings=settings,
+            on_change=self._schedule_change_hint,
+        )
+        panel.grid(row=1, column=0, sticky="ew")
+        self.subtitle_panel = panel
+
+    def _subtitle_style_settings(self) -> dict:
+        panel = getattr(self, "subtitle_panel", None)
+        if panel is not None:
+            data = panel.collect_settings()
+        else:
+            data = getattr(
+                self, "_subtitle_snapshot", None
+            ) or load_desktop_subtitle(self.base_dir)
+        normalized = normalize_desktop_subtitle(data)
+        normalized["enabled"] = False
+        normalized["window_x"] = None
+        normalized["window_y"] = None
+        return normalized
+
     def _build_skip_tab(self, tab: ttk.Frame) -> None:
         tab.columnconfigure(0, weight=1)
         tab.rowconfigure(2, weight=1)
@@ -3913,6 +3966,28 @@ class SettingsApp(ttk.Frame):
         _bind_adaptive_wrap(
             vp_th_hint, vp_th_row, (vp_th_spin,), minimum=120
         )
+        ttk.Label(vp_frame, text="声纹短句放宽").grid(
+            row=4, column=0, sticky="w", pady=(8, 0)
+        )
+        vp_relax_row = ttk.Frame(vp_frame)
+        vp_relax_row.grid(row=4, column=1, sticky="ew", pady=(8, 0))
+        vp_relax_spin = ttk.Spinbox(
+            vp_relax_row,
+            from_=0.0,
+            to=0.30,
+            increment=0.02,
+            textvariable=self.var_vp_short_relax,
+            width=6,
+        )
+        vp_relax_spin.pack(side="left")
+        vp_relax_hint = _inline_hint(
+            vp_relax_row,
+            "短句（不足 2.2 秒）自动降低阈值，0 = 不放宽，默认 0.06",
+        )
+        vp_relax_hint.pack(side="left", padx=(8, 0), fill="x", expand=True)
+        _bind_adaptive_wrap(
+            vp_relax_hint, vp_relax_row, (vp_relax_spin,), minimum=120
+        )
         self.vp_status_label = ttk.Label(
             vp_frame,
             font=("Microsoft YaHei UI", 9, "bold"),
@@ -3920,11 +3995,11 @@ class SettingsApp(ttk.Frame):
             anchor="w",
         )
         self.vp_status_label.grid(
-            row=4, column=0, columnspan=2, sticky="ew", pady=(10, 4)
+            row=5, column=0, columnspan=2, sticky="ew", pady=(10, 4)
         )
         enroll_time_row = ttk.Frame(vp_frame)
         enroll_time_row.grid(
-            row=5, column=0, columnspan=2, sticky="w", pady=(2, 4)
+            row=6, column=0, columnspan=2, sticky="w", pady=(2, 4)
         )
         ttk.Label(enroll_time_row, text="有效人声时长").pack(side="left")
         ttk.Spinbox(
@@ -3938,7 +4013,7 @@ class SettingsApp(ttk.Frame):
         ttk.Label(enroll_time_row, text="秒").pack(side="left", padx=(0, 10))
         self.enroll_btns = ttk.Frame(vp_frame)
         self.enroll_btns.grid(
-            row=6, column=0, columnspan=2, sticky="ew", pady=(2, 4)
+            row=7, column=0, columnspan=2, sticky="ew", pady=(2, 4)
         )
         self.btn_enroll_live = ttk.Button(
             self.enroll_btns,
@@ -3967,7 +4042,7 @@ class SettingsApp(ttk.Frame):
         )
         enroll_prog_row = ttk.Frame(vp_frame)
         enroll_prog_row.grid(
-            row=7, column=0, columnspan=2, sticky="ew", pady=(4, 0)
+            row=8, column=0, columnspan=2, sticky="ew", pady=(4, 0)
         )
         enroll_prog_row.columnconfigure(0, weight=1)
         self.enroll_progress = ttk.Progressbar(
@@ -3990,7 +4065,7 @@ class SettingsApp(ttk.Frame):
             anchor="w",
         )
         self.enroll_hint.grid(
-            row=8, column=0, columnspan=2, sticky="ew", pady=(4, 0)
+            row=9, column=0, columnspan=2, sticky="ew", pady=(4, 0)
         )
         _bind_adaptive_wrap(
             self.vp_status_label,
@@ -4577,6 +4652,7 @@ class SettingsApp(ttk.Frame):
             messagebox.showerror("启动试译失败", str(exc), parent=self)
             return
         self.audio_test_process = proc
+        self._reset_subtitle_for_launch()
         self.var_test_audio_status.set(
             f"已在独立控制台窗口启动（输出设备：{label}），"
             "实时日志请看新打开的黑窗口，关闭窗口或按 Ctrl+C 停止"
@@ -4586,6 +4662,88 @@ class SettingsApp(ttk.Frame):
         )
 
     # ---------------------------------------------------------------- 读取
+    def _lock_held(self, path: Path) -> bool:
+        try:
+            from src.lock import SingleInstanceLock
+        except Exception:
+            return False
+        lock = SingleInstanceLock(path)
+        if not lock.acquire():
+            return True
+        lock.release()
+        return False
+
+    def _subtitle_runtime_running(self) -> bool:
+        if self._bot_running():
+            return True
+        process = self.audio_test_process
+        if process is not None and process.poll() is None:
+            return True
+        return self._lock_held(
+            self.base_dir / "data" / "system_audio_test.lock"
+        )
+
+    def _apply_subtitle_button(self, active: bool) -> None:
+        self._subtitle_active = bool(active)
+        button = getattr(self, "subtitle_button", None)
+        if button is None:
+            return
+        button.configure(
+            style="Primary.TButton" if active else "TButton"
+        )
+
+    def _sync_subtitle_button(self) -> None:
+        running = self._subtitle_runtime_running()
+        enabled = bool(
+            load_desktop_subtitle(self.base_dir).get("enabled", False)
+        )
+        self._apply_subtitle_button(running and enabled)
+
+    def _reset_subtitle_for_launch(self) -> None:
+        try:
+            set_desktop_subtitle_enabled(self.base_dir, False)
+        except OSError:
+            pass
+        self._apply_subtitle_button(False)
+
+    def _on_desktop_subtitle_click(self) -> None:
+        running = self._subtitle_runtime_running()
+        current = bool(
+            load_desktop_subtitle(self.base_dir).get("enabled", False)
+        )
+        if not running:
+            if current:
+                try:
+                    set_desktop_subtitle_enabled(self.base_dir, False)
+                except OSError:
+                    pass
+            self._apply_subtitle_button(False)
+            messagebox.showinfo(
+                "字幕",
+                "字幕需要先启动后才能使用。\n"
+                "请点击底部“启动”运行机器人，或在“运行”页点击"
+                "“开始系统声音试译”。\n"
+                "未登录 B 站小号时机器人无法启动，"
+                "可先用系统声音试译使用字幕。",
+                parent=self,
+            )
+            return
+        enabled = not current
+        try:
+            set_desktop_subtitle_enabled(self.base_dir, enabled)
+        except OSError as exc:
+            messagebox.showerror(
+                "字幕", f"保存字幕设置失败：{exc}", parent=self
+            )
+            return
+        self._apply_subtitle_button(enabled)
+        if enabled:
+            self.status.configure(
+                text="字幕已开启：原文和译文将显示在桌面字幕窗口"
+            )
+        else:
+            self.status.configure(text="字幕已关闭")
+
     def load(self, *, apply_running: bool = True) -> None:
         self.loading = True
         self._cancel_room_switch()
@@ -4742,6 +4900,14 @@ class SettingsApp(ttk.Frame):
                 )
             )
         )
+        self.var_vp_short_relax.set(
+            _fmt_number(
+                _safe_float(
+                    vf_ini.get("声纹短句放宽"),
+                    vf_defaults["short_threshold_relax"],
+                )
+            )
+        )
         energy_value = _safe_float(
             vad.get("能量阈值百分比"),
             DEFAULTS["vad"]["energy_threshold"] * 100.0,
@@ -4886,6 +5052,10 @@ class SettingsApp(ttk.Frame):
 
         self._update_banner()
         self._update_energy_label()
+        self._subtitle_snapshot = load_desktop_subtitle(self.base_dir)
+        panel = getattr(self, "subtitle_panel", None)
+        if panel is not None:
+            panel.load_settings(self._subtitle_snapshot)
         self.original = self._collect()
         self.status.configure(text="")
         self.load_ok = True
@@ -5045,7 +5215,7 @@ class SettingsApp(ttk.Frame):
         if local:
             self.profile_hint.configure(
                 text=(
-                    "本地 Ollama：启动机器人时自动启动/停止 Ollama。"
+                    "本地 Ollama：启动时自动启动/停止 Ollama。"
                     "API 地址固定 127.0.0.1:11434，不需要 Key 和代理。"
                     "下载本地模型后会自动新增方案。"
                 )
@@ -5151,6 +5321,7 @@ class SettingsApp(ttk.Frame):
             "feed_denoised_to_asr": bool(self.var_feed_denoised.get()),
             "voiceprint_enabled": bool(self.var_voiceprint.get()),
             "voiceprint_threshold": self.var_vp_threshold.get().strip(),
+            "voiceprint_short_relax": self.var_vp_short_relax.get().strip(),
             "energy_percent": self._energy_text(),
             "gain_db": self.var_gain_db.get().strip(),
             "vad_mode": self._vad_mode_value(),
@@ -5184,6 +5355,11 @@ class SettingsApp(ttk.Frame):
                 glossaries, ensure_ascii=False, sort_keys=True
             ),
             "glossary_room_id": self.glossary_room_id,
+            "subtitle": json.dumps(
+                self._subtitle_style_settings(),
+                ensure_ascii=False,
+                sort_keys=True,
+            ),
         }
 
     def _energy_text(self) -> str:
@@ -5267,7 +5443,7 @@ class SettingsApp(ttk.Frame):
             text = "试运行：只翻译，不会发弹幕"
             bg, fg = "#e8f5e9", "#1b5e20"
         else:
-            text = "真实发送：启动机器人后会发弹幕"
+            text = "真实发送：启动后会发弹幕"
             bg, fg = "#ffebee", "#b71c1c"
         self.banner_row.configure(bg=bg)
         self.banner_controls.configure(bg=bg)
@@ -5959,7 +6135,7 @@ class SettingsApp(ttk.Frame):
             self.status.configure(text="发送账号已更新")
             messagebox.showinfo(
                 "账号已更新",
-                "发送账号已更换。请重新启动机器人（DanmakuBot.bat）生效。",
+                "发送账号已更换。请重新启动（DanmakuBot.bat）生效。",
                 parent=self,
             )
         else:
@@ -6524,6 +6700,9 @@ class SettingsApp(ttk.Frame):
                 "feed_denoised_to_asr": parsed["feed_denoised_to_asr"],
                 "enable_voiceprint": parsed["voiceprint_enabled"],
                 "similarity_threshold": parsed["voiceprint_threshold"],
+                "short_threshold_relax": parsed[
+                    "voiceprint_short_relax"
+                ],
             },
             "translation": translation,
         }
@@ -6567,6 +6746,7 @@ class SettingsApp(ttk.Frame):
         "feed_denoised_to_asr",
         "voiceprint_enabled",
         "voiceprint_threshold",
+        "voiceprint_short_relax",
         "energy_percent",
         "vad_mode",
         "noise_margin_db",
@@ -6582,6 +6762,7 @@ class SettingsApp(ttk.Frame):
         "prompt",
         "glossary",
         "glossary_entries",
+        "subtitle",
     )
     _TRANSLATION_VIEW_KEYS = (
         "scheme_id",
@@ -6628,6 +6809,7 @@ class SettingsApp(ttk.Frame):
             self.var_feed_denoised,
             self.var_voiceprint,
             self.var_vp_threshold,
+            self.var_vp_short_relax,
             self.var_energy,
             self.var_gain_db,
             self.var_vad_mode,
@@ -6737,6 +6919,7 @@ class SettingsApp(ttk.Frame):
         except tk.TclError:
             return
         self._update_change_hint()
+        self._sync_subtitle_button()
         self._poll_hint_timer = self.after(3000, self._poll_change_hint)
 
     # ---------------------------------------------------------------- 应用
@@ -6814,6 +6997,7 @@ class SettingsApp(ttk.Frame):
             "feed_denoised_to_asr": self.var_feed_denoised.get(),
             "voiceprint_enabled": self.var_voiceprint.get(),
             "voiceprint_threshold": self.var_vp_threshold.get(),
+            "voiceprint_short_relax": self.var_vp_short_relax.get(),
             "energy_percent": self._energy_text(),
             "gain_db": self.var_gain_db.get(),
             "vad_mode": self._vad_mode_value(),
@@ -6894,7 +7078,7 @@ class SettingsApp(ttk.Frame):
             return
         if not parsed["dry_run"] and not messagebox.askyesno(
             "真实发送",
-            "当前是真实发送模式，启动机器人后会真的发弹幕。确定应用吗？",
+            "当前是真实发送模式，启动后会真的发弹幕。确定应用吗？",
             parent=self,
         ):
             return
@@ -6989,6 +7173,9 @@ class SettingsApp(ttk.Frame):
             ("音色过滤", "声纹相似度阈值"): _fmt_number(
                 parsed["voiceprint_threshold"]
             ),
+            ("音色过滤", "声纹短句放宽"): _fmt_number(
+                parsed["voiceprint_short_relax"]
+            ),
             ("识别", "能量阈值百分比"): _fmt_number(parsed["energy_percent"]),
             ("识别", "阈值模式"): (
                 "自适应" if parsed["vad_mode"] == "adaptive" else "固定"
@@ -7054,6 +7241,7 @@ class SettingsApp(ttk.Frame):
                 feed_denoised_to_asr=parsed["feed_denoised_to_asr"],
                 enable_voiceprint=parsed["voiceprint_enabled"],
                 similarity_threshold=parsed["voiceprint_threshold"],
+                short_threshold_relax=parsed["voiceprint_short_relax"],
             )
             write_api_key(self.config_path, "")
             current_ids = {item["id"] for item in normalized}
@@ -7074,6 +7262,18 @@ class SettingsApp(ttk.Frame):
                     "schemes": normalized,
                 },
             )
+            subtitle_style = self._subtitle_style_settings()
+            subtitle_disk = load_desktop_subtitle(self.base_dir)
+            disk_style = normalize_desktop_subtitle(subtitle_disk)
+            disk_style["enabled"] = False
+            disk_style["window_x"] = None
+            disk_style["window_y"] = None
+            if subtitle_style != disk_style:
+                merged = dict(subtitle_style)
+                merged["enabled"] = bool(subtitle_disk.get("enabled", False))
+                merged["window_x"] = subtitle_disk.get("window_x")
+                merged["window_y"] = subtitle_disk.get("window_y")
+                save_desktop_subtitle(self.base_dir, merged)
         except (
             SettingsError,
             SchemeError,
@@ -7129,7 +7329,7 @@ class SettingsApp(ttk.Frame):
         elif running:
             status_text = f"已应用，运行中的机器人已更新可热更新的设置{note}"
         else:
-            status_text = f"已应用，可点击“启动机器人”{note}"
+            status_text = f"已应用，可点击“启动”{note}"
         self._change_hint_active = False
         self.status.configure(text=status_text)
         if not quiet:
@@ -7166,7 +7366,7 @@ class SettingsApp(ttk.Frame):
         ):
             messagebox.showinfo(
                 "请稍候",
-                "扫码窗口还在运行，请完成扫码后再启动机器人。",
+                "扫码窗口还在运行，请完成扫码后再启动。",
                 parent=self,
             )
             return
@@ -7206,7 +7406,7 @@ class SettingsApp(ttk.Frame):
         if not self.var_dry.get() and not saved_now:
             if not messagebox.askyesno(
                 "真实发送",
-                "当前是真实发送模式，启动机器人后会真的发弹幕。确定启动吗？",
+                "当前是真实发送模式，启动后会真的发弹幕。确定启动吗？",
                 parent=self,
             ):
                 return
@@ -7227,6 +7427,7 @@ class SettingsApp(ttk.Frame):
         except OSError as exc:
             messagebox.showerror("启动失败", str(exc), parent=self)
             return
+        self._reset_subtitle_for_launch()
         self.status.configure(
             text="机器人已启动（新窗口）。关闭设置窗口不会停止它。"
         )

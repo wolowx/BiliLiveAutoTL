@@ -45,6 +45,7 @@ from src.asr_client import AsrClient, AsrError, start_asr_worker  # noqa: E402
 from src.audio_stats import recommend_from_levels  # noqa: E402
 from src.config import ConfigError, load_config  # noqa: E402
 from src.credential_store import LoginError  # noqa: E402
+from src.desktop_subtitle import SubtitleHost  # noqa: E402
 from src.danmaku_sender import (  # noqa: E402
     DanmakuSender,
     SendAuthError,
@@ -137,6 +138,7 @@ class Deps:
     start_services: Callable[[], Awaitable[None]] | None = None
     stop_services: Callable[[], Awaitable[None]] | None = None
     hot: object | None = None
+    subtitle: object | None = None
     session_live_seen: bool = False
     started_notified: bool = False
     audio_session_end: bool = False
@@ -520,6 +522,14 @@ class Pipeline:
             return
 
         self.skip_filter.remember_translation(text, translated)
+        subtitle = getattr(self.deps, "subtitle", None)
+        if subtitle is not None:
+            display_text = (
+                getattr(self.deps.translator, "last_raw_translation", "")
+                or translated
+            )
+            with contextlib.suppress(Exception):
+                subtitle.push(text, display_text)
         await self.deps.sender.enqueue(translated)
         self.deps.transcript.log(text, translated, parts)
 
@@ -1277,9 +1287,13 @@ async def async_main() -> int:
     transcript = None
     watchdog = None
     watchdog_task = None
+    subtitle_host = SubtitleHost(ROOT)
+    subtitle_task = None
     sleep_guard = SleepGuard()
     shutdown_pending = False
     try:
+        subtitle_host.start()
+        subtitle_task = asyncio.create_task(subtitle_host.watch())
         cred = await ensure_login(
             cfg, notifier, interactive=False, base_dir=ROOT
         )
@@ -1450,6 +1464,7 @@ async def async_main() -> int:
             fatal_event=watchdog.fatal,
             audio_status_path=DATA_DIR / "audio_status.json",
             base_dir=ROOT,
+            subtitle=subtitle_host,
         )
 
         async def start_services() -> None:
@@ -1517,6 +1532,11 @@ async def async_main() -> int:
         notifier.notify("pipeline_error", "主流程异常", f"{type(exc).__name__}: {exc}")
         return 5
     finally:
+        if subtitle_task is not None:
+            subtitle_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await subtitle_task
+        subtitle_host.stop()
         sleep_guard.stop()
         if hot_reloader is not None:
             await hot_reloader.stop()

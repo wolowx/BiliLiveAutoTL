@@ -122,6 +122,7 @@ _VOICE_FILTER_LABELS = {
     "feed_denoised_to_asr": "降噪音频送入识别",
     "enable_voiceprint": "启用声纹过滤",
     "similarity_threshold": "声纹相似度阈值",
+    "short_threshold_relax": "声纹短句放宽",
 }
 
 

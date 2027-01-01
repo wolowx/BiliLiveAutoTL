@@ -139,6 +139,7 @@ DEFAULTS: dict = {
         "feed_denoised_to_asr": False,
         "enable_voiceprint": False,
         "similarity_threshold": 0.48,
+        "short_threshold_relax": 0.06,
     },
     "danmaku": {
         "prefix": "【",
@@ -198,6 +199,7 @@ USER_SETTING_MAP: dict[str, tuple[str, str, type]] = {
     "降噪音频送入识别": ("voice_filter", "feed_denoised_to_asr", bool),
     "启用声纹过滤": ("voice_filter", "enable_voiceprint", bool),
     "声纹相似度阈值": ("voice_filter", "similarity_threshold", float),
+    "声纹短句放宽": ("voice_filter", "short_threshold_relax", float),
     "发送间隔最小": ("danmaku", "send_interval_min_seconds", float),
     "发送间隔最大": ("danmaku", "send_interval_max_seconds", float),
     "前缀": ("danmaku", "prefix", str),
@@ -812,6 +814,18 @@ def validate_config(cfg: dict) -> None:
         raise ConfigError(
             "voice_filter.similarity_threshold",
             "声纹相似度阈值必须在 0.20~0.90 之间",
+        )
+    vp_relax = voice_filter.get("short_threshold_relax", 0.06)
+    if isinstance(vp_relax, bool) or not isinstance(
+        vp_relax, (int, float)
+    ):
+        raise ConfigError(
+            "voice_filter.short_threshold_relax", "声纹短句放宽必须是数字"
+        )
+    if not 0.0 <= float(vp_relax) <= 0.30:
+        raise ConfigError(
+            "voice_filter.short_threshold_relax",
+            "声纹短句放宽必须在 0~0.30 之间",
         )
 
     max_reconnects = cfg.get("max_audio_reconnect_attempts", 8)

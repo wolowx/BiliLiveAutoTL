@@ -137,7 +137,7 @@ def test_hint_box_manual_wrap_uses_available_width():
     root.withdraw()
     try:
         text = (
-            "最长等待从点击“启动机器人”或上一场结束后开始算。"
+            "最长等待从点击“启动”或上一场结束后开始算。"
             "默认 120 分钟。轮询间隔默认 30 秒。"
         )
         box = ui_theme.HintBox(root, text=text)

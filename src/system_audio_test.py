@@ -172,6 +172,7 @@ async def run_system_audio_test(
     audio_iter_factory: Callable[..., Iterator[np.ndarray]] | None = None,
 ) -> int:
     """运行系统声音试译；只写日志，不登录、不连接直播间、不发送弹幕。"""
+    from src.desktop_subtitle import SubtitleHost
     from src.hot_reload import HotReloader, hot_path
     from src.main import (  # 延迟导入，避免工具模块顶层副作用
         AsrService,
@@ -197,9 +198,13 @@ async def run_system_audio_test(
     )
     local_services = None
     asr_service = None
+    subtitle_host = SubtitleHost(base)
+    subtitle_task = None
     hot_reloader = HotReloader(hot_path(base), config=cfg)
     hot_reloader.prime()
     try:
+        subtitle_host.start()
+        subtitle_task = asyncio.create_task(subtitle_host.watch())
         _emit(
             {
                 "type": "status",
@@ -235,6 +240,7 @@ async def run_system_audio_test(
             sleep=asyncio.sleep,
             audio_status_path=None,
             base_dir=base,
+            subtitle=subtitle_host,
         )
         pipeline = Pipeline(cfg, deps)
         hot_reloader.translator = translator
@@ -286,6 +292,11 @@ async def run_system_audio_test(
         return 0
     finally:
         stop_event.set()
+        if subtitle_task is not None:
+            subtitle_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await subtitle_task
+        subtitle_host.stop()
         with contextlib.suppress(Exception):
             await hot_reloader.stop()
         if asr_service is not None:

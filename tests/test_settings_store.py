@@ -528,10 +528,15 @@ def test_write_and_parse_voice_filter_settings(tmp_path):
     assert parsed["feed_denoised_to_asr"] is False
     assert parsed["voiceprint_enabled"] is False
     assert parsed["voiceprint_threshold"] == pytest.approx(0.48)
+    assert parsed["voiceprint_short_relax"] == pytest.approx(0.06)
     with pytest.raises(SettingsError, match="声纹相似度阈值"):
         parse_settings(valid_raw(voiceprint_threshold="0.95"))
     with pytest.raises(SettingsError, match="声纹相似度阈值"):
         parse_settings(valid_raw(voiceprint_threshold="0.10"))
+    with pytest.raises(SettingsError, match="声纹短句放宽"):
+        parse_settings(valid_raw(voiceprint_short_relax="0.31"))
+    with pytest.raises(SettingsError, match="声纹短句放宽"):
+        parse_settings(valid_raw(voiceprint_short_relax="-0.01"))
     path = tmp_path / "config.json"
     path.write_text("{}", encoding="utf-8")
     write_voice_filter(
@@ -540,6 +545,7 @@ def test_write_and_parse_voice_filter_settings(tmp_path):
         feed_denoised_to_asr=False,
         enable_voiceprint=True,
         similarity_threshold=0.52,
+        short_threshold_relax=0.12,
     )
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data["voice_filter"] == {
@@ -547,4 +553,5 @@ def test_write_and_parse_voice_filter_settings(tmp_path):
         "feed_denoised_to_asr": False,
         "enable_voiceprint": True,
         "similarity_threshold": 0.52,
+        "short_threshold_relax": 0.12,
     }

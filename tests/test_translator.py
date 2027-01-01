@@ -295,6 +295,7 @@ async def test_streaming_accumulates_content_chunks():
     fake = FakeClient(stream_chunks=["你", "好", "。"])
     translator = Translator(make_cfg(streaming=True), client=fake)
     assert await translator.translate("テスト", []) == "你好"
+    assert translator.last_raw_translation == "你好。"
     assert fake.chat.completions.last_kwargs["stream"] is True
 
 

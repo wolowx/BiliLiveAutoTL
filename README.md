@@ -23,6 +23,7 @@
 - 翻译前本地过滤：自动跳过重复台词和手动不翻译清单，不调用翻译 API、省 token
 - 人声分离与主播声纹过滤：减少 BGM、游戏 NPC、他人声音干扰；未采集声纹自动放行
 - 系统声音试译：不开播、不登录也能实时测试翻译效果，独立控制台显示并支持热更新
+- 桌面字幕：底部“字幕”按钮在机器人或系统声音试译启动后立即显示置顶字幕窗口，显示原文和译文，可拖动并记忆位置；支持设置窗口“字幕”页和字幕窗口齿轮设置窗调整样式
 - 多显示器窗口位置记忆、更新检查；Windows 安装器自带 Python 3.12 与离线依赖
 
 ## 安装与使用（普通用户）
@@ -32,7 +33,7 @@
 1. 双击运行。当前没有代码签名，Windows 可能提示“未知发布者”，点“更多信息 → 仍要运行”。
 2. 选择安装目录。默认 `%LOCALAPPDATA%\BiliLiveAutoTL`，不要选 `Program Files`。
 3. 首次安装可勾选语音识别（ASR，约 4~6GB，从国内源下载）；也可以跳过，之后在设置窗口“组件”页安装。
-4. 安装完成后打开桌面图标设置窗口：填直播间号、选择翻译方案并填 API Key，扫码登录 B站小号，点底部“应用”后启动机器人。
+4. 安装完成后打开桌面图标设置窗口：填直播间号、选择翻译方案并填 API Key，扫码登录 B站小号，点底部“应用”后启动。
 5. 可选择下载千问 35B 模型，实测翻译准确度 80% 左右，但需要 32GB 内存 + 8GB 显存及以上、约 52GB 硬盘空间。
 6. 首次安装后会默认使用当前稳定发送的值，后续可自行在设置窗口修改并点“应用”：
    - 弹幕间隔：1.0~2.0 秒
@@ -80,7 +81,7 @@ login.bat
 
 - `install.bat`：创建 `.venv` 并安装依赖
 - `init_config.bat`：生成 `config.json`、`用户设置.ini`、`提示词.txt` 等
-- `DanmakuBot.bat`：打开设置窗口，点“应用”并启动机器人
+- `DanmakuBot.bat`：打开设置窗口，点“应用”并启动
 - `login.bat`：扫码登录小号
 - `系统声音试译.bat`：直接打开系统声音试译控制台窗口
 
@@ -122,4 +123,5 @@ login.bat
 | PyAudioWPatch | Windows WASAPI Loopback 系统声音采集 | https://github.com/s0d3s/PyAudioWPatch · https://pypi.org/project/PyAudioWPatch/ |
 | Python 依赖包 | httpx、aiohttp、openai、numpy、Pillow、qrcode、qrcode-terminal、winotify、pycryptodomex 等（见 `requirements.txt`） | https://pypi.org/ · 国内镜像 https://pypi.tuna.tsinghua.edu.cn/simple |
 | 云端翻译服务 | 可选 DeepSeek、Gemini、硅基流动或任意 OpenAI 兼容接口 | https://platform.deepseek.com/ · https://aistudio.google.com/ · https://cloud.siliconflow.cn/ |
+| 翻译机 LiveTranslate | 桌面字幕功能与配置格式的参考出处 | 本地项目路径 `E:\LiveTranslate` |
 | Inno Setup 6 | Windows 安装器打包工具（构建用） | https://jrsoftware.org/isdl.php · https://github.com/jrsoftware/issrc/releases |

@@ -858,6 +858,7 @@ def test_voice_filter_defaults(tmp_path):
         "feed_denoised_to_asr": False,
         "enable_voiceprint": False,
         "similarity_threshold": 0.48,
+        "short_threshold_relax": 0.06,
     }
 
 
@@ -868,6 +869,7 @@ def test_user_ini_voice_filter_overrides(tmp_path):
 降噪音频送入识别 = 是
 启用声纹过滤 = 是
 声纹相似度阈值 = 0.56
+声纹短句放宽 = 0.12
 """
     cfg = load_config(prepare(tmp_path, ini))
     assert cfg["voice_filter"] == {
@@ -875,7 +877,18 @@ def test_user_ini_voice_filter_overrides(tmp_path):
         "feed_denoised_to_asr": True,
         "enable_voiceprint": True,
         "similarity_threshold": pytest.approx(0.56),
+        "short_threshold_relax": pytest.approx(0.12),
     }
+
+
+@pytest.mark.parametrize("relax", ["-0.01", "0.31", "abc"])
+def test_voice_filter_rejects_invalid_short_relax(tmp_path, relax):
+    ini = f"""
+[音色过滤]
+声纹短句放宽 = {relax}
+"""
+    with pytest.raises(ConfigError, match="声纹短句放宽|需要填数字"):
+        load_config(prepare(tmp_path, ini))
 
 
 @pytest.mark.parametrize("threshold", ["0.19", "0.91", "abc"])

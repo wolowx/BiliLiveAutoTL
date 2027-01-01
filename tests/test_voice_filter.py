@@ -218,3 +218,46 @@ def test_voiceprint_log_shows_configured_and_relaxed_threshold(
     assert "阈值 0.52" in caplog.text
     assert "配置 0.52" in caplog.text
     assert "短句放宽" not in caplog.text
+
+
+def test_short_threshold_relax_configurable_and_hot(
+    tmp_path: Path, caplog
+):
+    profile_dir = tmp_path / "data" / "voiceprints"
+    profile_dir.mkdir(parents=True)
+    target = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
+    np.savez(profile_dir / "7778.npz", raw=target, denoised=target)
+    vf = VoiceFilter(
+        tmp_path,
+        7778,
+        {
+            "enable_voiceprint": True,
+            "similarity_threshold": 0.52,
+            "short_threshold_relax": 0.12,
+            "speaker_model": str(tmp_path / "missing_spk.onnx"),
+            "denoiser_model": str(tmp_path / "missing_gtcrn.onnx"),
+        },
+    )
+    vf._extractor = object()
+    vf._compute_embedding = lambda _a: np.array(
+        [0.44, 0.898, 0.0, 0.0], dtype=np.float32
+    )
+    with caplog.at_level("INFO", logger="autotl.voice_filter"):
+        assert vf.verify_utterance(
+            np.ones(26000, dtype=np.float32) * 0.2
+        ) is True
+    assert "阈值 0.40" in caplog.text
+    assert "短句放宽 0.12" in caplog.text
+
+    vf.apply_hot({"short_threshold_relax": 0.0})
+    assert vf.short_threshold_relax == 0.0
+    caplog.clear()
+    with caplog.at_level("INFO", logger="autotl.voice_filter"):
+        assert vf.verify_utterance(
+            np.ones(26000, dtype=np.float32) * 0.2
+        ) is False
+    assert "阈值 0.52" in caplog.text
+    assert "短句放宽" not in caplog.text
+
+    vf.apply_hot({"short_threshold_relax": 0.99})
+    assert vf.short_threshold_relax == 0.30

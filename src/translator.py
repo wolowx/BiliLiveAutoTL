@@ -132,6 +132,8 @@ class Translator:
         self.json_response = _as_bool(tcfg.get("json_response"), False)
         self.no_system_role = _as_bool(tcfg.get("no_system_role"), False)
         self.proxy = str(tcfg.get("proxy") or "").strip()
+        # 最近一次成功的模型原始译文（保留末尾句号，供桌面字幕显示用）
+        self.last_raw_translation = ""
         log.info("翻译模型：%s（%s）", self.model, self.api_base)
         if self.thinking_style == "off":
             log.info("翻译思考参数：不发送")
@@ -266,6 +268,7 @@ class Translator:
         return "".join(parts)
 
     async def translate(self, text: str, context: list[tuple[str, str]]) -> str:
+        self.last_raw_translation = ""
         request, stream = self._request_kwargs(text, context or [])
         try:
             response = await asyncio.wait_for(
@@ -321,4 +324,6 @@ class Translator:
 
         if self.json_response:
             content = _extract_json_text(content)
-        return strip_trailing_period(content.strip())
+        raw = content.strip()
+        self.last_raw_translation = raw
+        return strip_trailing_period(raw)

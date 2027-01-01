@@ -314,6 +314,7 @@ def write_voice_filter(
     feed_denoised_to_asr: bool,
     enable_voiceprint: bool,
     similarity_threshold: float,
+    short_threshold_relax: float = 0.06,
 ) -> None:
     path = Path(path)
     data = _read_json(path)
@@ -325,6 +326,7 @@ def write_voice_filter(
     section["feed_denoised_to_asr"] = bool(feed_denoised_to_asr)
     section["enable_voiceprint"] = bool(enable_voiceprint)
     section["similarity_threshold"] = float(similarity_threshold)
+    section["short_threshold_relax"] = float(short_threshold_relax)
     _write_json(path, data)
 
 
@@ -534,6 +536,11 @@ def parse_settings(raw: dict) -> dict:
     )
     if not 0.20 <= voiceprint_threshold <= 0.90:
         raise SettingsError("声纹相似度阈值 必须在 0.20~0.90 之间")
+    voiceprint_short_relax = _float_value(
+        raw, "voiceprint_short_relax", "声纹短句放宽", 0.06
+    )
+    if not 0 <= voiceprint_short_relax <= 0.30:
+        raise SettingsError("声纹短句放宽 必须在 0~0.30 之间")
 
     custom_temperature = _float_value(
         raw, "custom_temperature", "自定义温度", 0.3
@@ -621,6 +628,7 @@ def parse_settings(raw: dict) -> dict:
             raw, "voiceprint_enabled", False
         ),
         "voiceprint_threshold": voiceprint_threshold,
+        "voiceprint_short_relax": voiceprint_short_relax,
     }
 
 

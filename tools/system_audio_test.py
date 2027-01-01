@@ -18,6 +18,7 @@ if str(CODE_DIR) not in sys.path:
     sys.path.insert(0, str(CODE_DIR))
 
 from src.config import ConfigError, load_config  # noqa: E402
+from src.lock import SingleInstanceLock  # noqa: E402
 from src.logging_setup import setup_logging  # noqa: E402
 from src.system_audio import system_audio_ready  # noqa: E402
 from src.system_audio_test import (  # noqa: E402
@@ -119,23 +120,32 @@ def main() -> int:
             "message": "正在准备系统声音试译……",
         }
     )
+    lock = SingleInstanceLock(data_dir / "system_audio_test.lock")
+    if not lock.acquire():
+        message = "系统声音试译已经在运行"
+        logger.warning("%s%s", LOG_PREFIX, message)
+        emit({"type": "result", "ok": False, "error": message})
+        return 4
     try:
-        code = asyncio.run(
-            run_system_audio_test(
-                cfg,
-                base_dir=base_dir,
-                device_name=args.device or None,
-                stop_event=stop_event,
-                emit=emit if args.json else None,
+        try:
+            code = asyncio.run(
+                run_system_audio_test(
+                    cfg,
+                    base_dir=base_dir,
+                    device_name=args.device or None,
+                    stop_event=stop_event,
+                    emit=emit if args.json else None,
+                )
             )
-        )
-    except KeyboardInterrupt:
-        stop_event.set()
-        code = 0
-    except Exception as exc:
-        logger.error("%s系统声音试译失败：%s", LOG_PREFIX, exc)
-        emit({"type": "result", "ok": False, "error": str(exc)})
-        return 1
+        except KeyboardInterrupt:
+            stop_event.set()
+            code = 0
+        except Exception as exc:
+            logger.error("%s系统声音试译失败：%s", LOG_PREFIX, exc)
+            emit({"type": "result", "ok": False, "error": str(exc)})
+            return 1
+    finally:
+        lock.release()
     logger.info("%s系统声音试译已结束", LOG_PREFIX)
     emit(
         {

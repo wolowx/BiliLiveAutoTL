@@ -3438,10 +3438,10 @@ def test_deferred_tabs_fast_startup_and_on_demand_realization(
     root.withdraw()
     try:
         app = SettingsApp(root, base_dir=tmp_path, defer_tabs=True)
-        # 1. 首屏启动时仅构建了“运行”页，后 6 个页签均处于待构建状态，但 7 个页签标题齐全
+        # 1. 首屏启动时仅构建了“运行”页，后 7 个页签均处于待构建状态，但 8 个页签标题齐全
         titles = [app.notebook.tab(t, "text") for t in app.notebook.tabs()]
-        assert titles == ["运行", "弹幕", "识别", "翻译", "组件", "术语表", "过滤"]
-        assert len(app._pending_tabs) == 6
+        assert titles == ["运行", "弹幕", "识别", "翻译", "组件", "术语表", "过滤", "字幕"]
+        assert len(app._pending_tabs) == 7
         assert app._defer_tab_job is None
         assert not hasattr(app, "glossary_text")
         # 未修改任何值时 _collect() 与 original 严格一致（不会误报“未应用”）
@@ -3452,7 +3452,7 @@ def test_deferred_tabs_fast_startup_and_on_demand_realization(
         app._on_notebook_tab_changed()
         assert hasattr(app, "glossary_text")
         assert app.glossary_text.get("1.0", "end-1c") == "ミラ => Milu"
-        assert len(app._pending_tabs) == 5
+        assert len(app._pending_tabs) == 6
         assert app._collect() == app.original
 
         # 3. 即使仍有页签未构建完，直接点“应用”也能完整落盘不丢数据
@@ -3482,16 +3482,16 @@ def test_deferred_tabs_build_only_when_clicked(tmp_path):
     try:
         app = SettingsApp(root, base_dir=tmp_path, defer_tabs=True)
         assert app._defer_tab_job is None
-        assert len(app._pending_tabs) == 6
+        assert len(app._pending_tabs) == 7
         # 不点击页签时，不进行任何后台构建
         root.update()
-        assert len(app._pending_tabs) == 6
+        assert len(app._pending_tabs) == 7
         assert not hasattr(app, "prompt_text")
         # 真实点击“翻译”页后，由 NotebookTabChanged 事件即时构建
         app.notebook.select(3)
         root.update()
         assert hasattr(app, "prompt_text")
-        assert len(app._pending_tabs) == 5
+        assert len(app._pending_tabs) == 6
         assert app._collect() == app.original
     finally:
         root.destroy()
@@ -3809,5 +3809,336 @@ def test_settings_uses_apply_text_and_concise_manual_skip_guide(tmp_path):
         assert "格式如下" not in guide
         assert "匹配：" in guide
         assert "注释：" in guide
+    finally:
+        root.destroy()
+
+
+def _find_button_by_text(widget, text):
+    try:
+        current = str(widget.cget("text"))
+    except (tkinter.TclError, AttributeError):
+        current = ""
+    if current == text:
+        return widget
+    for child in widget.winfo_children():
+        found = _find_button_by_text(child, text)
+        if found is not None:
+            return found
+    return None
+
+
+def test_subtitle_button_requires_runtime_before_toggle(tmp_path, monkeypatch):
+    prepare(tmp_path)
+    prompts = []
+    monkeypatch.setattr(
+        "tools.settings_gui.messagebox.showinfo",
+        lambda *args, **kwargs: prompts.append((args, kwargs)),
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        button = app.subtitle_button
+        assert button.cget("text") == "字幕"
+        start_button = _find_button_by_text(app, "启动")
+        assert start_button is not None
+        assert _find_button_by_text(app, "启动机器人") is None
+        assert int(button.grid_info()["column"]) < int(
+            start_button.grid_info()["column"]
+        )
+        assert str(button.cget("style")) == "TButton"
+        assert not (tmp_path / "data" / "桌面字幕.json").exists()
+
+        button.invoke()
+        assert len(prompts) == 1
+        prompt_text = prompts[0][0][1]
+        assert "系统声音试译" in prompt_text
+        assert "未登录" in prompt_text
+        assert not (tmp_path / "data" / "桌面字幕.json").exists()
+        assert str(button.cget("style")) == "TButton"
+    finally:
+        root.destroy()
+
+
+def test_subtitle_button_toggles_solid_and_hollow_when_running(
+    tmp_path, monkeypatch
+):
+    prepare(tmp_path)
+    monkeypatch.setattr(
+        "tools.settings_gui.messagebox.showinfo",
+        lambda *args, **kwargs: None,
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        monkeypatch.setattr(
+            app, "_subtitle_runtime_running", lambda: True
+        )
+        button = app.subtitle_button
+        button.invoke()
+        data = json.loads(
+            (tmp_path / "data" / "桌面字幕.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        assert data["enabled"] is True
+        assert str(button.cget("style")) == "Primary.TButton"
+        assert "已开启" in app.status.cget("text")
+
+        button.invoke()
+        data = json.loads(
+            (tmp_path / "data" / "桌面字幕.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        assert data["enabled"] is False
+        assert str(button.cget("style")) == "TButton"
+        assert "已关闭" in app.status.cget("text")
+    finally:
+        root.destroy()
+
+
+def test_subtitle_button_hollow_when_runtime_stopped_even_if_flag_set(
+    tmp_path, monkeypatch
+):
+    prepare(tmp_path)
+    from src.desktop_subtitle import set_enabled
+
+    set_enabled(tmp_path, True)
+    prompts = []
+    monkeypatch.setattr(
+        "tools.settings_gui.messagebox.showinfo",
+        lambda *args, **kwargs: prompts.append(args),
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        assert str(app.subtitle_button.cget("style")) == "TButton"
+        app.subtitle_button.invoke()
+        assert len(prompts) == 1
+        data = json.loads(
+            (tmp_path / "data" / "桌面字幕.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        assert data["enabled"] is False
+    finally:
+        root.destroy()
+
+
+def test_subtitle_runtime_detects_system_audio_lock(tmp_path):
+    prepare(tmp_path)
+    from src.lock import SingleInstanceLock
+
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        lock_path = tmp_path / "data" / "system_audio_test.lock"
+        assert app._subtitle_runtime_running() is False
+        lock = SingleInstanceLock(lock_path)
+        assert lock.acquire() is True
+        try:
+            assert app._subtitle_runtime_running() is True
+        finally:
+            lock.release()
+        assert app._subtitle_runtime_running() is False
+    finally:
+        root.destroy()
+
+
+def test_subtitle_settings_tab_defaults_and_save_preserves_runtime(
+    tmp_path, monkeypatch
+):
+    prepare(tmp_path)
+    from src import desktop_subtitle as ds
+
+    ds.save_settings(
+        tmp_path,
+        {
+            **ds.DEFAULT_SETTINGS,
+            "enabled": True,
+            "window_x": 123,
+            "window_y": 456,
+        },
+    )
+    monkeypatch.setattr(
+        "tools.settings_gui.messagebox.showinfo",
+        lambda *a, **k: None,
+    )
+    monkeypatch.setattr(
+        "tools.settings_gui.messagebox.askyesno",
+        lambda *a, **k: True,
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        idx = [
+            app.notebook.tab(t, "text") for t in app.notebook.tabs()
+        ].index("字幕")
+        app.notebook.select(idx)
+        app._on_notebook_tab_changed()
+        assert hasattr(app, "subtitle_panel")
+        panel = app.subtitle_panel
+        assert panel.var_sentences.get() == "1"
+        assert panel.var_width.get() == "1000"
+        assert panel.var_spacing.get() == "8"
+        assert panel.var_bg_color.get() == "#000000"
+        assert panel.var_bg_opacity.get() == "78"
+        assert panel.var_auto_hide.get() == "0"
+        assert panel.var_click_through.get() is False
+        assert panel._line_vars["original"]["size"].get() == "24"
+        assert panel._line_vars["original"]["color"].get() == "#FFFFFF"
+        assert panel._line_vars["original"]["bold"].get() is False
+        assert panel._line_vars["translation"]["size"].get() == "28"
+        assert panel._line_vars["translation"]["color"].get() == "#FFD700"
+        assert panel._line_vars["translation"]["bold"].get() is True
+        texts = _widget_texts(app)
+        for label in (
+            "窗口",
+            "原文行",
+            "译文行",
+            "背景颜色",
+            "背景不透明度",
+            "鼠标穿透",
+            "恢复默认样式",
+        ):
+            assert label in texts
+
+        panel.var_sentences.set("2")
+        panel.var_width.set("1200")
+        panel.var_bg_color.set("#112233")
+        panel.var_bg_opacity.set("50")
+        panel._line_vars["translation"]["size"].set("30")
+        panel._line_vars["translation"]["bold"].set(False)
+        panel._line_vars["original"]["enabled"].set(False)
+        assert app._collect() != app.original
+        assert "subtitle" in app._collect()
+
+        app.save(quiet=True)
+        assert app._collect() == app.original
+    finally:
+        root.destroy()
+    saved = ds.load_settings(tmp_path)
+    assert saved["enabled"] is True
+    assert saved["window_x"] == 123
+    assert saved["window_y"] == 456
+    assert saved["sentences"] == 2
+    assert saved["window_width"] == 1200
+    assert saved["bg_color"] == "#112233"
+    assert saved["bg_opacity"] == round(50 / 100 * 255)
+    lines = {line["type"]: line for line in saved["lines"]}
+    assert lines["translation"]["font_size"] == 30
+    assert lines["translation"]["bold"] is False
+    assert lines["original"]["enabled"] is False
+
+
+def test_subtitle_panel_reset_defaults_keeps_enabled_and_position(tmp_path):
+    prepare(tmp_path)
+    from src import desktop_subtitle as ds
+
+    ds.save_settings(
+        tmp_path,
+        {
+            **ds.DEFAULT_SETTINGS,
+            "enabled": True,
+            "window_x": 10,
+            "window_y": 20,
+            "sentences": 4,
+            "window_width": 600,
+            "bg_color": "#123456",
+            "lines": [
+                {
+                    **ds.DEFAULT_LINES[0],
+                    "font_size": 12,
+                    "bold": True,
+                },
+                {**ds.DEFAULT_LINES[1], "enabled": False},
+            ],
+        },
+    )
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        idx = [
+            app.notebook.tab(t, "text") for t in app.notebook.tabs()
+        ].index("字幕")
+        app.notebook.select(idx)
+        app._on_notebook_tab_changed()
+        panel = app.subtitle_panel
+        panel.reset_defaults()
+        collected = panel.collect_settings()
+        assert collected["enabled"] is True
+        assert collected["window_x"] == 10
+        assert collected["window_y"] == 20
+        assert collected["sentences"] == 1
+        assert collected["window_width"] == 1000
+        assert collected["bg_color"] == "#000000"
+        assert collected["bg_opacity"] == 200
+        lines = {line["type"]: line for line in collected["lines"]}
+        assert lines["original"]["font_size"] == 24
+        assert lines["original"]["bold"] is False
+        assert lines["translation"]["bold"] is True
+        assert lines["translation"]["enabled"] is True
+    finally:
+        root.destroy()
+
+
+def test_subtitle_runtime_toggle_does_not_mark_form_dirty(tmp_path):
+    prepare(tmp_path)
+    from src.desktop_subtitle import set_enabled
+
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        idx = [
+            app.notebook.tab(t, "text") for t in app.notebook.tabs()
+        ].index("字幕")
+        app.notebook.select(idx)
+        app._on_notebook_tab_changed()
+        set_enabled(tmp_path, True)
+        assert app._collect() == app.original
+    finally:
+        root.destroy()
+
+
+def test_audio_test_start_button_is_solid_primary(tmp_path):
+    prepare(tmp_path)
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        app = SettingsApp(root, base_dir=tmp_path)
+        assert (
+            str(app.btn_audio_test_start.cget("style")) == "Primary.TButton"
+        )
     finally:
         root.destroy()

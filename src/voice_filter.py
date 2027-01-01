@@ -90,8 +90,9 @@ class VoiceFilter:
         self.short_utterance_seconds = float(
             vcfg.get("short_utterance_seconds", 2.2)
         )
-        self.short_threshold_relax = float(
-            vcfg.get("short_threshold_relax", 0.06)
+        self.short_threshold_relax = max(
+            0.0,
+            min(0.30, float(vcfg.get("short_threshold_relax", 0.06))),
         )
         self.num_threads = max(1, int(vcfg.get("num_threads", 2)))
         self._custom_den = str(vcfg.get("denoiser_model") or "").strip()
@@ -141,6 +142,13 @@ class VoiceFilter:
             val = values.get("similarity_threshold")
             if isinstance(val, (int, float)) and not isinstance(val, bool):
                 self.threshold = max(0.20, min(0.90, float(val)))
+            relax = values.get("short_threshold_relax")
+            if isinstance(relax, (int, float)) and not isinstance(
+                relax, bool
+            ):
+                self.short_threshold_relax = max(
+                    0.0, min(0.30, float(relax))
+                )
             if prev_sep != self.enable_separation:
                 self._raw_fifo.clear()
                 self._offline_tail = np.empty(0, dtype=np.float32)
