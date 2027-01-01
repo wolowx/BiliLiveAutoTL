@@ -123,5 +123,5 @@ login.bat
 | PyAudioWPatch | Windows WASAPI Loopback 系统声音采集 | https://github.com/s0d3s/PyAudioWPatch · https://pypi.org/project/PyAudioWPatch/ |
 | Python 依赖包 | httpx、aiohttp、openai、numpy、Pillow、qrcode、qrcode-terminal、winotify、pycryptodomex 等（见 `requirements.txt`） | https://pypi.org/ · 国内镜像 https://pypi.tuna.tsinghua.edu.cn/simple |
 | 云端翻译服务 | 可选 DeepSeek、Gemini、硅基流动或任意 OpenAI 兼容接口 | https://platform.deepseek.com/ · https://aistudio.google.com/ · https://cloud.siliconflow.cn/ |
-| 翻译机 LiveTranslate | 桌面字幕功能与配置格式的参考出处 | 本地项目路径 `E:\LiveTranslate` |
+| [LiveTranslate](https://github.com/TheDeathDragon/LiveTranslate) | 桌面字幕功能出处，该功能出处是在该项目的基础上修改而来 | https://github.com/TheDeathDragon/LiveTranslate |
 | Inno Setup 6 | Windows 安装器打包工具（构建用） | https://jrsoftware.org/isdl.php · https://github.com/jrsoftware/issrc/releases |
